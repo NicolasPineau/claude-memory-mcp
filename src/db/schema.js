@@ -1,7 +1,7 @@
 import { now } from "../util.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -117,6 +117,9 @@ async function migrate(db) {
     await db.prepare("CREATE INDEX IF NOT EXISTS tasks_gcal ON tasks(gcal_event_id)").run();
     await db.prepare("INSERT OR IGNORE INTO google_sync(id) VALUES (1)").run();
   }
+
+  // v8 : habilitation d'une clé à créer des groupes (outil MCP create_group).
+  if (version < 8) await addColumn(db, "api_keys", "can_create_groups", "INTEGER NOT NULL DEFAULT 0");
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

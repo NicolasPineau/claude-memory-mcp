@@ -1,7 +1,7 @@
 import { DEFAULT_GROUP } from "./schema.js";
 
 // ------------------------------------------------------------------ groupes (arbre) et droits
-export const MAX_DEPTH = 3;
+export const MAX_DEPTH = 4;
 export const SEP = " › ";
 export const ACCESS = ["rw", "ro", "none"];
 

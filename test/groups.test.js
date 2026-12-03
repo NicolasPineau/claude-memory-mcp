@@ -139,9 +139,12 @@ describe("clés", () => {
 describe("arbre des groupes dans /admin", () => {
   it("limite la profondeur, empêche les cycles et la suppression d'un groupe non vide", async () => {
     const lvl3 = (await admin("POST", "groupes", { nom: "Farfadets", parent_id: g.scout })).id;
-    expect((await admin("POST", "groupes", { nom: "Trop", parent_id: lvl3 })).erreur).toMatch(/Profondeur maximale/);
+    const lvl4 = (await admin("POST", "groupes", { nom: "Camp", parent_id: lvl3 })).id;
+    expect(lvl4).toBeGreaterThan(0);
+    expect((await admin("POST", "groupes", { nom: "Trop", parent_id: lvl4 })).erreur).toMatch(/Profondeur maximale : 4 niveaux/);
     expect((await admin("PATCH", `groupes/${g.perso}`, { parent_id: g.scout })).erreur).toMatch(/sous lui-même/);
-    expect((await admin("PATCH", `groupes/${g.perso}`, { parent_id: g.pro })).erreur).toMatch(/Profondeur maximale/); // 1 + 3 niveaux
+    expect((await admin("PATCH", `groupes/${g.perso}`, { parent_id: g.pro })).erreur).toMatch(/Profondeur maximale/); // 1 + 4 niveaux
+    expect((await admin("DELETE", `groupes/${lvl4}`)).ok).toBe(true);
     expect((await admin("POST", "groupes", { nom: "scoutisme", parent_id: g.perso })).erreur).toMatch(/existe déjà/);
     expect((await admin("DELETE", `groupes/${g.scout}`)).erreur).toMatch(/n'est pas vide/);
     expect((await admin("DELETE", `groupes/${g.pro}`)).erreur).toMatch(/n'est pas vide/);
@@ -153,6 +156,54 @@ describe("arbre des groupes dans /admin", () => {
     expect((await admin("PATCH", `projets/${pid}`, { groupe_id: g.pro })).ok).toBe(true);
     expect(await call(keys.pro, "recall", { requete: "etang" })).toMatch(/Camp d'été/);
     expect((await admin("POST", "projets", { nom: "Sans groupe" })).erreur).toMatch(/groupe est obligatoire/);
+  });
+});
+
+describe("création de groupes par MCP (create_group)", () => {
+  const habilite = (cle) => env.DB.prepare("UPDATE api_keys SET can_create_groups = 1 WHERE name = ?").bind(cle).run();
+  const outils = async (key) => (await rpc(key, "tools/list")).result.tools.map((t) => t.name);
+
+  it("est masqué et refusé pour une clé non habilitée", async () => {
+    expect(await outils(keys.perso)).not.toContain("create_group");
+    expect(await outils(MASTER)).toContain("create_group");
+    expect((await rpc(keys.perso, "tools/call", { name: "create_group", arguments: { nom: "X" } })).error.message).toMatch(/Outil inconnu/);
+  });
+
+  it("crée des sous-groupes dans les groupes en écriture, jusqu'à 4 niveaux", async () => {
+    await habilite("perso");
+    expect(await outils(keys.perso)).toContain("create_group");
+    expect(await call(keys.perso, "create_group", { nom: "Farfadets", parent: "Perso/Scoutisme" })).toMatch(/^ok #\d+ : Perso › Scoutisme › Farfadets$/);
+    expect(await call(keys.perso, "create_group", { nom: "Camp 2027", parent: "Farfadets" })).toMatch(/Perso › Scoutisme › Farfadets › Camp 2027$/);
+    expect(await call(keys.perso, "create_group", { nom: "Trop", parent: "Camp 2027" })).toMatch(/^Erreur : profondeur maximale de 4 niveaux/);
+    expect(await call(keys.perso, "create_group", { nom: "scoutisme", parent: "Perso" })).toMatch(/existe déjà/);
+    expect(await call(keys.perso, "create_group", { nom: "a/b", parent: "Perso" })).toMatch(/nom de groupe invalide/);
+    // Le sous-groupe hérite des droits : visible et utilisable tout de suite.
+    expect(await call(keys.perso, "set_project", { nom: "Veillée", groupe: "Camp 2027" })).toMatch(/enregistré/);
+  });
+
+  it("refuse les groupes en lecture seule ou invisibles", async () => {
+    await habilite("lecteur");
+    expect(await call(keys.lecteur, "create_group", { nom: "X", parent: "Perso" })).toMatch(/lecture seule/);
+    await habilite("pro");
+    expect(await call(keys.pro, "create_group", { nom: "X", parent: "Perso" })).toMatch(/introuvable/);
+    await habilite("perso");
+    expect(await call(keys.perso, "create_group", { nom: "X", parent: "Perso/Sensible" })).toMatch(/introuvable/);
+  });
+
+  it("donne la lecture-écriture sur un groupe racine à la clé qui le crée, et à elle seule", async () => {
+    await habilite("pro");
+    expect(await call(keys.pro, "create_group", { nom: "Asso" })).toMatch(/^ok #\d+ : Asso$/);
+    expect(await call(keys.pro, "list_groups")).toMatch(/• Asso \[lecture-écriture/);
+    expect(await call(keys.perso, "list_groups")).not.toMatch(/Asso/);
+  });
+
+  it("s'active depuis /admin", async () => {
+    const k = (await admin("GET", "cles")).cles.find((c) => c.name === "perso");
+    expect(k.can_create_groups).toBe(0);
+    expect((await admin("PATCH", `cles/${k.id}`, { creer_groupes: true })).ok).toBe(true);
+    expect(await outils(keys.perso)).toContain("create_group");
+    const r = await admin("POST", "cles", { nom: "neuve", groupe_defaut_id: g.pro, regles: { [g.pro]: "rw" }, creer_groupes: true });
+    expect((await admin("GET", "cles")).cles.find((c) => c.id === r.id).can_create_groups).toBe(1);
   });
 });
 

@@ -39,6 +39,7 @@ Tool names are in English; tool descriptions, parameters and server instructions
 | `update_task` | Update a task: status, due date, criticality… (done on a recurring task creates the next one) |
 | `list_tasks` | List tasks, one line each |
 | `list_groups` | List the groups this connector can see, with its rights |
+| `create_group` | Create a group or sub-group (only for keys allowed to, in `/admin`) |
 | `attach_file` | Attach a small text file |
 | `prepare_upload` | Get a one-time upload link for a larger or binary file |
 | `read_file` | Read a file or get a download link |

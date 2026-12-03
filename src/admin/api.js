@@ -232,7 +232,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
 
   // --- clés d'accès (une par compte Claude)
   if (res === "cles" && !id && m === "GET") {
-    const keys = (await db.prepare("SELECT id, name, default_group_id, show_reminders, created_at, last_used_at, revoked_at FROM api_keys ORDER BY revoked_at IS NOT NULL, created_at").all()).results;
+    const keys = (await db.prepare("SELECT id, name, default_group_id, show_reminders, can_create_groups, created_at, last_used_at, revoked_at FROM api_keys ORDER BY revoked_at IS NOT NULL, created_at").all()).results;
     const rules = (await db.prepare("SELECT key_id, group_id, access FROM api_key_rules").all()).results;
     for (const k of keys) k.regles = Object.fromEntries(rules.filter((r) => r.key_id === k.id).map((r) => [r.group_id, r.access]));
     return jsonOk({ cles: keys, cle_maitresse_active: masterKeyEnabled(env) });
@@ -245,7 +245,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     const rules = await rulesFrom(db, b.regles);
     await checkDefaultGroup(db, def, rules);
     const key = generateKey();
-    const r = await db.prepare("INSERT INTO api_keys(name, key_hash, default_group_id, show_reminders, created_at) VALUES (?,?,?,?,?)").bind(nom, await sha256hex(key), def, b.rappels === false ? 0 : 1, now()).run();
+    const r = await db.prepare("INSERT INTO api_keys(name, key_hash, default_group_id, show_reminders, can_create_groups, created_at) VALUES (?,?,?,?,?,?)").bind(nom, await sha256hex(key), def, b.rappels === false ? 0 : 1, b.creer_groupes ? 1 : 0, now()).run();
     const kid = r.meta.last_row_id;
     await db.batch(ruleStmts(db, kid, rules));
     return jsonOk({ ok: true, id: kid, cle: key, url: `${url.origin}/${key}/mcp` });
@@ -262,7 +262,8 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       : new Map((await db.prepare("SELECT group_id, access FROM api_key_rules WHERE key_id = ?").bind(k.id).all()).results.map((r) => [r.group_id, r.access]));
     await checkDefaultGroup(db, def, rules);
     const rappels = b.rappels != null ? (b.rappels ? 1 : 0) : k.show_reminders;
-    await db.batch([db.prepare("UPDATE api_keys SET name = ?, default_group_id = ?, show_reminders = ? WHERE id = ?").bind(nom, def, rappels, k.id), ...ruleStmts(db, k.id, rules)]);
+    const creer = b.creer_groupes != null ? (b.creer_groupes ? 1 : 0) : k.can_create_groups;
+    await db.batch([db.prepare("UPDATE api_keys SET name = ?, default_group_id = ?, show_reminders = ?, can_create_groups = ? WHERE id = ?").bind(nom, def, rappels, creer, k.id), ...ruleStmts(db, k.id, rules)]);
     return jsonOk({ ok: true });
   }
   if (res === "cles" && id && m === "DELETE") {

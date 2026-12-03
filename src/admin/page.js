@@ -43,11 +43,18 @@ a{color:var(--acc)}mark{background:#f6d365;color:#1d1d1b;border-radius:3px;paddi
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:8px;background:var(--txt);color:var(--bg);display:none;z-index:9}
 .empty{color:var(--mut);font-style:italic}progress{width:100%;margin-top:8px;display:none}
 details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}
+#qs{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
+#qs .box{width:min(640px,92vw);max-height:70vh;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
+#qs input{border:0;border-bottom:1px solid var(--bd);border-radius:12px 12px 0 0;padding:14px 16px;font-size:1.05rem;background:var(--card)}#qs input:focus{outline:none}
+#qs .res{overflow:auto;padding:4px 8px 8px}#qs h4{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:10px 8px 4px}
+#qs .r{padding:7px 10px;border-radius:8px;cursor:pointer}#qs .r.on{background:var(--bg);outline:1px solid var(--acc)}#qs .r .meta{display:block}
+#qs .hint{padding:6px 16px;font-size:.75rem;color:var(--mut);border-top:1px solid var(--bd)}#qs .hint.ko{color:var(--ko)}
 </style></head><body>
 <header><h1 id="home">🧠 Mémoire</h1><form id="sf"><input id="sq" type="search" placeholder="Rechercher dans tous les projets…"><button class="p">Chercher</button></form><button id="nfichiers">Fichiers</button><button id="ngroupes">Groupes</button><button id="ntaches">Tâches</button><button id="ncles">Clés</button><small>${escHtml(email)}</small></header>
 <div id="banner" style="display:none;padding:10px 16px;font-weight:600"></div>
 <div class="wrap"><aside><button class="p" id="newp" style="width:100%">+ Nouveau projet</button><div id="plist"></div></aside><main id="main"></main></div>
 <div id="toast"></div>
+<div id="qs"><div class="box"><input id="qsi" type="search" placeholder="Filtrer projets et groupes… (regex acceptées)" autocomplete="off" spellcheck="false"><div class="res" id="qsr"></div><div class="hint" id="qsh">↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer</div></div></div>
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -198,19 +205,19 @@ function rulesEditor(rules){return '<table style="width:100%;border-collapse:col
 state.groupes.map((g)=>'<tr><td style="padding:4px 0 4px '+(g.niveau-1)*16+'px">'+esc(g.nom)+'</td><td><select data-rule="'+g.id+'"><option value="">'+(g.parent_id?"hérité":"— (aucun accès)")+"</option>"+["rw","ro","none"].map((r)=>'<option value="'+r+'"'+(rules[g.id]===r?" selected":"")+">"+RIGHTS[r]+"</option>").join("")+'</select></td><td class="meta" data-eff="'+g.id+'"></td></tr>').join("")+"</table>"}
 function bindRules(root){const upd=()=>{const r=readRules(root),e=effective(r);$$("[data-eff]",root).forEach((td)=>td.textContent=RIGHTS[e[td.dataset.eff]])};$$("[data-rule]",root).forEach((s)=>s.onchange=upd);upd()}
 const readRules=(root)=>Object.fromEntries($$("[data-rule]",root).filter((s)=>s.value).map((s)=>[s.dataset.rule,s.value]));
-function keyForm(k){k=k||{regles:{}};return '<label>Nom (ex. « Claude perso »)</label><input name="nom" value="'+esc(k.name||"")+'" required><label>Groupe par défaut (souvenirs sans projet ; doit être en lecture-écriture)</label><select name="defaut">'+groupOpts(k.default_group_id)+'</select><label style="display:flex;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" name="rappels" style="width:auto"'+(k.show_reminders===0?"":" checked")+'> Affiche les rappels de tâches en début de conversation</label><label>Droits</label>'+rulesEditor(k.regles)}
+function keyForm(k){k=k||{regles:{}};return '<label>Nom (ex. « Claude perso »)</label><input name="nom" value="'+esc(k.name||"")+'" required><label>Groupe par défaut (souvenirs sans projet ; doit être en lecture-écriture)</label><select name="defaut">'+groupOpts(k.default_group_id)+'</select><label style="display:flex;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" name="rappels" style="width:auto"'+(k.show_reminders===0?"":" checked")+'> Affiche les rappels de tâches en début de conversation</label><label style="display:flex;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" name="creer_groupes" style="width:auto"'+(k.can_create_groups===1?" checked":"")+'> Peut créer des groupes et sous-groupes (sous-groupes seulement dans ses groupes en lecture-écriture)</label><label>Droits</label>'+rulesEditor(k.regles)}
 async function clesPage(created){state.cur=null;renderList();const j=await api("GET","cles");
 let h=created?'<section class="card" style="border-color:var(--acc)"><h2>Clé créée</h2><p>Copie cette URL dans le connecteur du compte Claude concerné. <b>Elle ne sera plus jamais affichée.</b></p><input readonly value="'+esc(created.url)+'" onclick="this.select()"></section>':"";
 h+='<section class="card"><h2>Clés d\\'accès</h2><p class="meta">Une clé par compte Claude. L\\'URL du connecteur est <code>'+esc(location.origin)+'/&lt;clé&gt;/mcp</code>. Clé maîtresse (MEMORY_SECRET, accès à tout) : <b>'+(j.cle_maitresse_active?"active":"désactivée")+"</b>"+(j.cle_maitresse_active?" — mets MASTER_KEY_ENABLED à « false » une fois tes comptes passés sur leurs propres clés.":"")+"</p>"+
 (j.cles.map((k)=>{const e=effective(k.regles),vis=state.groupes.filter((g)=>e[g.id]!=="none").map((g)=>esc(g.chemin)+(e[g.id]==="ro"?" (lecture)":""));
-return '<div class="item" data-kid="'+k.id+'"'+(k.revoked_at?' style="opacity:.55"':"")+'><div class="t">'+esc(k.name)+(k.revoked_at?" — révoquée le "+day(k.revoked_at):"")+'</div><div class="meta">Défaut : '+esc(gpath(k.default_group_id))+" · créée "+day(k.created_at)+" · dernière utilisation "+(k.last_used_at?day(k.last_used_at):"jamais")+(k.show_reminders===0?" · sans rappels":"")+'</div><div class="meta">Accès : '+(vis.join(", ")||"aucun")+"</div>"+
+return '<div class="item" data-kid="'+k.id+'"'+(k.revoked_at?' style="opacity:.55"':"")+'><div class="t">'+esc(k.name)+(k.revoked_at?" — révoquée le "+day(k.revoked_at):"")+'</div><div class="meta">Défaut : '+esc(gpath(k.default_group_id))+" · créée "+day(k.created_at)+" · dernière utilisation "+(k.last_used_at?day(k.last_used_at):"jamais")+(k.show_reminders===0?" · sans rappels":"")+(k.can_create_groups===1?" · crée des groupes":"")+'</div><div class="meta">Accès : '+(vis.join(", ")||"aucun")+"</div>"+
 (k.revoked_at?"":'<div class="acts"><button data-a="kedit">Modifier</button><button data-a="kdel" class="d">Révoquer</button></div>')+"</div>"}).join("")||'<p class="empty">Aucune clé.</p>')+
 '</section><section class="card"><h3 style="margin-top:0">Nouvelle clé</h3><form id="kf">'+keyForm(null)+'<div class="acts"><button class="p">Créer la clé</button></div></form></section>';
 $("#main").innerHTML=h;bindRules($("#kf"));
-$("#kf").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","cles",{nom:f.nom.value,groupe_defaut_id:Number(f.defaut.value),rappels:f.rappels.checked,regles:readRules(f)});toast("Clé créée");clesPage(r)};
+$("#kf").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","cles",{nom:f.nom.value,groupe_defaut_id:Number(f.defaut.value),rappels:f.rappels.checked,creer_groupes:f.creer_groupes.checked,regles:readRules(f)});toast("Clé créée");clesPage(r)};
 $$("#main [data-kid]").forEach((el)=>{const k=j.cles.find((x)=>x.id===Number(el.dataset.kid));if(k.revoked_at)return;
 $('[data-a="kedit"]',el).onclick=()=>{el.innerHTML='<form>'+keyForm(k)+'<div class="acts"><button class="p">Enregistrer</button><button type="button" data-a="cancel">Annuler</button></div></form>';const f=$("form",el);bindRules(f);
-f.onsubmit=async(e)=>{e.preventDefault();await api("PATCH","cles/"+k.id,{nom:f.nom.value,groupe_defaut_id:Number(f.defaut.value),rappels:f.rappels.checked,regles:readRules(f)});toast("Clé modifiée");clesPage()};$('[data-a="cancel"]',el).onclick=()=>clesPage()};
+f.onsubmit=async(e)=>{e.preventDefault();await api("PATCH","cles/"+k.id,{nom:f.nom.value,groupe_defaut_id:Number(f.defaut.value),rappels:f.rappels.checked,creer_groupes:f.creer_groupes.checked,regles:readRules(f)});toast("Clé modifiée");clesPage()};$('[data-a="cancel"]',el).onclick=()=>clesPage()};
 $('[data-a="kdel"]',el).onclick=async()=>{if(!confirm("Révoquer la clé « "+k.name+" » ?\\nLe connecteur qui l'utilise cessera immédiatement de fonctionner."))return;await api("DELETE","cles/"+k.id);toast("Clé révoquée");clesPage()}})}
 
 // --- tâches : types, niveaux de criticité, réglages
@@ -277,6 +284,33 @@ c.metriques.map((r)=>'<tr style="'+(r.ratio>=1?"color:var(--ko);font-weight:600"
 async function home(){state.cur=null;renderList();const [t,c]=await Promise.all([api("GET","tags"),api("GET","conso")]);banner(c);
 $("#main").innerHTML='<section class="card"><h2>Bienvenue</h2><p>Choisis un projet à gauche, ou cherche dans toute la mémoire.</p><h3>Tags</h3><div>'+(t.tags.map((x)=>'<span class="tag" data-tag="'+esc(x.name)+'">'+esc(x.name)+" ("+x.n+")</span>").join("")||'<span class="empty">Aucun tag.</span>')+"</div></section>"+consoHtml(c);
 $$("#main .tag").forEach((x)=>x.onclick=()=>search("",x.dataset.tag))}
+
+// --- recherche rapide : Shift deux fois de suite ouvre une popin qui filtre projets et groupes en direct (regex, surlignage).
+const QS={sel:0,items:[],last:0};
+// Regex insensible à la casse ; si l'expression est invalide, recherche littérale.
+function qsRegex(q){try{return {re:new RegExp(q,"gi"),ok:true}}catch(_){return {re:new RegExp(q.replace(/[^\\w\\s]/g,(c)=>"\\\\"+c),"gi"),ok:false}}}
+// Échappe le texte et entoure chaque correspondance de <mark>.
+function qsHl(text,re){text=String(text??"");if(!re)return esc(text);let out="",i=0,m;re.lastIndex=0;
+while((m=re.exec(text))){if(!m[0].length){re.lastIndex++;continue}out+=esc(text.slice(i,m.index))+"<mark>"+esc(m[0])+"</mark>";i=m.index+m[0].length}return out+esc(text.slice(i))}
+const qsHit=(re,...f)=>f.some((x)=>{re.lastIndex=0;return re.test(String(x??""))});
+function qsRender(){const q=$("#qsi").value,h=$("#qsh");let re=null;
+if(q){const r=qsRegex(q);re=r.re;h.textContent=r.ok?"↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer":"Regex invalide : recherche du texte tel quel.";h.className="hint"+(r.ok?"":" ko")}
+const ps=state.projets.filter((p)=>!re||qsHit(re,p.name,p.description,gpath(p.group_id))),gs=state.groupes.filter((g)=>!re||qsHit(re,g.chemin,g.description));
+QS.items=[...ps.map((p)=>({t:"p",id:p.id})),...gs.map((g)=>({t:"g",id:g.id}))];QS.sel=Math.min(QS.sel,Math.max(QS.items.length-1,0));let k=0;
+const row=(html)=>'<div class="r'+(k===QS.sel?" on":"")+'" data-i="'+k+++'">'+html+"</div>";
+$("#qsr").innerHTML=(ps.length?"<h4>Projets ("+ps.length+")</h4>"+ps.map((p)=>row(qsHl(p.name,re)+(p.status!=="actif"?' <span class="meta" style="display:inline">('+esc(p.status)+")</span>":"")+'<span class="meta">'+qsHl(gpath(p.group_id),re)+(p.description?" · "+qsHl(p.description,re):"")+"</span>")).join(""):"")+
+(gs.length?"<h4>Groupes ("+gs.length+")</h4>"+gs.map((g)=>row(qsHl(g.chemin,re)+(g.description?'<span class="meta">'+qsHl(g.description,re)+"</span>":""))).join(""):"")+
+(QS.items.length?"":'<p class="empty" style="padding:8px">Aucun résultat.</p>');
+$$("#qsr .r").forEach((el)=>{el.onclick=()=>{QS.sel=Number(el.dataset.i);qsOpen()};el.onmousemove=()=>{if(QS.sel!==Number(el.dataset.i)){QS.sel=Number(el.dataset.i);$$("#qsr .r").forEach((x)=>x.classList.toggle("on",x===el))}}});
+const on=$("#qsr .r.on");if(on)on.scrollIntoView({block:"nearest"})}
+function qsShow(){const b=$("#qs");b.style.display="flex";const i=$("#qsi");i.select();i.focus();qsRender()}
+function qsHide(){$("#qs").style.display="none"}
+async function qsOpen(){const it=QS.items[QS.sel];if(!it)return;qsHide();
+if(it.t==="p")return openProjet(it.id);groupesPage();const el=$('#main [data-gid="'+it.id+'"]');if(el){el.scrollIntoView({block:"center"});el.style.outline="2px solid var(--acc)";setTimeout(()=>el.style.outline="",1800)}}
+$("#qsi").oninput=()=>{QS.sel=0;qsRender()};
+$("#qsi").onkeydown=(e)=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const n=QS.items.length;if(n){QS.sel=(QS.sel+(e.key==="ArrowDown"?1:n-1))%n;qsRender()}}else if(e.key==="Enter"){e.preventDefault();qsOpen()}else if(e.key==="Escape")qsHide()};
+$("#qs").onclick=(e)=>{if(e.target.id==="qs")qsHide()};
+document.addEventListener("keydown",(e)=>{if(e.key!=="Shift"){QS.last=0;return}if(e.repeat)return;const t=Date.now();if(t-QS.last<400){QS.last=0;$("#qs").style.display==="flex"?qsHide():qsShow()}else QS.last=t});
 
 $("#sf").onsubmit=(e)=>{e.preventDefault();const q=$("#sq").value.trim();if(q)search(q)};
 $("#home").onclick=home;$("#nfichiers").onclick=()=>fichiersPage();$("#ngroupes").onclick=groupesPage;$("#ncles").onclick=()=>clesPage();$("#ntaches").onclick=tachesPage;
