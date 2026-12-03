@@ -43,25 +43,32 @@ a{color:var(--acc)}mark{background:#f6d365;color:#1d1d1b;border-radius:3px;paddi
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:8px;background:var(--txt);color:var(--bg);display:none;z-index:9}
 .empty{color:var(--mut);font-style:italic}progress{width:100%;margin-top:8px;display:none}
 details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}
+.item pre.clamp{max-height:220px;overflow-y:auto}
+.pen{padding:2px 6px;border:0;background:none;font-size:.95rem;line-height:1;opacity:.55;flex:0 0 auto}.pen:hover{opacity:1;background:var(--bg)}
 #qs{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
 #qs .box{width:min(640px,92vw);max-height:70vh;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
 #qs input{border:0;border-bottom:1px solid var(--bd);border-radius:12px 12px 0 0;padding:14px 16px;font-size:1.05rem;background:var(--card)}#qs input:focus{outline:none}
 #qs .res{overflow:auto;padding:4px 8px 8px}#qs h4{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:10px 8px 4px}
 #qs .r{padding:7px 10px;border-radius:8px;cursor:pointer}#qs .r.on{background:var(--bg);outline:1px solid var(--acc)}#qs .r .meta{display:block}
+#qs .chips{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--bd)}
+#qs .chip{font-size:.8rem;padding:3px 10px;border-radius:99px;border:1px solid var(--bd);background:var(--bg);color:var(--mut)}
+#qs .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
 #qs .hint{padding:6px 16px;font-size:.75rem;color:var(--mut);border-top:1px solid var(--bd)}#qs .hint.ko{color:var(--ko)}
 </style></head><body>
-<header><h1 id="home">🧠 Mémoire</h1><form id="sf"><input id="sq" type="search" placeholder="Rechercher dans tous les projets…"><button class="p">Chercher</button></form><button id="nfichiers">Fichiers</button><button id="ngroupes">Groupes</button><button id="ntaches">Tâches</button><button id="ncles">Clés</button><small>${escHtml(email)}</small></header>
+<header><h1 id="home">🧠 Mémoire</h1><form id="sf"><input id="sq" type="search" placeholder="Rechercher dans tous les projets…"><button class="p">Chercher</button></form><button id="nfichiers">Fichiers</button><button id="ngroupes">Groupes</button><button id="ntaches">Tâches</button><button id="ntypes">Types</button><button id="ncles">Clés</button><small>${escHtml(email)}</small></header>
 <div id="banner" style="display:none;padding:10px 16px;font-weight:600"></div>
 <div class="wrap"><aside><button class="p" id="newp" style="width:100%">+ Nouveau projet</button><div id="plist"></div></aside><main id="main"></main></div>
 <div id="toast"></div>
-<div id="qs"><div class="box"><input id="qsi" type="search" placeholder="Filtrer projets et groupes… (regex acceptées)" autocomplete="off" spellcheck="false"><div class="res" id="qsr"></div><div class="hint" id="qsh">↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer</div></div></div>
+<div id="qs"><div class="box"><input id="qsi" type="search" placeholder="Filtrer… (regex acceptées)" autocomplete="off" spellcheck="false"><div class="chips" id="qsc"><button type="button" class="chip" data-f="p">Projets</button><button type="button" class="chip" data-f="g">Groupes</button><button type="button" class="chip" data-f="m">Souvenirs</button></div><div class="res" id="qsr"></div><div class="hint" id="qsh">↑ ↓ choisir · Entrée ouvrir · Alt+1/2/3 filtres · Échap fermer</div></div></div>
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const STATUTS=["actif","en pause","termine","archive"],TYPES=["note","decision","fait","idee","resume","tache","evenement"],MAX=${MAX_BYTES};
+const STATUTS=["actif","en pause","termine","archive"],MAX=${MAX_BYTES};
 const fmt=(n)=>n<1024?n+" o":n<1048576?Math.round(n/1024)+" Ko":(n/1048576).toFixed(1)+" Mo";
 const day=(s)=>(s||"").slice(0,10);
-let state={projets:[],sans:[],groupes:[],cur:null};
+let state={projets:[],sans:[],groupes:[],cur:null,types:[]};
+// Types de souvenir (administrables) ; un type inconnu (ancien souvenir) reste proposé.
+const kindNames=(cur)=>{const l=state.types.map((t)=>t.name);return cur&&!l.includes(cur)?[...l,cur]:l};
 const gpath=(id)=>(state.groupes.find((g)=>g.id===id)||{}).chemin||"?";
 function toast(m,ko){const t=$("#toast");t.textContent=m;t.style.background=ko?"var(--ko)":"";t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ko?5000:2200)}
 async function api(method,path,body){const o={method,headers:{}};if(body instanceof FormData)o.body=body;else if(body!==undefined){o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
@@ -73,7 +80,7 @@ const pname=(id)=>(state.projets.find((p)=>p.id===id)||{}).name;
 const parentOpts=(self,cur)=>'<option value="">— aucun (projet principal) —</option>'+state.projets.filter((p)=>!p.parent_id&&(!self||p.id!==self.id)).map((p)=>'<option value="'+p.id+'"'+(p.id===cur?" selected":"")+">"+esc(p.name)+" ("+esc(gpath(p.group_id))+")</option>").join("");
 const groupOpts=(cur,empty)=>(empty?'<option value="">'+esc(empty)+"</option>":"")+state.groupes.map((g)=>'<option value="'+g.id+'"'+(g.id===cur?" selected":"")+">"+esc(g.chemin)+"</option>").join("");
 
-async function loadProjets(){const [g,j,tc]=await Promise.all([api("GET","groupes"),api("GET","projets"),api("GET","taches-config")]);state.tconf=tc;state.groupes=g.groupes;state.maxDepth=g.profondeur_max;state.projets=j.projets;state.sans=j.sans_projet;renderList()}
+async function loadProjets(){const [g,j,tc,ty]=await Promise.all([api("GET","groupes"),api("GET","projets"),api("GET","taches-config"),api("GET","types-souvenirs")]);state.tconf=tc;state.types=ty.types;state.groupes=g.groupes;state.maxDepth=g.profondeur_max;state.projets=j.projets;state.sans=j.sans_projet;renderList()}
 function renderList(){const act=state.projets.filter((p)=>p.status!=="archive"),arc=state.projets.filter((p)=>p.status==="archive");
 const li=(p,lab,sub)=>'<li data-k="p:'+p.id+'" class="'+(state.cur==="p:"+p.id?"sel ":"")+(p.status==="archive"?"arch":"")+'"'+(sub?' style="padding-left:24px"':"")+"><span>"+(sub?'<span class="meta">↳ </span>':"")+esc(lab||p.name)+'</span><span class="n">'+p.n_souvenirs+(p.n_fichiers?" · "+p.n_fichiers+" 📎":"")+"</span></li>";
 const ids=new Set(act.map((p)=>p.id)),kids=(p)=>act.filter((c)=>c.parent_id===p.id);
@@ -89,7 +96,7 @@ const sel=(n,list,cur)=>'<select name="'+n+'">'+list.map((x)=>"<option"+(x.name=
 return '<fieldset data-task style="border:1px solid var(--bd);border-radius:8px;margin-top:10px;padding:4px 12px 10px"><legend class="meta">Tâche</legend><div class="row"><div><label>Date</label><input name="t_date" type="date" value="'+esc(t.date||"")+'"></div><div><label>Heure (facultative)</label><input name="t_heure" type="time" value="'+esc(t.heure||"")+'"></div><div><label>Criticité</label>'+sel("t_crit",c.niveaux,t.criticite||(dl&&dl.name))+"</div></div>"+
 '<div class="row"><div><label>Type</label>'+sel("t_type",c.types,t.type||(dt&&dt.name))+'</div><div><label>Statut</label><select name="t_statut">'+Object.keys(TSTAT).map((k)=>'<option value="'+k+'"'+((t.statut||"a_faire")===k?" selected":"")+">"+TSTAT[k]+"</option>").join("")+'</select></div><div><label>Récurrence (ex. 1 mois)</label><input name="t_rec" value="'+esc(t.recurrence||"")+'"></div></div></fieldset>'}
 function memForm(m,pid,gid){m=m||{};return '<label>Titre</label><input name="titre" value="'+esc(m.title)+'" required><label>Contenu</label><textarea name="contenu" class="big" required>'+esc(m.content)+'</textarea>'+
-'<div class="row"><div><label>Tags (séparés par des virgules)</label><input name="tags" value="'+esc((m.tags||[]).join(", "))+'"></div><div><label>Type</label><select name="type">'+opts(TYPES,m.kind||"note")+'</select></div></div>'+
+'<div class="row"><div><label>Tags (séparés par des virgules)</label><input name="tags" value="'+esc((m.tags||[]).join(", "))+'"></div><div><label>Type</label><select name="type">'+opts(kindNames(m.kind||"note"),m.kind||"note")+'</select></div></div>'+
 '<div class="row"><div><label>Projet</label><select name="projet_id">'+projOpts(pid)+'</select></div><div><label>Groupe (si aucun projet)</label><select name="groupe_id">'+groupOpts(gid)+"</select></div></div>"+taskFields(m.tache)}
 const memData=(f)=>{const o={titre:f.titre.value,contenu:f.contenu.value,type:f.type.value,projet_id:f.projet_id.value?Number(f.projet_id.value):null,groupe_id:Number(f.groupe_id.value),tags:f.tags.value.split(",").map((s)=>s.trim()).filter(Boolean)};
 if(o.type==="tache")o.tache={echeance:f.t_date.value?f.t_date.value+(f.t_heure.value?" "+f.t_heure.value:""):"",criticite:f.t_crit.value,type:f.t_type.value,statut:f.t_statut.value,recurrence:f.t_rec.value};return o};
@@ -99,9 +106,9 @@ function bindTaskToggle(root){$$("form",root).concat(root.tagName==="FORM"?[root
 const TSTAT={a_faire:"à faire",silencieux:"silencieuse",fait:"faite",annule:"annulée"};
 const frDate=(d)=>d?d.slice(8,10)+"/"+d.slice(5,7)+"/"+d.slice(0,4):"";
 function taskMeta(t){return '<div class="meta">⏰ '+(t.date?esc(frDate(t.date)+(t.heure?" "+t.heure:"")):"sans échéance")+" · "+esc(t.criticite)+" · "+esc(t.type)+" · "+esc(TSTAT[t.statut]||t.statut)+(t.recurrence?" · ↻ "+esc(t.recurrence):"")+(t.synchro?" · 📅 Google":"")+"</div>"}
-function memItem(s){return '<div class="item" data-mid="'+s.id+'"><div class="t">'+esc(s.title)+'</div><div class="meta">#'+s.id+" · "+esc(s.kind)+" · modifié "+day(s.updated_at)+(s.source?" · "+esc(s.source):"")+"</div>"+(s.tache?taskMeta(s.tache):"")+
+function memItem(s){return '<div class="item" data-mid="'+s.id+'"><div class="t" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><span>'+esc(s.title)+'</span><span style="display:flex;gap:2px;flex:0 0 auto"><button type="button" class="pen" data-a="fold" title="Tout déployer" aria-label="Tout déployer" hidden>⤢</button><button type="button" class="pen" data-a="pen" title="Modifier ce souvenir" aria-label="Modifier ce souvenir">✏️</button></span></div><div class="meta">#'+s.id+" · "+esc(s.kind)+" · modifié "+day(s.updated_at)+(s.source?" · "+esc(s.source):"")+"</div>"+(s.tache?taskMeta(s.tache):"")+
 (s.tags.length?"<div>"+s.tags.map((t)=>'<span class="tag" data-tag="'+esc(t)+'">'+esc(t)+"</span>").join("")+"</div>":"")+
-"<pre>"+esc(s.content)+'</pre><div class="acts"><button data-a="edit">Modifier</button><button data-a="del" class="d">Supprimer</button></div></div>'}
+'<pre class="clamp">'+esc(s.content)+'</pre><div class="acts"><button data-a="edit">Modifier</button><button data-a="del" class="d">Supprimer</button></div></div>'}
 
 function fileItem(f){return '<div class="item" data-fid="'+esc(f.id)+'"><div class="row"><div><a href="/admin/fichiers/'+encodeURIComponent(f.id)+'?voir" target="_blank" rel="noopener">'+esc(f.filename)+'</a> <a href="/admin/fichiers/'+encodeURIComponent(f.id)+'" title="Télécharger">⬇</a> <span class="meta">'+fmt(f.size)+" · "+day(f.created_at)+(f.memory_id?" · souvenir #"+f.memory_id:"")+" · id "+esc(f.id)+"</span>"+
 (f.description?'<div class="meta">'+esc(f.description)+"</div>":"")+'</div></div><div class="acts"><button data-a="fedit">Modifier</button><button data-a="fdel" class="d">Supprimer</button></div></div>'}
@@ -291,35 +298,70 @@ async function home(){state.cur=null;renderList();const [t,c]=await Promise.all(
 $("#main").innerHTML='<section class="card"><h2>Bienvenue</h2><p>Choisis un projet à gauche, ou cherche dans toute la mémoire.</p><h3>Tags</h3><div>'+(t.tags.map((x)=>'<span class="tag" data-tag="'+esc(x.name)+'">'+esc(x.name)+" ("+x.n+")</span>").join("")||'<span class="empty">Aucun tag.</span>')+"</div></section>"+consoHtml(c);
 $$("#main .tag").forEach((x)=>x.onclick=()=>search("",x.dataset.tag))}
 
+// --- types de souvenir
+async function typesPage(){state.cur=null;renderList();const j=await api("GET","types-souvenirs");state.types=j.types;
+const row=(t)=>'<div class="item" data-kind="'+esc(t.name)+'"><div class="t">'+esc(t.name)+(t.fixe?' <span class="meta">(lié aux tâches)</span>':"")+'</div><div class="meta">'+t.n_souvenirs+" souvenir(s) · ordre "+t.position+(t.description?" · "+esc(t.description):"")+'</div><div class="acts"><button data-a="kedit">Modifier</button>'+(t.fixe?"":'<button data-a="kdel" class="d">Supprimer</button>')+"</div></div>";
+$("#main").innerHTML='<section class="card"><h2>Types de souvenir</h2><p class="meta">Claude voit la liste et les descriptions dans ses outils (à jour à la prochaine connexion du connecteur). Nom court sans espace ; renommer un type renomme ses souvenirs.</p>'+j.types.map(row).join("")+
+'</section><section class="card"><h3 style="margin-top:0">Nouveau type</h3><form id="kf"><div class="row"><div><label>Nom (ex. « recette »)</label><input name="nom" required maxlength="30"></div><div style="max-width:120px"><label>Ordre</label><input name="position" type="number" min="0" max="999" placeholder="auto"></div></div><label>Description (aide Claude à choisir)</label><input name="description" placeholder="Facultatif"><div class="acts"><button class="p">Créer</button></div></form></section>';
+$("#kf").onsubmit=async(e)=>{e.preventDefault();const f=e.target;await api("POST","types-souvenirs",{nom:f.nom.value,description:f.description.value,position:f.position.value===""?undefined:Number(f.position.value)});toast("Type créé");typesPage()};
+$$("#main [data-kind]").forEach((el)=>{const t=j.types.find((x)=>x.name===el.dataset.kind),u="types-souvenirs/"+encodeURIComponent(t.name);
+$('[data-a="kedit"]',el).onclick=()=>{el.innerHTML='<form><div class="row"><div><label>Nom</label><input name="nom" value="'+esc(t.name)+'"'+(t.fixe?" readonly":"")+' required></div><div style="max-width:120px"><label>Ordre</label><input name="position" type="number" min="0" max="999" value="'+t.position+'"></div></div><label>Description</label><input name="description" value="'+esc(t.description)+'"><div class="acts"><button class="p">Enregistrer</button><button type="button" data-a="cancel">Annuler</button></div></form>';
+$("form",el).onsubmit=async(e)=>{e.preventDefault();const f=e.target;await api("PATCH",u,{nom:f.nom.value,description:f.description.value,position:Number(f.position.value)});toast("Type modifié");typesPage()};$('[data-a="cancel"]',el).onclick=typesPage};
+const del=$('[data-a="kdel"]',el);if(del)del.onclick=async()=>{let vers="note";if(t.n_souvenirs){vers=prompt(t.n_souvenirs+" souvenir(s) de type « "+t.name+" ». Vers quel type les passer ?\\nTypes : "+j.types.filter((x)=>x.name!==t.name&&!x.fixe).map((x)=>x.name).join(", "),"note");if(!vers)return}
+else if(!confirm("Supprimer le type « "+t.name+" » ?"))return;const r=await api("DELETE",u+"?vers="+encodeURIComponent(vers));toast("Type supprimé"+(r.deplaces?" ("+r.deplaces+" souvenir(s) → "+vers+")":""));typesPage()}})}
+
+// Texte des souvenirs limité en hauteur (barre de défilement) ; l'icône ⤢ / ⤡ le déploie ou le replie.
+// L'icône n'apparaît que si le texte dépasse.
+function foldIcons(){$$("#main [data-mid]").forEach((it)=>{const pre=$("pre",it),b=$('[data-a="fold"]',it);if(!pre||!b)return;
+const open=!pre.classList.contains("clamp");b.hidden=!open&&pre.scrollHeight<=pre.clientHeight+2;b.textContent=open?"⤡":"⤢";b.title=b.ariaLabel=open?"Replier":"Tout déployer"})}
+new MutationObserver(()=>requestAnimationFrame(foldIcons)).observe($("#main"),{childList:true,subtree:true});
+addEventListener("resize",()=>requestAnimationFrame(foldIcons));
+document.addEventListener("click",(e)=>{const b=e.target.closest('[data-a="fold"]');if(!b)return;const pre=$("pre",b.closest(".item"));if(pre){pre.classList.toggle("clamp");foldIcons()}});
+// Crayon en haut d'un souvenir : même action que son bouton « Modifier ».
+document.addEventListener("click",(e)=>{const b=e.target.closest('[data-a="pen"]');if(!b)return;const it=b.closest(".item"),ed=it&&$('[data-a="edit"]',it);if(ed)ed.click()});
+
 // --- recherche rapide : Shift deux fois de suite ouvre une popin qui filtre projets et groupes en direct (regex, surlignage).
-const QS={sel:0,items:[],last:0};
+const QS={sel:0,items:[],last:0,mem:null,f:(()=>{try{return JSON.parse(localStorage.getItem("qsf"))||{p:1,g:1,m:1}}catch(_){return {p:1,g:1,m:1}}})()};
+const QS_HINT="↑ ↓ choisir · Entrée ouvrir · Alt+1/2/3 filtres · Échap fermer";
+// Index des souvenirs, chargé à l'ouverture de la popin quand le filtre « Souvenirs » est actif.
+async function qsLoadMem(){if(!QS.f.m||QS.mem)return;QS.mem=[];try{QS.mem=(await api("GET","souvenirs-index")).souvenirs}catch(_){QS.mem=null}qsRender()}
+function qsToggle(k){QS.f[k]=QS.f[k]?0:1;localStorage.setItem("qsf",JSON.stringify(QS.f));QS.sel=0;qsLoadMem();qsRender()}
+// Extrait du texte autour de la première correspondance.
+function qsSnip(text,re){text=String(text??"").replace(/\\s+/g," ");if(!re)return text.slice(0,120);re.lastIndex=0;const m=re.exec(text);if(!m)return text.slice(0,120);
+const a=Math.max(0,m.index-50),b=Math.min(text.length,m.index+m[0].length+70);return (a?"…":"")+text.slice(a,b)+(b<text.length?"…":"")}
 // Regex insensible à la casse ; si l'expression est invalide, recherche littérale.
 function qsRegex(q){try{return {re:new RegExp(q,"gi"),ok:true}}catch(_){return {re:new RegExp(q.replace(/[^\\w\\s]/g,(c)=>"\\\\"+c),"gi"),ok:false}}}
 // Échappe le texte et entoure chaque correspondance de <mark>.
 function qsHl(text,re){text=String(text??"");if(!re)return esc(text);let out="",i=0,m;re.lastIndex=0;
 while((m=re.exec(text))){if(!m[0].length){re.lastIndex++;continue}out+=esc(text.slice(i,m.index))+"<mark>"+esc(m[0])+"</mark>";i=m.index+m[0].length}return out+esc(text.slice(i))}
 const qsHit=(re,...f)=>f.some((x)=>{re.lastIndex=0;return re.test(String(x??""))});
-function qsRender(){const q=$("#qsi").value,h=$("#qsh");let re=null;
-if(q){const r=qsRegex(q);re=r.re;h.textContent=r.ok?"↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer":"Regex invalide : recherche du texte tel quel.";h.className="hint"+(r.ok?"":" ko")}
-const ps=state.projets.filter((p)=>!re||qsHit(re,p.name,p.description,gpath(p.group_id),pname(p.parent_id))),gs=state.groupes.filter((g)=>!re||qsHit(re,g.chemin,g.description));
-QS.items=[...ps.map((p)=>({t:"p",id:p.id})),...gs.map((g)=>({t:"g",id:g.id}))];QS.sel=Math.min(QS.sel,Math.max(QS.items.length-1,0));let k=0;
+function qsRender(){const q=$("#qsi").value,h=$("#qsh");let re=null;if(!q){h.textContent=QS_HINT;h.className="hint"}
+if(q){const r=qsRegex(q);re=r.re;h.textContent=r.ok?QS_HINT:"Regex invalide : recherche du texte tel quel.";h.className="hint"+(r.ok?"":" ko")}
+$$("#qsc .chip").forEach((c)=>c.classList.toggle("on",!!QS.f[c.dataset.f]));
+const ps=QS.f.p?state.projets.filter((p)=>!re||qsHit(re,p.name,p.description,gpath(p.group_id),pname(p.parent_id))):[],gs=QS.f.g?state.groupes.filter((g)=>!re||qsHit(re,g.chemin,g.description)):[];
+const ms=QS.f.m&&re&&QS.mem?QS.mem.filter((m)=>qsHit(re,m.title,m.content)).slice(0,50):[];
+QS.items=[...ps.map((p)=>({t:"p",id:p.id})),...gs.map((g)=>({t:"g",id:g.id})),...ms.map((m)=>({t:"m",id:m.id,pid:m.project_id,gid:m.group_id}))];QS.sel=Math.min(QS.sel,Math.max(QS.items.length-1,0));let k=0;
 const row=(html)=>'<div class="r'+(k===QS.sel?" on":"")+'" data-i="'+k+++'">'+html+"</div>";
 $("#qsr").innerHTML=(ps.length?"<h4>Projets ("+ps.length+")</h4>"+ps.map((p)=>row((p.parent_id?'<span class="meta" style="display:inline">'+qsHl(pname(p.parent_id),re)+" › </span>":"")+qsHl(p.name,re)+(p.status!=="actif"?' <span class="meta" style="display:inline">('+esc(p.status)+")</span>":"")+'<span class="meta">'+qsHl(gpath(p.group_id),re)+(p.description?" · "+qsHl(p.description,re):"")+"</span>")).join(""):"")+
 (gs.length?"<h4>Groupes ("+gs.length+")</h4>"+gs.map((g)=>row(qsHl(g.chemin,re)+(g.description?'<span class="meta">'+qsHl(g.description,re)+"</span>":""))).join(""):"")+
-(QS.items.length?"":'<p class="empty" style="padding:8px">Aucun résultat.</p>');
+(ms.length?"<h4>Souvenirs ("+ms.length+(ms.length===50?"+":"")+")</h4>"+ms.map((m)=>row(qsHl(m.title,re)+'<span class="meta">'+esc(m.project_id?pname(m.project_id)||"":gpath(m.group_id)+" · sans projet")+" · "+qsHl(qsSnip(m.content,re),re)+"</span>")).join(""):"")+
+(QS.f.m&&!q?'<p class="meta" style="padding:4px 8px">Tape quelque chose pour chercher aussi dans les souvenirs.</p>':"")+(QS.f.m&&q&&QS.mem&&!QS.mem.length?'<p class="meta" style="padding:4px 8px">Chargement des souvenirs…</p>':"")+
+(QS.items.length||(!QS.f.p&&!QS.f.g&&!QS.f.m)?"":'<p class="empty" style="padding:8px">Aucun résultat.</p>')+(!QS.f.p&&!QS.f.g&&!QS.f.m?'<p class="empty" style="padding:8px">Active au moins un filtre.</p>':"");
 $$("#qsr .r").forEach((el)=>{el.onclick=()=>{QS.sel=Number(el.dataset.i);qsOpen()};el.onmousemove=()=>{if(QS.sel!==Number(el.dataset.i)){QS.sel=Number(el.dataset.i);$$("#qsr .r").forEach((x)=>x.classList.toggle("on",x===el))}}});
 const on=$("#qsr .r.on");if(on)on.scrollIntoView({block:"nearest"})}
-function qsShow(){const b=$("#qs");b.style.display="flex";const i=$("#qsi");i.select();i.focus();qsRender()}
+function qsShow(){const b=$("#qs");b.style.display="flex";const i=$("#qsi");i.select();i.focus();QS.mem=null;qsRender();qsLoadMem()}
 function qsHide(){$("#qs").style.display="none"}
 async function qsOpen(){const it=QS.items[QS.sel];if(!it)return;qsHide();
-if(it.t==="p")return openProjet(it.id);groupesPage();const el=$('#main [data-gid="'+it.id+'"]');if(el){el.scrollIntoView({block:"center"});el.style.outline="2px solid var(--acc)";setTimeout(()=>el.style.outline="",1800)}}
+if(it.t==="p")return openProjet(it.id);
+if(it.t==="m"){await (it.pid?openProjet(it.pid):openOrphans(it.gid));const el=$('#main [data-mid="'+it.id+'"]');if(el){el.scrollIntoView({block:"center"});el.style.outline="2px solid var(--acc)";setTimeout(()=>el.style.outline="",1800)}return}groupesPage();const el=$('#main [data-gid="'+it.id+'"]');if(el){el.scrollIntoView({block:"center"});el.style.outline="2px solid var(--acc)";setTimeout(()=>el.style.outline="",1800)}}
 $("#qsi").oninput=()=>{QS.sel=0;qsRender()};
-$("#qsi").onkeydown=(e)=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const n=QS.items.length;if(n){QS.sel=(QS.sel+(e.key==="ArrowDown"?1:n-1))%n;qsRender()}}else if(e.key==="Enter"){e.preventDefault();qsOpen()}else if(e.key==="Escape")qsHide()};
+$("#qsi").onkeydown=(e)=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const n=QS.items.length;if(n){QS.sel=(QS.sel+(e.key==="ArrowDown"?1:n-1))%n;qsRender()}}else if(e.key==="Enter"){e.preventDefault();qsOpen()}else if(e.key==="Escape")qsHide();else if(e.altKey&&/^(Digit|Numpad)[123]$/.test(e.code)){e.preventDefault();qsToggle("pgm"[Number(e.code.slice(-1))-1])}};
+$$("#qsc .chip").forEach((c)=>{c.onmousedown=(e)=>e.preventDefault();c.onclick=()=>{qsToggle(c.dataset.f);$("#qsi").focus()}});
 $("#qs").onclick=(e)=>{if(e.target.id==="qs")qsHide()};
 document.addEventListener("keydown",(e)=>{if(e.key!=="Shift"){QS.last=0;return}if(e.repeat)return;const t=Date.now();if(t-QS.last<400){QS.last=0;$("#qs").style.display==="flex"?qsHide():qsShow()}else QS.last=t});
 
 $("#sf").onsubmit=(e)=>{e.preventDefault();const q=$("#sq").value.trim();if(q)search(q)};
-$("#home").onclick=home;$("#nfichiers").onclick=()=>fichiersPage();$("#ngroupes").onclick=groupesPage;$("#ncles").onclick=()=>clesPage();$("#ntaches").onclick=tachesPage;
+$("#home").onclick=home;$("#nfichiers").onclick=()=>fichiersPage();$("#ngroupes").onclick=groupesPage;$("#ncles").onclick=()=>clesPage();$("#ntaches").onclick=tachesPage;$("#ntypes").onclick=typesPage;
 $("#newp").onclick=()=>{state.cur=null;renderList();$("#main").innerHTML='<section class="card"><h2>Nouveau projet</h2><form id="np"><label>Nom</label><input name="nom" required><div class="row"><div><label>Groupe</label><select name="groupe_id" required>'+groupOpts(null,"— choisir —")+'</select></div><div><label>Projet parent</label><select name="parent_id">'+parentOpts(null,null)+'</select></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,"actif")+'</select></div></div><label>Description</label><textarea name="description" class="big"></textarea><div class="acts"><button class="p">Créer</button></div></form></section>';
 $("#np").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","projets",{nom:f.nom.value,groupe_id:Number(f.groupe_id.value),parent_id:f.parent_id.value?Number(f.parent_id.value):null,statut:f.statut.value,description:f.description.value});toast("Projet créé");await loadProjets();openProjet(r.id)}};
 const gq=new URLSearchParams(location.search).get("google");

@@ -1,4 +1,5 @@
 import { MAX_BYTES, MAX_FILE_MB, STATUTS } from "../config.js";
+import { KIND_NAME, TASK_KIND, listKinds, resolveKind } from "../db/kinds.js";
 import { generateKey, masterKeyEnabled, sha256hex } from "../auth/keys.js";
 import { ACCESS, MAX_DEPTH, effectiveRights, loadGroups } from "../db/groups.js";
 import { deleteMemory, ftsQuery, moveProject, parentError, reindex, reindexProject, setParent, setTags, syncMemoryFiles, touchProject } from "../db/memories.js";
@@ -8,6 +9,16 @@ import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from ".
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
 
 export const likeArg = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+
+// Type de souvenir valide (voir src/db/kinds.js), sinon erreur 400.
+async function kindFrom(db, v, fallback = "note") {
+  const k = await resolveKind(db, v, fallback);
+  if (k.error) throw new ApiError(400, k.error.replace(/^Erreur : /, ""));
+  return k.name;
+}
+
+// Longueur du texte des souvenirs envoyée à la recherche rapide.
+export const QS_CONTENT = 2000;
 
 // Projet parent d'un sous-projet (par identifiant).
 async function projectParent(db, id) {
@@ -465,7 +476,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     if (!titre || !contenu) throw new ApiError(400, "Titre et contenu sont obligatoires.");
     const { projectId: pid, groupId } = await placementFrom(db, b.projet_id, b.groupe_id), ts = now();
     const r = await db.prepare("INSERT INTO memories(title, content, kind, project_id, group_id, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)")
-      .bind(titre, contenu, String(b.type || "note").trim() || "note", pid, groupId, "interface web", ts, ts).run();
+      .bind(titre, contenu, await kindFrom(db, b.type), pid, groupId, "interface web", ts, ts).run();
     const mid = r.meta.last_row_id;
     await setTags(db, mid, normTags(b.tags));
     await reindex(db, mid);
@@ -483,7 +494,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     const place = "projet_id" in b ? await placementFrom(db, b.projet_id, b.groupe_id ?? r.group_id) : { projectId: r.project_id, groupId: r.group_id };
     const pid = place.projectId;
     await db.prepare("UPDATE memories SET title=?, content=?, kind=?, project_id=?, group_id=?, updated_at=? WHERE id=?")
-      .bind(titre, contenu, b.type ? String(b.type).trim() : r.kind, pid, place.groupId, now(), r.id).run();
+      .bind(titre, contenu, await kindFrom(db, b.type, r.kind), pid, place.groupId, now(), r.id).run();
     if (place.groupId !== r.group_id) await syncMemoryFiles(db, r.id, place.groupId);
     if (b.tags != null) await setTags(db, r.id, normTags(b.tags));
     await reindex(db, r.id);
@@ -559,6 +570,58 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
   }
 
   // --- recherche transverse
+  // --- types de souvenir (nom = identifiant ; « tache » est fixe)
+  if (res === "types-souvenirs" && !id && m === "GET") {
+    const n = new Map((await db.prepare("SELECT kind, COUNT(*) n FROM memories GROUP BY kind").all()).results.map((r) => [r.kind.toLowerCase(), r.n]));
+    return jsonOk({ types: (await listKinds(db)).map((k) => ({ ...k, n_souvenirs: n.get(k.name.toLowerCase()) || 0, fixe: k.name === TASK_KIND })) });
+  }
+  if (res === "types-souvenirs" && !id && m === "POST") {
+    const b = await readJson(request);
+    const nom = String(b.nom || "").trim();
+    if (!KIND_NAME.test(nom)) throw new ApiError(400, "Nom de type invalide : 1 à 30 lettres, chiffres, « - » ou « _ », sans espace.");
+    const ts = now();
+    const pos = b.position != null ? intIn(b.position, 0, 999, "Ordre") : ((await db.prepare("SELECT MAX(position) p FROM memory_kinds").first()).p || 0) + 1;
+    try {
+      await db.prepare("INSERT INTO memory_kinds(name, description, position, created_at, updated_at) VALUES (?,?,?,?,?)").bind(nom, String(b.description || "").trim(), pos, ts, ts).run();
+    } catch (e) {
+      throw new ApiError(409, `Le type « ${nom} » existe déjà.`);
+    }
+    return jsonOk({ ok: true, nom });
+  }
+  if (res === "types-souvenirs" && id && (m === "PATCH" || m === "DELETE")) {
+    const k = await db.prepare("SELECT * FROM memory_kinds WHERE name = ? COLLATE NOCASE").bind(decodeURIComponent(id)).first();
+    if (!k) throw new ApiError(404, "Type introuvable.");
+    if (m === "DELETE") {
+      if (k.name === TASK_KIND) throw new ApiError(400, "Le type « tache » est lié aux tâches : il ne peut pas être supprimé.");
+      // Les souvenirs de ce type passent dans `vers` (par défaut « note »).
+      const vers = await kindFrom(db, url.searchParams.get("vers") || "note");
+      if (vers.toLowerCase() === k.name.toLowerCase()) throw new ApiError(400, "Choisis un autre type de remplacement.");
+      if (vers === TASK_KIND) throw new ApiError(400, "Les souvenirs ne peuvent pas devenir des tâches en masse.");
+      const r = await db.batch([
+        db.prepare("UPDATE memories SET kind = ? WHERE kind = ? COLLATE NOCASE").bind(vers, k.name),
+        db.prepare("DELETE FROM memory_kinds WHERE name = ?").bind(k.name),
+      ]);
+      return jsonOk({ ok: true, deplaces: r[0].meta.changes });
+    }
+    const b = await readJson(request);
+    const nom = b.nom != null ? String(b.nom).trim() : k.name;
+    if (!KIND_NAME.test(nom)) throw new ApiError(400, "Nom de type invalide : 1 à 30 lettres, chiffres, « - » ou « _ », sans espace.");
+    if (k.name === TASK_KIND && nom !== TASK_KIND) throw new ApiError(400, "Le type « tache » est lié aux tâches : il ne peut pas être renommé.");
+    if (nom.toLowerCase() !== k.name.toLowerCase() && await db.prepare("SELECT 1 FROM memory_kinds WHERE name = ? COLLATE NOCASE").bind(nom).first())
+      throw new ApiError(409, `Le type « ${nom} » existe déjà.`);
+    await db.batch([
+      db.prepare("UPDATE memory_kinds SET name = ?, description = ?, position = ?, updated_at = ? WHERE name = ?")
+        .bind(nom, b.description != null ? String(b.description).trim() : k.description, b.position != null ? intIn(b.position, 0, 999, "Ordre") : k.position, now(), k.name),
+      db.prepare("UPDATE memories SET kind = ? WHERE kind = ? COLLATE NOCASE").bind(nom, k.name),
+    ]);
+    return jsonOk({ ok: true });
+  }
+
+  // Index léger des souvenirs pour la recherche rapide de /admin (Shift-Shift) : titre et début du texte.
+  if (res === "souvenirs-index" && !id && m === "GET") {
+    const souvenirs = (await db.prepare(`SELECT id, title, substr(content, 1, ${QS_CONTENT}) AS content, kind, project_id, group_id FROM memories ORDER BY updated_at DESC`).all()).results;
+    return jsonOk({ souvenirs });
+  }
   if (res === "recherche" && !id && m === "GET") {
     const q = String(url.searchParams.get("q") || "").trim();
     const tag = normTags([url.searchParams.get("tag") || ""])[0] || null;

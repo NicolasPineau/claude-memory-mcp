@@ -83,3 +83,15 @@ describe("sous-projets dans /admin", () => {
     expect((await pid("Chants")).parent_id).toBeNull();
   });
 });
+
+describe("recherche rapide de /admin", () => {
+  it("renvoie l'index des souvenirs (titre, début du texte, projet, groupe)", async () => {
+    await call(MASTER, "remember", { titre: "Long", contenu: "x".repeat(5000), groupe: "Pro" });
+    const r = await admin("GET", "souvenirs-index");
+    const by = Object.fromEntries(r.souvenirs.map((s) => [s.title, s]));
+    expect(Object.keys(by).sort()).toEqual(["Date retenue", "Long"]);
+    expect(by.Long).toMatchObject({ project_id: null, group_id: g.pro });
+    expect(by.Long.content.length).toBe(2000);
+    expect(by["Date retenue"]).toMatchObject({ content: "Veillée le 20 décembre.", project_id: (await pid("Lumière")).id });
+  });
+});
