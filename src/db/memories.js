@@ -21,13 +21,29 @@ export async function createProject(db, name, groupId, { description = "", statu
   return r.meta.last_row_id;
 }
 
-// Déplace un projet, ses souvenirs et ses fichiers (ceux du projet et ceux joints à ses souvenirs) vers un groupe.
+// Déplace un projet et ses sous-projets, avec leurs souvenirs et leurs fichiers (ceux des projets et ceux joints à leurs souvenirs), vers un groupe.
 export async function moveProject(db, pid, groupId) {
+  const ids = "(SELECT id FROM projects WHERE id = ?1 OR parent_id = ?1)";
   await db.batch([
-    db.prepare("UPDATE projects SET group_id = ?, updated_at = ? WHERE id = ?").bind(groupId, now(), pid),
-    db.prepare("UPDATE memories SET group_id = ? WHERE project_id = ?").bind(groupId, pid),
-    db.prepare("UPDATE files SET group_id = ? WHERE project_id = ? OR memory_id IN (SELECT id FROM memories WHERE project_id = ?)").bind(groupId, pid, pid),
+    db.prepare(`UPDATE memories SET group_id = ?2 WHERE project_id IN ${ids}`).bind(pid, groupId),
+    db.prepare(`UPDATE files SET group_id = ?2 WHERE project_id IN ${ids} OR memory_id IN (SELECT id FROM memories WHERE project_id IN ${ids})`).bind(pid, groupId),
+    db.prepare("UPDATE projects SET group_id = ?2, updated_at = ?3 WHERE id = ?1 OR parent_id = ?1").bind(pid, groupId, now()),
   ]);
+}
+
+// Sous-projets : un seul niveau, toujours dans le groupe du parent.
+// Vérifie qu'un projet `p` peut devenir sous-projet de `parent` ; renvoie un message d'erreur ou null.
+export async function parentError(db, p, parent) {
+  if (parent.id === p.id) return "un projet ne peut pas être son propre sous-projet.";
+  if (parent.parent_id) return `« ${parent.name} » est déjà un sous-projet : un seul niveau de sous-projets.`;
+  if (await db.prepare("SELECT 1 FROM projects WHERE parent_id = ?").bind(p.id).first()) return `« ${p.name} » a des sous-projets : il ne peut pas devenir sous-projet à son tour.`;
+  return null;
+}
+
+// Rattache `p` à `parent` (ou le détache si `parent` est null) ; le sous-projet rejoint le groupe du parent.
+export async function setParent(db, p, parent) {
+  await db.prepare("UPDATE projects SET parent_id = ?, updated_at = ? WHERE id = ?").bind(parent ? parent.id : null, now(), p.id).run();
+  if (parent && parent.group_id !== p.group_id) await moveProject(db, p.id, parent.group_id);
 }
 
 // Aligne les fichiers joints à un souvenir sur le groupe du souvenir.

@@ -31,12 +31,12 @@ export async function handleRpc(msg, env, ctx) {
       await ensureSchema(env.DB);
       const tools = [];
       for (const [name, t] of Object.entries(TOOLS))
-        tools.push({ name, description: t.describe ? await t.describe(env.DB) : t.description, inputSchema: t.inputSchema, annotations: t.annotations });
+        if (!t.available || t.available(ctx)) tools.push({ name, description: t.describe ? await t.describe(env.DB) : t.description, inputSchema: t.inputSchema, annotations: t.annotations });
       return ok({ tools });
     }
     case "tools/call": {
       const tool = TOOLS[params.name];
-      if (!tool) return err(-32602, `Outil inconnu : ${params.name}`);
+      if (!tool || (tool.available && !tool.available(ctx))) return err(-32602, `Outil inconnu : ${params.name}`);
       // Garde-fous : refus quand un seuil est atteint, avertissement ajouté à chaque réponse sinon.
       if (ctx.quota?.blocked.length) return ok({ content: [{ type: "text", text: blockedMessage(ctx.quota) }], isError: true });
       try {
