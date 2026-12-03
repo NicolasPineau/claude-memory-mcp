@@ -43,6 +43,8 @@ a{color:var(--acc)}mark{background:#f6d365;color:#1d1d1b;border-radius:3px;paddi
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:8px;background:var(--txt);color:var(--bg);display:none;z-index:9}
 .empty{color:var(--mut);font-style:italic}progress{width:100%;margin-top:8px;display:none}
 details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}
+.item pre.clamp{max-height:220px;overflow-y:auto}
+.pen{padding:2px 6px;border:0;background:none;font-size:.95rem;line-height:1;opacity:.55;flex:0 0 auto}.pen:hover{opacity:1;background:var(--bg)}
 #qs{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.35);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
 #qs .box{width:min(640px,92vw);max-height:70vh;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
 #qs input{border:0;border-bottom:1px solid var(--bd);border-radius:12px 12px 0 0;padding:14px 16px;font-size:1.05rem;background:var(--card)}#qs input:focus{outline:none}
@@ -104,9 +106,9 @@ function bindTaskToggle(root){$$("form",root).concat(root.tagName==="FORM"?[root
 const TSTAT={a_faire:"à faire",silencieux:"silencieuse",fait:"faite",annule:"annulée"};
 const frDate=(d)=>d?d.slice(8,10)+"/"+d.slice(5,7)+"/"+d.slice(0,4):"";
 function taskMeta(t){return '<div class="meta">⏰ '+(t.date?esc(frDate(t.date)+(t.heure?" "+t.heure:"")):"sans échéance")+" · "+esc(t.criticite)+" · "+esc(t.type)+" · "+esc(TSTAT[t.statut]||t.statut)+(t.recurrence?" · ↻ "+esc(t.recurrence):"")+(t.synchro?" · 📅 Google":"")+"</div>"}
-function memItem(s){return '<div class="item" data-mid="'+s.id+'"><div class="t">'+esc(s.title)+'</div><div class="meta">#'+s.id+" · "+esc(s.kind)+" · modifié "+day(s.updated_at)+(s.source?" · "+esc(s.source):"")+"</div>"+(s.tache?taskMeta(s.tache):"")+
+function memItem(s){return '<div class="item" data-mid="'+s.id+'"><div class="t" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><span>'+esc(s.title)+'</span><span style="display:flex;gap:2px;flex:0 0 auto"><button type="button" class="pen" data-a="fold" title="Tout déployer" aria-label="Tout déployer" hidden>⤢</button><button type="button" class="pen" data-a="pen" title="Modifier ce souvenir" aria-label="Modifier ce souvenir">✏️</button></span></div><div class="meta">#'+s.id+" · "+esc(s.kind)+" · modifié "+day(s.updated_at)+(s.source?" · "+esc(s.source):"")+"</div>"+(s.tache?taskMeta(s.tache):"")+
 (s.tags.length?"<div>"+s.tags.map((t)=>'<span class="tag" data-tag="'+esc(t)+'">'+esc(t)+"</span>").join("")+"</div>":"")+
-"<pre>"+esc(s.content)+'</pre><div class="acts"><button data-a="edit">Modifier</button><button data-a="del" class="d">Supprimer</button></div></div>'}
+'<pre class="clamp">'+esc(s.content)+'</pre><div class="acts"><button data-a="edit">Modifier</button><button data-a="del" class="d">Supprimer</button></div></div>'}
 
 function fileItem(f){return '<div class="item" data-fid="'+esc(f.id)+'"><div class="row"><div><a href="/admin/fichiers/'+encodeURIComponent(f.id)+'?voir" target="_blank" rel="noopener">'+esc(f.filename)+'</a> <a href="/admin/fichiers/'+encodeURIComponent(f.id)+'" title="Télécharger">⬇</a> <span class="meta">'+fmt(f.size)+" · "+day(f.created_at)+(f.memory_id?" · souvenir #"+f.memory_id:"")+" · id "+esc(f.id)+"</span>"+
 (f.description?'<div class="meta">'+esc(f.description)+"</div>":"")+'</div></div><div class="acts"><button data-a="fedit">Modifier</button><button data-a="fdel" class="d">Supprimer</button></div></div>'}
@@ -307,6 +309,16 @@ $('[data-a="kedit"]',el).onclick=()=>{el.innerHTML='<form><div class="row"><div>
 $("form",el).onsubmit=async(e)=>{e.preventDefault();const f=e.target;await api("PATCH",u,{nom:f.nom.value,description:f.description.value,position:Number(f.position.value)});toast("Type modifié");typesPage()};$('[data-a="cancel"]',el).onclick=typesPage};
 const del=$('[data-a="kdel"]',el);if(del)del.onclick=async()=>{let vers="note";if(t.n_souvenirs){vers=prompt(t.n_souvenirs+" souvenir(s) de type « "+t.name+" ». Vers quel type les passer ?\\nTypes : "+j.types.filter((x)=>x.name!==t.name&&!x.fixe).map((x)=>x.name).join(", "),"note");if(!vers)return}
 else if(!confirm("Supprimer le type « "+t.name+" » ?"))return;const r=await api("DELETE",u+"?vers="+encodeURIComponent(vers));toast("Type supprimé"+(r.deplaces?" ("+r.deplaces+" souvenir(s) → "+vers+")":""));typesPage()}})}
+
+// Texte des souvenirs limité en hauteur (barre de défilement) ; l'icône ⤢ / ⤡ le déploie ou le replie.
+// L'icône n'apparaît que si le texte dépasse.
+function foldIcons(){$$("#main [data-mid]").forEach((it)=>{const pre=$("pre",it),b=$('[data-a="fold"]',it);if(!pre||!b)return;
+const open=!pre.classList.contains("clamp");b.hidden=!open&&pre.scrollHeight<=pre.clientHeight+2;b.textContent=open?"⤡":"⤢";b.title=b.ariaLabel=open?"Replier":"Tout déployer"})}
+new MutationObserver(()=>requestAnimationFrame(foldIcons)).observe($("#main"),{childList:true,subtree:true});
+addEventListener("resize",()=>requestAnimationFrame(foldIcons));
+document.addEventListener("click",(e)=>{const b=e.target.closest('[data-a="fold"]');if(!b)return;const pre=$("pre",b.closest(".item"));if(pre){pre.classList.toggle("clamp");foldIcons()}});
+// Crayon en haut d'un souvenir : même action que son bouton « Modifier ».
+document.addEventListener("click",(e)=>{const b=e.target.closest('[data-a="pen"]');if(!b)return;const it=b.closest(".item"),ed=it&&$('[data-a="edit"]',it);if(ed)ed.click()});
 
 // --- recherche rapide : Shift deux fois de suite ouvre une popin qui filtre projets et groupes en direct (regex, surlignage).
 const QS={sel:0,items:[],last:0,mem:null,f:(()=>{try{return JSON.parse(localStorage.getItem("qsf"))||{p:1,g:1,m:1}}catch(_){return {p:1,g:1,m:1}}})()};
