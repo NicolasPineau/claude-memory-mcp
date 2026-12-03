@@ -48,13 +48,16 @@ details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}
 #qs input{border:0;border-bottom:1px solid var(--bd);border-radius:12px 12px 0 0;padding:14px 16px;font-size:1.05rem;background:var(--card)}#qs input:focus{outline:none}
 #qs .res{overflow:auto;padding:4px 8px 8px}#qs h4{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:10px 8px 4px}
 #qs .r{padding:7px 10px;border-radius:8px;cursor:pointer}#qs .r.on{background:var(--bg);outline:1px solid var(--acc)}#qs .r .meta{display:block}
+#qs .chips{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--bd)}
+#qs .chip{font-size:.8rem;padding:3px 10px;border-radius:99px;border:1px solid var(--bd);background:var(--bg);color:var(--mut)}
+#qs .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
 #qs .hint{padding:6px 16px;font-size:.75rem;color:var(--mut);border-top:1px solid var(--bd)}#qs .hint.ko{color:var(--ko)}
 </style></head><body>
 <header><h1 id="home">🧠 Mémoire</h1><form id="sf"><input id="sq" type="search" placeholder="Rechercher dans tous les projets…"><button class="p">Chercher</button></form><button id="nfichiers">Fichiers</button><button id="ngroupes">Groupes</button><button id="ntaches">Tâches</button><button id="ncles">Clés</button><small>${escHtml(email)}</small></header>
 <div id="banner" style="display:none;padding:10px 16px;font-weight:600"></div>
 <div class="wrap"><aside><button class="p" id="newp" style="width:100%">+ Nouveau projet</button><div id="plist"></div></aside><main id="main"></main></div>
 <div id="toast"></div>
-<div id="qs"><div class="box"><input id="qsi" type="search" placeholder="Filtrer projets et groupes… (regex acceptées)" autocomplete="off" spellcheck="false"><div class="res" id="qsr"></div><div class="hint" id="qsh">↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer</div></div></div>
+<div id="qs"><div class="box"><input id="qsi" type="search" placeholder="Filtrer… (regex acceptées)" autocomplete="off" spellcheck="false"><div class="chips" id="qsc"><button type="button" class="chip" data-f="p">Projets</button><button type="button" class="chip" data-f="g">Groupes</button><button type="button" class="chip" data-f="m">Souvenirs</button></div><div class="res" id="qsr"></div><div class="hint" id="qsh">↑ ↓ choisir · Entrée ouvrir · Alt+1/2/3 filtres · Échap fermer</div></div></div>
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -292,29 +295,42 @@ $("#main").innerHTML='<section class="card"><h2>Bienvenue</h2><p>Choisis un proj
 $$("#main .tag").forEach((x)=>x.onclick=()=>search("",x.dataset.tag))}
 
 // --- recherche rapide : Shift deux fois de suite ouvre une popin qui filtre projets et groupes en direct (regex, surlignage).
-const QS={sel:0,items:[],last:0};
+const QS={sel:0,items:[],last:0,mem:null,f:(()=>{try{return JSON.parse(localStorage.getItem("qsf"))||{p:1,g:1,m:1}}catch(_){return {p:1,g:1,m:1}}})()};
+const QS_HINT="↑ ↓ choisir · Entrée ouvrir · Alt+1/2/3 filtres · Échap fermer";
+// Index des souvenirs, chargé à l'ouverture de la popin quand le filtre « Souvenirs » est actif.
+async function qsLoadMem(){if(!QS.f.m||QS.mem)return;QS.mem=[];try{QS.mem=(await api("GET","souvenirs-index")).souvenirs}catch(_){QS.mem=null}qsRender()}
+function qsToggle(k){QS.f[k]=QS.f[k]?0:1;localStorage.setItem("qsf",JSON.stringify(QS.f));QS.sel=0;qsLoadMem();qsRender()}
+// Extrait du texte autour de la première correspondance.
+function qsSnip(text,re){text=String(text??"").replace(/\\s+/g," ");if(!re)return text.slice(0,120);re.lastIndex=0;const m=re.exec(text);if(!m)return text.slice(0,120);
+const a=Math.max(0,m.index-50),b=Math.min(text.length,m.index+m[0].length+70);return (a?"…":"")+text.slice(a,b)+(b<text.length?"…":"")}
 // Regex insensible à la casse ; si l'expression est invalide, recherche littérale.
 function qsRegex(q){try{return {re:new RegExp(q,"gi"),ok:true}}catch(_){return {re:new RegExp(q.replace(/[^\\w\\s]/g,(c)=>"\\\\"+c),"gi"),ok:false}}}
 // Échappe le texte et entoure chaque correspondance de <mark>.
 function qsHl(text,re){text=String(text??"");if(!re)return esc(text);let out="",i=0,m;re.lastIndex=0;
 while((m=re.exec(text))){if(!m[0].length){re.lastIndex++;continue}out+=esc(text.slice(i,m.index))+"<mark>"+esc(m[0])+"</mark>";i=m.index+m[0].length}return out+esc(text.slice(i))}
 const qsHit=(re,...f)=>f.some((x)=>{re.lastIndex=0;return re.test(String(x??""))});
-function qsRender(){const q=$("#qsi").value,h=$("#qsh");let re=null;
-if(q){const r=qsRegex(q);re=r.re;h.textContent=r.ok?"↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer":"Regex invalide : recherche du texte tel quel.";h.className="hint"+(r.ok?"":" ko")}
-const ps=state.projets.filter((p)=>!re||qsHit(re,p.name,p.description,gpath(p.group_id),pname(p.parent_id))),gs=state.groupes.filter((g)=>!re||qsHit(re,g.chemin,g.description));
-QS.items=[...ps.map((p)=>({t:"p",id:p.id})),...gs.map((g)=>({t:"g",id:g.id}))];QS.sel=Math.min(QS.sel,Math.max(QS.items.length-1,0));let k=0;
+function qsRender(){const q=$("#qsi").value,h=$("#qsh");let re=null;if(!q){h.textContent=QS_HINT;h.className="hint"}
+if(q){const r=qsRegex(q);re=r.re;h.textContent=r.ok?QS_HINT:"Regex invalide : recherche du texte tel quel.";h.className="hint"+(r.ok?"":" ko")}
+$$("#qsc .chip").forEach((c)=>c.classList.toggle("on",!!QS.f[c.dataset.f]));
+const ps=QS.f.p?state.projets.filter((p)=>!re||qsHit(re,p.name,p.description,gpath(p.group_id),pname(p.parent_id))):[],gs=QS.f.g?state.groupes.filter((g)=>!re||qsHit(re,g.chemin,g.description)):[];
+const ms=QS.f.m&&re&&QS.mem?QS.mem.filter((m)=>qsHit(re,m.title,m.content)).slice(0,50):[];
+QS.items=[...ps.map((p)=>({t:"p",id:p.id})),...gs.map((g)=>({t:"g",id:g.id})),...ms.map((m)=>({t:"m",id:m.id,pid:m.project_id,gid:m.group_id}))];QS.sel=Math.min(QS.sel,Math.max(QS.items.length-1,0));let k=0;
 const row=(html)=>'<div class="r'+(k===QS.sel?" on":"")+'" data-i="'+k+++'">'+html+"</div>";
 $("#qsr").innerHTML=(ps.length?"<h4>Projets ("+ps.length+")</h4>"+ps.map((p)=>row((p.parent_id?'<span class="meta" style="display:inline">'+qsHl(pname(p.parent_id),re)+" › </span>":"")+qsHl(p.name,re)+(p.status!=="actif"?' <span class="meta" style="display:inline">('+esc(p.status)+")</span>":"")+'<span class="meta">'+qsHl(gpath(p.group_id),re)+(p.description?" · "+qsHl(p.description,re):"")+"</span>")).join(""):"")+
 (gs.length?"<h4>Groupes ("+gs.length+")</h4>"+gs.map((g)=>row(qsHl(g.chemin,re)+(g.description?'<span class="meta">'+qsHl(g.description,re)+"</span>":""))).join(""):"")+
-(QS.items.length?"":'<p class="empty" style="padding:8px">Aucun résultat.</p>');
+(ms.length?"<h4>Souvenirs ("+ms.length+(ms.length===50?"+":"")+")</h4>"+ms.map((m)=>row(qsHl(m.title,re)+'<span class="meta">'+esc(m.project_id?pname(m.project_id)||"":gpath(m.group_id)+" · sans projet")+" · "+qsHl(qsSnip(m.content,re),re)+"</span>")).join(""):"")+
+(QS.f.m&&!q?'<p class="meta" style="padding:4px 8px">Tape quelque chose pour chercher aussi dans les souvenirs.</p>':"")+(QS.f.m&&q&&QS.mem&&!QS.mem.length?'<p class="meta" style="padding:4px 8px">Chargement des souvenirs…</p>':"")+
+(QS.items.length||(!QS.f.p&&!QS.f.g&&!QS.f.m)?"":'<p class="empty" style="padding:8px">Aucun résultat.</p>')+(!QS.f.p&&!QS.f.g&&!QS.f.m?'<p class="empty" style="padding:8px">Active au moins un filtre.</p>':"");
 $$("#qsr .r").forEach((el)=>{el.onclick=()=>{QS.sel=Number(el.dataset.i);qsOpen()};el.onmousemove=()=>{if(QS.sel!==Number(el.dataset.i)){QS.sel=Number(el.dataset.i);$$("#qsr .r").forEach((x)=>x.classList.toggle("on",x===el))}}});
 const on=$("#qsr .r.on");if(on)on.scrollIntoView({block:"nearest"})}
-function qsShow(){const b=$("#qs");b.style.display="flex";const i=$("#qsi");i.select();i.focus();qsRender()}
+function qsShow(){const b=$("#qs");b.style.display="flex";const i=$("#qsi");i.select();i.focus();QS.mem=null;qsRender();qsLoadMem()}
 function qsHide(){$("#qs").style.display="none"}
 async function qsOpen(){const it=QS.items[QS.sel];if(!it)return;qsHide();
-if(it.t==="p")return openProjet(it.id);groupesPage();const el=$('#main [data-gid="'+it.id+'"]');if(el){el.scrollIntoView({block:"center"});el.style.outline="2px solid var(--acc)";setTimeout(()=>el.style.outline="",1800)}}
+if(it.t==="p")return openProjet(it.id);
+if(it.t==="m"){await (it.pid?openProjet(it.pid):openOrphans(it.gid));const el=$('#main [data-mid="'+it.id+'"]');if(el){el.scrollIntoView({block:"center"});el.style.outline="2px solid var(--acc)";setTimeout(()=>el.style.outline="",1800)}return}groupesPage();const el=$('#main [data-gid="'+it.id+'"]');if(el){el.scrollIntoView({block:"center"});el.style.outline="2px solid var(--acc)";setTimeout(()=>el.style.outline="",1800)}}
 $("#qsi").oninput=()=>{QS.sel=0;qsRender()};
-$("#qsi").onkeydown=(e)=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const n=QS.items.length;if(n){QS.sel=(QS.sel+(e.key==="ArrowDown"?1:n-1))%n;qsRender()}}else if(e.key==="Enter"){e.preventDefault();qsOpen()}else if(e.key==="Escape")qsHide()};
+$("#qsi").onkeydown=(e)=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const n=QS.items.length;if(n){QS.sel=(QS.sel+(e.key==="ArrowDown"?1:n-1))%n;qsRender()}}else if(e.key==="Enter"){e.preventDefault();qsOpen()}else if(e.key==="Escape")qsHide();else if(e.altKey&&/^(Digit|Numpad)[123]$/.test(e.code)){e.preventDefault();qsToggle("pgm"[Number(e.code.slice(-1))-1])}};
+$$("#qsc .chip").forEach((c)=>{c.onmousedown=(e)=>e.preventDefault();c.onclick=()=>{qsToggle(c.dataset.f);$("#qsi").focus()}});
 $("#qs").onclick=(e)=>{if(e.target.id==="qs")qsHide()};
 document.addEventListener("keydown",(e)=>{if(e.key!=="Shift"){QS.last=0;return}if(e.repeat)return;const t=Date.now();if(t-QS.last<400){QS.last=0;$("#qs").style.display==="flex"?qsHide():qsShow()}else QS.last=t});
 

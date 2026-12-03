@@ -9,6 +9,9 @@ import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
 
 export const likeArg = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
 
+// Longueur du texte des souvenirs envoyée à la recherche rapide.
+export const QS_CONTENT = 2000;
+
 // Projet parent d'un sous-projet (par identifiant).
 async function projectParent(db, id) {
   const p = await db.prepare("SELECT * FROM projects WHERE id = ?").bind(Number(id)).first();
@@ -559,6 +562,11 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
   }
 
   // --- recherche transverse
+  // Index léger des souvenirs pour la recherche rapide de /admin (Shift-Shift) : titre et début du texte.
+  if (res === "souvenirs-index" && !id && m === "GET") {
+    const souvenirs = (await db.prepare(`SELECT id, title, substr(content, 1, ${QS_CONTENT}) AS content, kind, project_id, group_id FROM memories ORDER BY updated_at DESC`).all()).results;
+    return jsonOk({ souvenirs });
+  }
   if (res === "recherche" && !id && m === "GET") {
     const q = String(url.searchParams.get("q") || "").trim();
     const tag = normTags([url.searchParams.get("tag") || ""])[0] || null;
