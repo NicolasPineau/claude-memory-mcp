@@ -6,7 +6,7 @@ import { day, normTags, now } from "../../util.js";
 
 export const MEMORIES_TOOLS = {
   recall: {
-    description: "Cherche dans la mémoire. `requete` = mots-clés ou phrase libre (ex. « après-midi zoo »). Filtres optionnels : `projet` (nom), `groupe` (sous-groupes compris) et `tags` (tous requis). Requête vide = derniers souvenirs. Renvoie des extraits ; utilise `read_memory` pour le texte complet.",
+    description: "Cherche dans la mémoire. `requete` = mots-clés ou phrase libre (ex. « après-midi zoo »). Filtres optionnels : `projet` (nom, sous-projets compris), `groupe` (sous-groupes compris) et `tags` (tous requis). Requête vide = derniers souvenirs. Renvoie des extraits ; utilise `read_memory` pour le texte complet.",
     annotations: RO,
     inputSchema: { type: "object", properties: { requete: str("Mots-clés ou phrase"), projet: str("Nom du projet"), groupe: groupeArg("Limiter à ce groupe et ses sous-groupes"), tags: strList("Tags requis"), limite: int("Nombre max (défaut 10, max 50)") } },
     async run(db, a, { acl }) {
@@ -19,7 +19,7 @@ export const MEMORIES_TOOLS = {
         scope = acl.readableSubtree(g.group.id);
       }
       const where = [acl.sqlIn("m.group_id", scope)], params = [];
-      if (a.projet) { where.push("p.name = ? COLLATE NOCASE"); params.push(String(a.projet).trim()); }
+      if (a.projet) { where.push("(p.name = ?1 COLLATE NOCASE OR p.parent_id = (SELECT id FROM projects WHERE name = ?1 COLLATE NOCASE))".replaceAll("?1", "?")); params.push(String(a.projet).trim(), String(a.projet).trim()); }
       for (const t of tags) {
         where.push("EXISTS (SELECT 1 FROM memory_tags mt JOIN tags tg ON tg.id = mt.tag_id WHERE mt.memory_id = m.id AND tg.name = ?)");
         params.push(t);

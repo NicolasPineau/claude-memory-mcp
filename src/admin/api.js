@@ -1,13 +1,20 @@
 import { MAX_BYTES, MAX_FILE_MB, STATUTS } from "../config.js";
 import { generateKey, masterKeyEnabled, sha256hex } from "../auth/keys.js";
 import { ACCESS, MAX_DEPTH, effectiveRights, loadGroups } from "../db/groups.js";
-import { deleteMemory, ftsQuery, moveProject, reindex, reindexProject, setTags, syncMemoryFiles, touchProject } from "../db/memories.js";
+import { deleteMemory, ftsQuery, moveProject, parentError, reindex, reindexProject, setParent, setTags, syncMemoryFiles, touchProject } from "../db/memories.js";
 import { deleteFile, storeFile } from "../files/storage.js";
 import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, getSetting, parseReports, recurrenceLabel } from "../db/tasks.js";
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
 
 export const likeArg = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+
+// Projet parent d'un sous-projet (par identifiant).
+async function projectParent(db, id) {
+  const p = await db.prepare("SELECT * FROM projects WHERE id = ?").bind(Number(id)).first();
+  if (!p) throw new ApiError(404, "Projet parent introuvable.");
+  return p;
+}
 
 export async function tagsByMemory(db, ids) {
   const map = {};
@@ -384,9 +391,12 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     const nom = String(b.nom || "").trim();
     if (!nom) throw new ApiError(400, "Le nom est obligatoire.");
     if (await db.prepare("SELECT 1 FROM projects WHERE name = ?").bind(nom).first()) throw new ApiError(409, `Un projet « ${nom} » existe déjà.`);
-    const gid = await groupIdFrom(db, b.groupe_id);
+    // Sous-projet : il prend le groupe de son parent.
+    const parent = b.parent_id ? await projectParent(db, b.parent_id) : null;
+    if (parent?.parent_id) throw new ApiError(400, `« ${parent.name} » est déjà un sous-projet : un seul niveau de sous-projets.`);
+    const gid = parent ? parent.group_id : await groupIdFrom(db, b.groupe_id);
     const statut = STATUTS.includes(b.statut) ? b.statut : "actif", ts = now();
-    const r = await db.prepare("INSERT INTO projects(name, description, status, group_id, created_at, updated_at) VALUES (?,?,?,?,?,?)").bind(nom, String(b.description || ""), statut, gid, ts, ts).run();
+    const r = await db.prepare("INSERT INTO projects(name, description, status, group_id, parent_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?)").bind(nom, String(b.description || ""), statut, gid, parent ? parent.id : null, ts, ts).run();
     return jsonOk({ ok: true, id: r.meta.last_row_id });
   }
   if (res === "projets" && id && m === "GET") {
@@ -417,10 +427,20 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       throw new ApiError(409, `Un projet « ${nom} » existe déjà.`);
     const statut = b.statut != null ? (STATUTS.includes(b.statut) ? b.statut : null) : r.status;
     if (!statut) throw new ApiError(400, "Statut invalide.");
-    const gid = b.groupe_id != null ? await groupIdFrom(db, b.groupe_id) : r.group_id;
+    // parent_id : absent = inchangé, null/0 = détaché.
+    const parent = "parent_id" in b ? (b.parent_id ? await projectParent(db, b.parent_id) : null) : undefined;
+    if (parent) {
+      const e = await parentError(db, r, parent);
+      if (e) throw new ApiError(400, e[0].toUpperCase() + e.slice(1));
+    }
+    let gid = b.groupe_id != null ? await groupIdFrom(db, b.groupe_id) : r.group_id;
+    const keepsParent = parent === undefined ? r.parent_id : parent?.id;
+    if (parent) gid = parent.group_id;
+    else if (keepsParent && gid !== r.group_id) throw new ApiError(400, "Un sous-projet suit le groupe de son parent : déplace le parent, ou détache d'abord le sous-projet.");
     await db.prepare("UPDATE projects SET name=?, description=?, status=?, updated_at=? WHERE id=?")
       .bind(nom, b.description != null ? String(b.description) : r.description, statut, now(), pid).run();
-    if (gid !== r.group_id) await moveProject(db, pid, gid);
+    if (parent !== undefined) await setParent(db, r, parent);
+    if (gid !== r.group_id && !parent) await moveProject(db, pid, gid);
     if (nom !== r.name) await reindexProject(db, pid);
     return jsonOk({ ok: true });
   }
@@ -431,6 +451,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       db.prepare("UPDATE memories SET project_id = NULL WHERE project_id = ?").bind(pid),
       db.prepare("UPDATE files SET project_id = NULL WHERE project_id = ?").bind(pid),
       db.prepare("DELETE FROM projects WHERE id = ?").bind(pid),
+      db.prepare("UPDATE projects SET parent_id = NULL WHERE parent_id = ?").bind(pid),
     ]);
     if (!del.meta.changes) throw new ApiError(404, "Projet introuvable.");
     for (const r of ids) await reindex(db, r.id);

@@ -69,13 +69,16 @@ const r=await fetch("/admin/api/"+path,o);let j;try{j=await r.json()}catch(_){j=
 if(!r.ok||j.ok===false){toast(j.erreur||"Erreur",true);throw new Error(j.erreur)}return j}
 const opts=(list,cur)=>list.map((v)=>'<option'+(v===cur?" selected":"")+">"+esc(v)+"</option>").join("");
 const projOpts=(cur)=>'<option value="">— aucun projet —</option>'+state.projets.map((p)=>'<option value="'+p.id+'"'+(p.id===cur?" selected":"")+">"+esc(p.name)+" ("+esc(gpath(p.group_id))+")</option>").join("");
+const pname=(id)=>(state.projets.find((p)=>p.id===id)||{}).name;
+const parentOpts=(self,cur)=>'<option value="">— aucun (projet principal) —</option>'+state.projets.filter((p)=>!p.parent_id&&(!self||p.id!==self.id)).map((p)=>'<option value="'+p.id+'"'+(p.id===cur?" selected":"")+">"+esc(p.name)+" ("+esc(gpath(p.group_id))+")</option>").join("");
 const groupOpts=(cur,empty)=>(empty?'<option value="">'+esc(empty)+"</option>":"")+state.groupes.map((g)=>'<option value="'+g.id+'"'+(g.id===cur?" selected":"")+">"+esc(g.chemin)+"</option>").join("");
 
 async function loadProjets(){const [g,j,tc]=await Promise.all([api("GET","groupes"),api("GET","projets"),api("GET","taches-config")]);state.tconf=tc;state.groupes=g.groupes;state.maxDepth=g.profondeur_max;state.projets=j.projets;state.sans=j.sans_projet;renderList()}
 function renderList(){const act=state.projets.filter((p)=>p.status!=="archive"),arc=state.projets.filter((p)=>p.status==="archive");
-const li=(p,lab)=>'<li data-k="p:'+p.id+'" class="'+(state.cur==="p:"+p.id?"sel ":"")+(p.status==="archive"?"arch":"")+'"><span>'+esc(lab||p.name)+'</span><span class="n">'+p.n_souvenirs+(p.n_fichiers?" · "+p.n_fichiers+" 📎":"")+"</span></li>";
-let h="";for(const g of state.groupes){const ps=act.filter((p)=>p.group_id===g.id),o=state.sans.find((x)=>x.group_id===g.id);
-h+='<h3 style="padding-left:'+(g.niveau-1)*12+'px" title="'+esc(g.chemin)+'">'+esc(g.nom)+'</h3><ul style="margin-left:'+(g.niveau-1)*12+'px">'+ps.map((p)=>li(p)).join("")+
+const li=(p,lab,sub)=>'<li data-k="p:'+p.id+'" class="'+(state.cur==="p:"+p.id?"sel ":"")+(p.status==="archive"?"arch":"")+'"'+(sub?' style="padding-left:24px"':"")+"><span>"+(sub?'<span class="meta">↳ </span>':"")+esc(lab||p.name)+'</span><span class="n">'+p.n_souvenirs+(p.n_fichiers?" · "+p.n_fichiers+" 📎":"")+"</span></li>";
+const ids=new Set(act.map((p)=>p.id)),kids=(p)=>act.filter((c)=>c.parent_id===p.id);
+let h="";for(const g of state.groupes){const ps=act.filter((p)=>p.group_id===g.id&&!(p.parent_id&&ids.has(p.parent_id))),o=state.sans.find((x)=>x.group_id===g.id);
+h+='<h3 style="padding-left:'+(g.niveau-1)*12+'px" title="'+esc(g.chemin)+'">'+esc(g.nom)+'</h3><ul style="margin-left:'+(g.niveau-1)*12+'px">'+ps.map((p)=>li(p)+kids(p).map((c)=>li(c,null,true)).join("")).join("")+
 (o?'<li data-k="o:'+g.id+'" class="'+(state.cur==="o:"+g.id?"sel":"")+'"><span><i>Sans projet</i></span><span class="n">'+o.n_souvenirs+(o.n_fichiers?" · "+o.n_fichiers+" 📎":"")+"</span></li>":"")+
 (!ps.length&&!o?'<li class="empty">Vide</li>':"")+"</ul>"}
 if(arc.length)h+="<h3>Archivés</h3><ul>"+arc.map((p)=>li(p,p.name+" — "+gpath(p.group_id))).join("")+"</ul>";$("#plist").innerHTML=h;
@@ -107,7 +110,8 @@ const openProjet=(pid)=>openView("p:"+pid,"projets/"+pid);
 const openOrphans=(gid)=>openView("o:"+gid,"projets/0?groupe="+gid);
 async function openView(key,path){state.cur=key;renderList();const j=await api("GET",path);const p=j.projet,gid=j.groupe_id,reload=()=>openView(key,path);
 let h='<section class="card">';
-if(p){h+='<h2>'+esc(p.name)+' <span class="meta">'+esc(gpath(p.group_id))+'</span></h2><form id="pf"><div class="row"><div><label>Nom</label><input name="nom" value="'+esc(p.name)+'" required></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,p.status)+'</select></div><div><label>Groupe</label><select name="groupe_id">'+groupOpts(p.group_id)+'</select></div></div>'+
+if(p){h+='<h2>'+(p.parent_id?'<a href="#" id="pparent">'+esc(pname(p.parent_id))+"</a> › ":"")+esc(p.name)+' <span class="meta">'+esc(gpath(p.group_id))+'</span></h2><form id="pf"><div class="row"><div><label>Nom</label><input name="nom" value="'+esc(p.name)+'" required></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,p.status)+'</select></div><div><label>Groupe</label><select name="groupe_id">'+groupOpts(p.group_id)+'</select></div></div>'+
+(state.projets.some((c)=>c.parent_id===p.id)?'<p class="meta">Sous-projets : '+state.projets.filter((c)=>c.parent_id===p.id).map((c)=>'<a href="#" data-sp="'+c.id+'">'+esc(c.name)+"</a>").join(", ")+"</p>":'<label>Projet parent (en fait un sous-projet ; il prend le groupe du parent)</label><select name="parent_id">'+parentOpts(p,p.parent_id)+"</select>")+
 '<label>Description (résumé vivant du projet, lu en premier par Claude)</label><textarea name="description" class="big">'+esc(p.description)+'</textarea>'+
 '<div class="acts"><button class="p">Enregistrer</button><button type="button" id="pdel" class="d">Supprimer le projet</button></div><div class="meta" style="margin-top:6px">Créé '+day(p.created_at)+" · dernière activité "+day(p.updated_at)+"</div></form>"}
 else h+='<h2>Sans projet <span class="meta">'+esc(gpath(gid))+'</span></h2><p class="meta">Souvenirs et fichiers de ce groupe rattachés à aucun projet.</p>';
@@ -115,10 +119,12 @@ h+='</section><section class="card"><details><summary>+ Ajouter un souvenir (tex
 '<details><summary>+ Joindre des fichiers</summary><form id="ff"><label>Fichier(s) — '+(MAX/1048576)+' Mo max chacun</label><input type="file" name="fichier" multiple required><label>Description</label><input name="description" placeholder="Facultatif"><div class="acts"><button class="p">Envoyer</button></div><progress max="100" value="0"></progress></form></details></section>'+
 '<section class="card"><h3 style="margin-top:0">Souvenirs ('+j.souvenirs.length+')</h3><div id="mems">'+(j.souvenirs.map(memItem).join("")||'<p class="empty">Aucun souvenir.</p>')+"</div>"+
 "<h3>Fichiers ("+j.fichiers.length+')</h3><div id="files">'+(j.fichiers.map(fileItem).join("")||'<p class="empty">Aucun fichier.</p>')+"</div></section>";
-$("#main").innerHTML=h;bindTaskToggle($("#main"));const mems=Object.fromEntries(j.souvenirs.map((s)=>[s.id,s])),files=Object.fromEntries(j.fichiers.map((f)=>[f.id,f]));
-if(p){$("#pf").onsubmit=async(e)=>{e.preventDefault();const f=e.target,ng=Number(f.groupe_id.value);
+$("#main").innerHTML=h;bindTaskToggle($("#main"));if($("#pparent"))$("#pparent").onclick=(e)=>{e.preventDefault();openProjet(p.parent_id)};const mems=Object.fromEntries(j.souvenirs.map((s)=>[s.id,s])),files=Object.fromEntries(j.fichiers.map((f)=>[f.id,f]));
+if(p){$$("#pf [data-sp]").forEach((a)=>a.onclick=(e)=>{e.preventDefault();openProjet(Number(a.dataset.sp))});
+$("#pf").onsubmit=async(e)=>{e.preventDefault();const f=e.target,np=f.parent_id?(f.parent_id.value?Number(f.parent_id.value):null):undefined;
+const ng=np?(state.projets.find((x)=>x.id===np)||{}).group_id:Number(f.groupe_id.value);
 if(ng!==p.group_id&&!confirm("Déplacer « "+p.name+" » vers "+gpath(ng)+" ?\\nSes souvenirs et fichiers suivent. Les clés qui n'ont pas accès à ce groupe ne le verront plus."))return;
-await api("PATCH","projets/"+p.id,{nom:f.nom.value,statut:f.statut.value,description:f.description.value,groupe_id:ng});toast("Projet enregistré");await loadProjets();reload()};
+const body={nom:f.nom.value,statut:f.statut.value,description:f.description.value,groupe_id:ng};if(np!==undefined)body.parent_id=np;await api("PATCH","projets/"+p.id,body);toast("Projet enregistré");await loadProjets();reload()};
 $("#pdel").onclick=async()=>{if(!confirm("Supprimer le projet « "+p.name+" » ?\\nSes souvenirs et fichiers sont conservés, sans projet, dans le même groupe."))return;await api("DELETE","projets/"+p.id);toast("Projet supprimé");await loadProjets();openOrphans(p.group_id)}}
 $("#mf").onsubmit=async(e)=>{e.preventDefault();await api("POST","souvenirs",memData(e.target));toast("Souvenir ajouté");await loadProjets();reload()};
 $("#ff").onsubmit=(e)=>{e.preventDefault();const f=e.target,fd=new FormData();const list=[...f.fichier.files];
@@ -295,10 +301,10 @@ while((m=re.exec(text))){if(!m[0].length){re.lastIndex++;continue}out+=esc(text.
 const qsHit=(re,...f)=>f.some((x)=>{re.lastIndex=0;return re.test(String(x??""))});
 function qsRender(){const q=$("#qsi").value,h=$("#qsh");let re=null;
 if(q){const r=qsRegex(q);re=r.re;h.textContent=r.ok?"↑ ↓ pour choisir · Entrée pour ouvrir · Échap pour fermer":"Regex invalide : recherche du texte tel quel.";h.className="hint"+(r.ok?"":" ko")}
-const ps=state.projets.filter((p)=>!re||qsHit(re,p.name,p.description,gpath(p.group_id))),gs=state.groupes.filter((g)=>!re||qsHit(re,g.chemin,g.description));
+const ps=state.projets.filter((p)=>!re||qsHit(re,p.name,p.description,gpath(p.group_id),pname(p.parent_id))),gs=state.groupes.filter((g)=>!re||qsHit(re,g.chemin,g.description));
 QS.items=[...ps.map((p)=>({t:"p",id:p.id})),...gs.map((g)=>({t:"g",id:g.id}))];QS.sel=Math.min(QS.sel,Math.max(QS.items.length-1,0));let k=0;
 const row=(html)=>'<div class="r'+(k===QS.sel?" on":"")+'" data-i="'+k+++'">'+html+"</div>";
-$("#qsr").innerHTML=(ps.length?"<h4>Projets ("+ps.length+")</h4>"+ps.map((p)=>row(qsHl(p.name,re)+(p.status!=="actif"?' <span class="meta" style="display:inline">('+esc(p.status)+")</span>":"")+'<span class="meta">'+qsHl(gpath(p.group_id),re)+(p.description?" · "+qsHl(p.description,re):"")+"</span>")).join(""):"")+
+$("#qsr").innerHTML=(ps.length?"<h4>Projets ("+ps.length+")</h4>"+ps.map((p)=>row((p.parent_id?'<span class="meta" style="display:inline">'+qsHl(pname(p.parent_id),re)+" › </span>":"")+qsHl(p.name,re)+(p.status!=="actif"?' <span class="meta" style="display:inline">('+esc(p.status)+")</span>":"")+'<span class="meta">'+qsHl(gpath(p.group_id),re)+(p.description?" · "+qsHl(p.description,re):"")+"</span>")).join(""):"")+
 (gs.length?"<h4>Groupes ("+gs.length+")</h4>"+gs.map((g)=>row(qsHl(g.chemin,re)+(g.description?'<span class="meta">'+qsHl(g.description,re)+"</span>":""))).join(""):"")+
 (QS.items.length?"":'<p class="empty" style="padding:8px">Aucun résultat.</p>');
 $$("#qsr .r").forEach((el)=>{el.onclick=()=>{QS.sel=Number(el.dataset.i);qsOpen()};el.onmousemove=()=>{if(QS.sel!==Number(el.dataset.i)){QS.sel=Number(el.dataset.i);$$("#qsr .r").forEach((x)=>x.classList.toggle("on",x===el))}}});
@@ -314,8 +320,8 @@ document.addEventListener("keydown",(e)=>{if(e.key!=="Shift"){QS.last=0;return}i
 
 $("#sf").onsubmit=(e)=>{e.preventDefault();const q=$("#sq").value.trim();if(q)search(q)};
 $("#home").onclick=home;$("#nfichiers").onclick=()=>fichiersPage();$("#ngroupes").onclick=groupesPage;$("#ncles").onclick=()=>clesPage();$("#ntaches").onclick=tachesPage;
-$("#newp").onclick=()=>{state.cur=null;renderList();$("#main").innerHTML='<section class="card"><h2>Nouveau projet</h2><form id="np"><label>Nom</label><input name="nom" required><div class="row"><div><label>Groupe</label><select name="groupe_id" required>'+groupOpts(null,"— choisir —")+'</select></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,"actif")+'</select></div></div><label>Description</label><textarea name="description" class="big"></textarea><div class="acts"><button class="p">Créer</button></div></form></section>';
-$("#np").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","projets",{nom:f.nom.value,groupe_id:Number(f.groupe_id.value),statut:f.statut.value,description:f.description.value});toast("Projet créé");await loadProjets();openProjet(r.id)}};
+$("#newp").onclick=()=>{state.cur=null;renderList();$("#main").innerHTML='<section class="card"><h2>Nouveau projet</h2><form id="np"><label>Nom</label><input name="nom" required><div class="row"><div><label>Groupe</label><select name="groupe_id" required>'+groupOpts(null,"— choisir —")+'</select></div><div><label>Projet parent</label><select name="parent_id">'+parentOpts(null,null)+'</select></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,"actif")+'</select></div></div><label>Description</label><textarea name="description" class="big"></textarea><div class="acts"><button class="p">Créer</button></div></form></section>';
+$("#np").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","projets",{nom:f.nom.value,groupe_id:Number(f.groupe_id.value),parent_id:f.parent_id.value?Number(f.parent_id.value):null,statut:f.statut.value,description:f.description.value});toast("Projet créé");await loadProjets();openProjet(r.id)}};
 const gq=new URLSearchParams(location.search).get("google");
 loadProjets().then(()=>{if(gq!==null){history.replaceState(null,"","/admin");toast(gq==="ok"?"Google connecté : choisis l'agenda dédié.":gq,gq!=="ok");tachesPage()}else home()}).catch(()=>{});
 </script></body></html>`;

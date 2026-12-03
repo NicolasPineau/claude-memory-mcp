@@ -118,8 +118,12 @@ async function migrate(db) {
     await db.prepare("INSERT OR IGNORE INTO google_sync(id) VALUES (1)").run();
   }
 
-  // v8 : habilitation d'une clé à créer des groupes (outil MCP create_group).
-  if (version < 8) await addColumn(db, "api_keys", "can_create_groups", "INTEGER NOT NULL DEFAULT 0");
+  // v8 : habilitation d'une clé à créer des groupes (outil MCP create_group) ; sous-projets (un seul niveau, même groupe que le parent).
+  if (version < 8) {
+    await addColumn(db, "api_keys", "can_create_groups", "INTEGER NOT NULL DEFAULT 0");
+    await addColumn(db, "projects", "parent_id", "INTEGER REFERENCES projects(id) ON DELETE SET NULL");
+    await db.prepare("CREATE INDEX IF NOT EXISTS projects_parent ON projects(parent_id)").run();
+  }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }
