@@ -12,6 +12,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/db/schema.js` | Schéma SQL et migrations, appliqués à la première requête (`ensureSchema`) |
 | `src/db/groups.js` | Arbre des groupes, droits effectifs (héritage), `Acl` (filtres SQL, résolution d'un groupe par chemin ou nom) |
 | `src/db/memories.js` | Accès aux souvenirs, projets, tags et à l'index FTS5 |
+| `src/db/kinds.js` | Types de souvenir administrables (`memory_kinds`) : types par défaut, validation, liste ajoutée aux descriptions des outils ; « tache » est fixe |
 | `src/db/tasks.js` | Tâches : dates en heure de Paris, échéances et récurrences, ligne compacte, rappels du début de conversation, réglages (`settings`) |
 | `src/alerts/ntfy.js` | Alertes ntfy des tâches (Cron toutes les 15 min) : plages, relances, liens signés (HMAC, 7 jours) |
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |

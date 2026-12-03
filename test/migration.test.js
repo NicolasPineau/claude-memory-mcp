@@ -9,11 +9,11 @@ const V2 = [
   "CREATE TABLE files (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', memory_id INTEGER REFERENCES memories(id) ON DELETE SET NULL, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, created_at TEXT NOT NULL)",
   "INSERT INTO projects VALUES (1, 'Travaux', '', 'actif', '2026-01-01', '2026-01-01')",
   "INSERT INTO memories VALUES (1, 'Peinture', 'Blanc mat', 'note', 1, '', '2026-01-01', '2026-01-01')",
-  "INSERT INTO memories VALUES (2, 'Idée', 'Sans projet', 'idee', NULL, '', '2026-01-01', '2026-01-01')",
+  "INSERT INTO memories VALUES (2, 'Idée', 'Sans projet', 'recette', NULL, '', '2026-01-01', '2026-01-01')",
   "INSERT INTO files VALUES ('abc123def456', 'plan.pdf', 'application/pdf', 10, '', NULL, 1, '2026-01-01')",
 ];
 
-describe("migration v2 → v8", () => {
+describe("migration v2 → v9", () => {
   it("rattache tout à Perso sans perte, et un second passage ne change rien", async () => {
     for (const q of V2) await env.DB.prepare(q).run();
     resetSchemaCache();
@@ -25,6 +25,7 @@ describe("migration v2 → v8", () => {
       projects: (await env.DB.prepare("SELECT id, name, group_id FROM projects").all()).results,
       memories: (await env.DB.prepare("SELECT id, title, project_id, group_id FROM memories ORDER BY id").all()).results,
       files: (await env.DB.prepare("SELECT id, group_id, storage FROM files").all()).results,
+      kinds: (await env.DB.prepare("SELECT name FROM memory_kinds ORDER BY position, name").all()).results.map((k) => k.name),
       version: (await env.DB.prepare("SELECT value FROM schema_meta WHERE key = 'version'").first()).value,
     });
     const first = await snapshot();
@@ -36,7 +37,8 @@ describe("migration v2 → v8", () => {
         { id: 2, title: "Idée", project_id: null, group_id: perso.id },
       ],
       files: [{ id: "abc123def456", group_id: perso.id, storage: "d1" }], // contenu encore dans D1, à migrer vers R2
-      version: "8",
+      kinds: ["note", "decision", "fait", "idee", "resume", "tache", "evenement", "recette"], // types par défaut + ceux déjà utilisés
+      version: "9",
     });
 
     resetSchemaCache();

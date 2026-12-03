@@ -53,7 +53,7 @@ details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}
 #qs .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
 #qs .hint{padding:6px 16px;font-size:.75rem;color:var(--mut);border-top:1px solid var(--bd)}#qs .hint.ko{color:var(--ko)}
 </style></head><body>
-<header><h1 id="home">🧠 Mémoire</h1><form id="sf"><input id="sq" type="search" placeholder="Rechercher dans tous les projets…"><button class="p">Chercher</button></form><button id="nfichiers">Fichiers</button><button id="ngroupes">Groupes</button><button id="ntaches">Tâches</button><button id="ncles">Clés</button><small>${escHtml(email)}</small></header>
+<header><h1 id="home">🧠 Mémoire</h1><form id="sf"><input id="sq" type="search" placeholder="Rechercher dans tous les projets…"><button class="p">Chercher</button></form><button id="nfichiers">Fichiers</button><button id="ngroupes">Groupes</button><button id="ntaches">Tâches</button><button id="ntypes">Types</button><button id="ncles">Clés</button><small>${escHtml(email)}</small></header>
 <div id="banner" style="display:none;padding:10px 16px;font-weight:600"></div>
 <div class="wrap"><aside><button class="p" id="newp" style="width:100%">+ Nouveau projet</button><div id="plist"></div></aside><main id="main"></main></div>
 <div id="toast"></div>
@@ -61,10 +61,12 @@ details summary{cursor:pointer;color:var(--acc);font-weight:600;margin:4px 0}
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const STATUTS=["actif","en pause","termine","archive"],TYPES=["note","decision","fait","idee","resume","tache","evenement"],MAX=${MAX_BYTES};
+const STATUTS=["actif","en pause","termine","archive"],MAX=${MAX_BYTES};
 const fmt=(n)=>n<1024?n+" o":n<1048576?Math.round(n/1024)+" Ko":(n/1048576).toFixed(1)+" Mo";
 const day=(s)=>(s||"").slice(0,10);
-let state={projets:[],sans:[],groupes:[],cur:null};
+let state={projets:[],sans:[],groupes:[],cur:null,types:[]};
+// Types de souvenir (administrables) ; un type inconnu (ancien souvenir) reste proposé.
+const kindNames=(cur)=>{const l=state.types.map((t)=>t.name);return cur&&!l.includes(cur)?[...l,cur]:l};
 const gpath=(id)=>(state.groupes.find((g)=>g.id===id)||{}).chemin||"?";
 function toast(m,ko){const t=$("#toast");t.textContent=m;t.style.background=ko?"var(--ko)":"";t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ko?5000:2200)}
 async function api(method,path,body){const o={method,headers:{}};if(body instanceof FormData)o.body=body;else if(body!==undefined){o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
@@ -76,7 +78,7 @@ const pname=(id)=>(state.projets.find((p)=>p.id===id)||{}).name;
 const parentOpts=(self,cur)=>'<option value="">— aucun (projet principal) —</option>'+state.projets.filter((p)=>!p.parent_id&&(!self||p.id!==self.id)).map((p)=>'<option value="'+p.id+'"'+(p.id===cur?" selected":"")+">"+esc(p.name)+" ("+esc(gpath(p.group_id))+")</option>").join("");
 const groupOpts=(cur,empty)=>(empty?'<option value="">'+esc(empty)+"</option>":"")+state.groupes.map((g)=>'<option value="'+g.id+'"'+(g.id===cur?" selected":"")+">"+esc(g.chemin)+"</option>").join("");
 
-async function loadProjets(){const [g,j,tc]=await Promise.all([api("GET","groupes"),api("GET","projets"),api("GET","taches-config")]);state.tconf=tc;state.groupes=g.groupes;state.maxDepth=g.profondeur_max;state.projets=j.projets;state.sans=j.sans_projet;renderList()}
+async function loadProjets(){const [g,j,tc,ty]=await Promise.all([api("GET","groupes"),api("GET","projets"),api("GET","taches-config"),api("GET","types-souvenirs")]);state.tconf=tc;state.types=ty.types;state.groupes=g.groupes;state.maxDepth=g.profondeur_max;state.projets=j.projets;state.sans=j.sans_projet;renderList()}
 function renderList(){const act=state.projets.filter((p)=>p.status!=="archive"),arc=state.projets.filter((p)=>p.status==="archive");
 const li=(p,lab,sub)=>'<li data-k="p:'+p.id+'" class="'+(state.cur==="p:"+p.id?"sel ":"")+(p.status==="archive"?"arch":"")+'"'+(sub?' style="padding-left:24px"':"")+"><span>"+(sub?'<span class="meta">↳ </span>':"")+esc(lab||p.name)+'</span><span class="n">'+p.n_souvenirs+(p.n_fichiers?" · "+p.n_fichiers+" 📎":"")+"</span></li>";
 const ids=new Set(act.map((p)=>p.id)),kids=(p)=>act.filter((c)=>c.parent_id===p.id);
@@ -92,7 +94,7 @@ const sel=(n,list,cur)=>'<select name="'+n+'">'+list.map((x)=>"<option"+(x.name=
 return '<fieldset data-task style="border:1px solid var(--bd);border-radius:8px;margin-top:10px;padding:4px 12px 10px"><legend class="meta">Tâche</legend><div class="row"><div><label>Date</label><input name="t_date" type="date" value="'+esc(t.date||"")+'"></div><div><label>Heure (facultative)</label><input name="t_heure" type="time" value="'+esc(t.heure||"")+'"></div><div><label>Criticité</label>'+sel("t_crit",c.niveaux,t.criticite||(dl&&dl.name))+"</div></div>"+
 '<div class="row"><div><label>Type</label>'+sel("t_type",c.types,t.type||(dt&&dt.name))+'</div><div><label>Statut</label><select name="t_statut">'+Object.keys(TSTAT).map((k)=>'<option value="'+k+'"'+((t.statut||"a_faire")===k?" selected":"")+">"+TSTAT[k]+"</option>").join("")+'</select></div><div><label>Récurrence (ex. 1 mois)</label><input name="t_rec" value="'+esc(t.recurrence||"")+'"></div></div></fieldset>'}
 function memForm(m,pid,gid){m=m||{};return '<label>Titre</label><input name="titre" value="'+esc(m.title)+'" required><label>Contenu</label><textarea name="contenu" class="big" required>'+esc(m.content)+'</textarea>'+
-'<div class="row"><div><label>Tags (séparés par des virgules)</label><input name="tags" value="'+esc((m.tags||[]).join(", "))+'"></div><div><label>Type</label><select name="type">'+opts(TYPES,m.kind||"note")+'</select></div></div>'+
+'<div class="row"><div><label>Tags (séparés par des virgules)</label><input name="tags" value="'+esc((m.tags||[]).join(", "))+'"></div><div><label>Type</label><select name="type">'+opts(kindNames(m.kind||"note"),m.kind||"note")+'</select></div></div>'+
 '<div class="row"><div><label>Projet</label><select name="projet_id">'+projOpts(pid)+'</select></div><div><label>Groupe (si aucun projet)</label><select name="groupe_id">'+groupOpts(gid)+"</select></div></div>"+taskFields(m.tache)}
 const memData=(f)=>{const o={titre:f.titre.value,contenu:f.contenu.value,type:f.type.value,projet_id:f.projet_id.value?Number(f.projet_id.value):null,groupe_id:Number(f.groupe_id.value),tags:f.tags.value.split(",").map((s)=>s.trim()).filter(Boolean)};
 if(o.type==="tache")o.tache={echeance:f.t_date.value?f.t_date.value+(f.t_heure.value?" "+f.t_heure.value:""):"",criticite:f.t_crit.value,type:f.t_type.value,statut:f.t_statut.value,recurrence:f.t_rec.value};return o};
@@ -294,6 +296,18 @@ async function home(){state.cur=null;renderList();const [t,c]=await Promise.all(
 $("#main").innerHTML='<section class="card"><h2>Bienvenue</h2><p>Choisis un projet à gauche, ou cherche dans toute la mémoire.</p><h3>Tags</h3><div>'+(t.tags.map((x)=>'<span class="tag" data-tag="'+esc(x.name)+'">'+esc(x.name)+" ("+x.n+")</span>").join("")||'<span class="empty">Aucun tag.</span>')+"</div></section>"+consoHtml(c);
 $$("#main .tag").forEach((x)=>x.onclick=()=>search("",x.dataset.tag))}
 
+// --- types de souvenir
+async function typesPage(){state.cur=null;renderList();const j=await api("GET","types-souvenirs");state.types=j.types;
+const row=(t)=>'<div class="item" data-kind="'+esc(t.name)+'"><div class="t">'+esc(t.name)+(t.fixe?' <span class="meta">(lié aux tâches)</span>':"")+'</div><div class="meta">'+t.n_souvenirs+" souvenir(s) · ordre "+t.position+(t.description?" · "+esc(t.description):"")+'</div><div class="acts"><button data-a="kedit">Modifier</button>'+(t.fixe?"":'<button data-a="kdel" class="d">Supprimer</button>')+"</div></div>";
+$("#main").innerHTML='<section class="card"><h2>Types de souvenir</h2><p class="meta">Claude voit la liste et les descriptions dans ses outils (à jour à la prochaine connexion du connecteur). Nom court sans espace ; renommer un type renomme ses souvenirs.</p>'+j.types.map(row).join("")+
+'</section><section class="card"><h3 style="margin-top:0">Nouveau type</h3><form id="kf"><div class="row"><div><label>Nom (ex. « recette »)</label><input name="nom" required maxlength="30"></div><div style="max-width:120px"><label>Ordre</label><input name="position" type="number" min="0" max="999" placeholder="auto"></div></div><label>Description (aide Claude à choisir)</label><input name="description" placeholder="Facultatif"><div class="acts"><button class="p">Créer</button></div></form></section>';
+$("#kf").onsubmit=async(e)=>{e.preventDefault();const f=e.target;await api("POST","types-souvenirs",{nom:f.nom.value,description:f.description.value,position:f.position.value===""?undefined:Number(f.position.value)});toast("Type créé");typesPage()};
+$$("#main [data-kind]").forEach((el)=>{const t=j.types.find((x)=>x.name===el.dataset.kind),u="types-souvenirs/"+encodeURIComponent(t.name);
+$('[data-a="kedit"]',el).onclick=()=>{el.innerHTML='<form><div class="row"><div><label>Nom</label><input name="nom" value="'+esc(t.name)+'"'+(t.fixe?" readonly":"")+' required></div><div style="max-width:120px"><label>Ordre</label><input name="position" type="number" min="0" max="999" value="'+t.position+'"></div></div><label>Description</label><input name="description" value="'+esc(t.description)+'"><div class="acts"><button class="p">Enregistrer</button><button type="button" data-a="cancel">Annuler</button></div></form>';
+$("form",el).onsubmit=async(e)=>{e.preventDefault();const f=e.target;await api("PATCH",u,{nom:f.nom.value,description:f.description.value,position:Number(f.position.value)});toast("Type modifié");typesPage()};$('[data-a="cancel"]',el).onclick=typesPage};
+const del=$('[data-a="kdel"]',el);if(del)del.onclick=async()=>{let vers="note";if(t.n_souvenirs){vers=prompt(t.n_souvenirs+" souvenir(s) de type « "+t.name+" ». Vers quel type les passer ?\\nTypes : "+j.types.filter((x)=>x.name!==t.name&&!x.fixe).map((x)=>x.name).join(", "),"note");if(!vers)return}
+else if(!confirm("Supprimer le type « "+t.name+" » ?"))return;const r=await api("DELETE",u+"?vers="+encodeURIComponent(vers));toast("Type supprimé"+(r.deplaces?" ("+r.deplaces+" souvenir(s) → "+vers+")":""));typesPage()}})}
+
 // --- recherche rapide : Shift deux fois de suite ouvre une popin qui filtre projets et groupes en direct (regex, surlignage).
 const QS={sel:0,items:[],last:0,mem:null,f:(()=>{try{return JSON.parse(localStorage.getItem("qsf"))||{p:1,g:1,m:1}}catch(_){return {p:1,g:1,m:1}}})()};
 const QS_HINT="↑ ↓ choisir · Entrée ouvrir · Alt+1/2/3 filtres · Échap fermer";
@@ -335,7 +349,7 @@ $("#qs").onclick=(e)=>{if(e.target.id==="qs")qsHide()};
 document.addEventListener("keydown",(e)=>{if(e.key!=="Shift"){QS.last=0;return}if(e.repeat)return;const t=Date.now();if(t-QS.last<400){QS.last=0;$("#qs").style.display==="flex"?qsHide():qsShow()}else QS.last=t});
 
 $("#sf").onsubmit=(e)=>{e.preventDefault();const q=$("#sq").value.trim();if(q)search(q)};
-$("#home").onclick=home;$("#nfichiers").onclick=()=>fichiersPage();$("#ngroupes").onclick=groupesPage;$("#ncles").onclick=()=>clesPage();$("#ntaches").onclick=tachesPage;
+$("#home").onclick=home;$("#nfichiers").onclick=()=>fichiersPage();$("#ngroupes").onclick=groupesPage;$("#ncles").onclick=()=>clesPage();$("#ntaches").onclick=tachesPage;$("#ntypes").onclick=typesPage;
 $("#newp").onclick=()=>{state.cur=null;renderList();$("#main").innerHTML='<section class="card"><h2>Nouveau projet</h2><form id="np"><label>Nom</label><input name="nom" required><div class="row"><div><label>Groupe</label><select name="groupe_id" required>'+groupOpts(null,"— choisir —")+'</select></div><div><label>Projet parent</label><select name="parent_id">'+parentOpts(null,null)+'</select></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,"actif")+'</select></div></div><label>Description</label><textarea name="description" class="big"></textarea><div class="acts"><button class="p">Créer</button></div></form></section>';
 $("#np").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","projets",{nom:f.nom.value,groupe_id:Number(f.groupe_id.value),parent_id:f.parent_id.value?Number(f.parent_id.value):null,statut:f.statut.value,description:f.description.value});toast("Projet créé");await loadProjets();openProjet(r.id)}};
 const gq=new URLSearchParams(location.search).get("google");
