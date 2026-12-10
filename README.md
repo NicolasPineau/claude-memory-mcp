@@ -137,6 +137,8 @@ In Claude, go to **Settings → Connectors → Add custom connector** and paste 
 
 Thresholds default to **50 % of the Cloudflare free limits**, to keep a margin if those limits shrink. Each can be changed with a Worker variable, without redeploying:
 
+On **Workers Paid** ($5/month), set the variable `QUOTA_PLAN=paid`: nothing gets blocked any more, overage is billed, so the Workers and D1 thresholds become one day's share of the monthly included amount (330,000 requests, 830,000,000 rows read, 1,650,000 rows written per day, 5,000 MB of D1). R2 keeps the same free allowance on both plans, so its thresholds don't change. A `QUOTA_*` variable still overrides the plan.
+
 | Variable | Default | Free limit |
 |---|---|---|
 | `QUOTA_REQUESTS_DAY` | 50,000 | 100,000 Workers requests / day |
@@ -147,7 +149,8 @@ Thresholds default to **50 % of the Cloudflare free limits**, to keep a margin i
 | `QUOTA_R2_CLASS_A_MONTH` | 500,000 | 1,000,000 / month |
 | `QUOTA_R2_CLASS_B_MONTH` | 5,000,000 | 10,000,000 / month |
 
-- Usage comes from the Cloudflare GraphQL Analytics API, for the **whole account**, cached 5 minutes. Set the variable `CF_ACCOUNT_ID` and the secret `CF_API_TOKEN` (a token with *Account Analytics: Read*) on the Worker. Without them, only the database size is tracked and every response says the guards are inactive.
+- Usage comes from the Cloudflare GraphQL Analytics API, cached 5 minutes. It is read twice in the same query: for the **whole account**, and for **Memory alone** (its Worker, its D1 database and its R2 buckets, named by the `MEMORY_WORKER`, `MEMORY_D1_ID` and `MEMORY_R2_BUCKETS` variables in `wrangler.toml`). `/admin` shows both columns. On the free plan the thresholds apply to the account, since going over blocks every Worker on it; with `QUOTA_PLAN=paid` they apply to Memory alone, and `/admin` only flags the account total from 80 %. If the API refuses the Memory filters, the account figures are used and `/admin` says so.
+- Set the variable `CF_ACCOUNT_ID` and the secret `CF_API_TOKEN` (a token with *Account Analytics: Read*) on the Worker. Without them, only the database size is tracked and every response says the guards are inactive.
 - From 80 % of a threshold, every MCP response ends with a `⚠️ Quota` line, which Claude is told to relay, and `/admin` shows a banner.
 - At 100 %, every MCP tool call, download and upload link is refused until the period resets (midnight UTC, or the 1st of the month for R2 operations). `/admin` stays readable but refuses writes.
 - If the Analytics API is down, the last known figures are used and responses say the usage is unverified.
