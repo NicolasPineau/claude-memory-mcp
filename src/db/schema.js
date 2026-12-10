@@ -1,7 +1,8 @@
 import { now } from "../util.js";
+import { seedKinds } from "./kinds.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 9;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -28,6 +29,8 @@ export const SCHEMA = [
   // Une ligne par tâche, liée à son souvenir (texte, projet, tags, groupe). Échéance en heure de Paris.
   `CREATE TABLE IF NOT EXISTS tasks (memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE, type_id INTEGER NOT NULL REFERENCES task_types(id), level_id INTEGER NOT NULL REFERENCES task_levels(id), status TEXT NOT NULL DEFAULT 'a_faire' CHECK (status IN ('a_faire', 'silencieux', 'fait', 'annule')), due_date TEXT, due_time TEXT, recur_every INTEGER, recur_unit TEXT, done_at TEXT, alert_last TEXT, alert_ack INTEGER NOT NULL DEFAULT 0, gcal_event_id TEXT, gcal_updated TEXT, gcal_dirty INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS tasks_due ON tasks(status, due_date)`,
+  // v9 : types de souvenir administrables (memories.kind garde le nom du type).
+  `CREATE TABLE IF NOT EXISTS memory_kinds (name TEXT PRIMARY KEY COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   // v7 : synchro Google Agenda (src/google/calendar.js). Une seule ligne ; contient le jeton OAuth : jamais sauvegardée.
   `CREATE TABLE IF NOT EXISTS google_sync (id INTEGER PRIMARY KEY CHECK (id = 1), refresh_token TEXT, calendar_id TEXT, calendar_name TEXT, sync_token TEXT, group_id INTEGER, project_id INTEGER, level_id INTEGER, duration_minutes INTEGER NOT NULL DEFAULT 60, oauth_state TEXT, oauth_state_exp INTEGER, last_sync TEXT, last_error TEXT)`,
@@ -117,6 +120,16 @@ async function migrate(db) {
     await db.prepare("CREATE INDEX IF NOT EXISTS tasks_gcal ON tasks(gcal_event_id)").run();
     await db.prepare("INSERT OR IGNORE INTO google_sync(id) VALUES (1)").run();
   }
+
+  // v8 : habilitation d'une clé à créer des groupes (outil MCP create_group) ; sous-projets (un seul niveau, même groupe que le parent).
+  if (version < 8) {
+    await addColumn(db, "api_keys", "can_create_groups", "INTEGER NOT NULL DEFAULT 0");
+    await addColumn(db, "projects", "parent_id", "INTEGER REFERENCES projects(id) ON DELETE SET NULL");
+    await db.prepare("CREATE INDEX IF NOT EXISTS projects_parent ON projects(parent_id)").run();
+  }
+
+  // v9 : types de souvenir par défaut, plus ceux déjà utilisés.
+  if (version < 9) await seedKinds(db);
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

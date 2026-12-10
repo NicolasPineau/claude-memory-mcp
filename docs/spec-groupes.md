@@ -13,7 +13,7 @@ Statut : implémentée (branche `feat/groups`). Cible : v3.0.0, avec les autres 
 
 | Sujet | Décision |
 |---|---|
-| Groupes | Libres, en **arbre de 3 niveaux maximum**. Aucun groupe n'a de traitement spécial dans le code. |
+| Groupes | Libres, en **arbre de 4 niveaux maximum**. Aucun groupe n'a de traitement spécial dans le code. |
 | Création et gestion des groupes | **`/admin` seulement** : création, renommage, déplacement dans l'arbre, suppression. Claude ne fait que les lister et y ranger des projets. |
 | Rattachement | Un projet (ou un souvenir sans projet) peut être rattaché à **n'importe quel niveau** de l'arbre. |
 | Appartenance | **Un seul groupe** par projet, souvenir ou fichier. Pour partager, on déplace ou on duplique. |
@@ -30,7 +30,7 @@ Statut : implémentée (branche `feat/groups`). Cible : v3.0.0, avec les autres 
 
 - Appartenance multiple (un élément dans plusieurs groupes).
 - Chiffrement applicatif.
-- Profondeur au-delà de 3 niveaux.
+- Profondeur au-delà de 4 niveaux.
 - Gestion des groupes et des droits par Claude via MCP.
 
 ## 3. Modèle de données
@@ -88,7 +88,7 @@ Le nom d'un projet reste **unique globalement**. En cas de conflit avec un proje
 3. Si aucune règle n'est trouvée, le droit est `none`.
 4. La clé maîtresse a toujours `rw`.
 
-L'arbre étant petit (3 niveaux), le Worker charge tous les groupes et les règles de la clé une fois par requête et calcule deux ensembles : `readable` (`ro` + `rw`) et `writable` (`rw`).
+L'arbre étant petit (4 niveaux), le Worker charge tous les groupes et les règles de la clé une fois par requête et calcule deux ensembles : `readable` (`ro` + `rw`) et `writable` (`rw`).
 
 ### Application
 
@@ -119,6 +119,7 @@ L'arbre étant petit (3 niveaux), le Worker charge tous les groupes et les règl
 
 | Outil | Rôle |
 |---|---|
+| `create_group` | Crée un groupe ou un sous-groupe. Réservé aux clés habilitées dans `/admin` (case « Peut créer des groupes ») et à la clé maîtresse ; masqué pour les autres. Sous-groupe : seulement sous un groupe en lecture-écriture (il en hérite les droits). Groupe racine : la clé créatrice y reçoit `rw`. |
 | `list_groups` | Arbre des groupes lisibles par la clé : chemin, description, nb de projets et de souvenirs, droit (`lecture` ou `lecture-écriture`), groupe par défaut signalé. |
 
 ### Modifiés

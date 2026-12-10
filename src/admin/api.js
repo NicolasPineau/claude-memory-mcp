@@ -1,13 +1,31 @@
 import { MAX_BYTES, MAX_FILE_MB, STATUTS } from "../config.js";
+import { KIND_NAME, TASK_KIND, listKinds, resolveKind } from "../db/kinds.js";
 import { generateKey, masterKeyEnabled, sha256hex } from "../auth/keys.js";
 import { ACCESS, MAX_DEPTH, effectiveRights, loadGroups } from "../db/groups.js";
-import { deleteMemory, ftsQuery, moveProject, reindex, reindexProject, setTags, syncMemoryFiles, touchProject } from "../db/memories.js";
+import { deleteMemory, ftsQuery, moveProject, parentError, reindex, reindexProject, setParent, setTags, syncMemoryFiles, touchProject } from "../db/memories.js";
 import { deleteFile, storeFile } from "../files/storage.js";
 import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, getSetting, parseReports, recurrenceLabel } from "../db/tasks.js";
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
 
 export const likeArg = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+
+// Type de souvenir valide (voir src/db/kinds.js), sinon erreur 400.
+async function kindFrom(db, v, fallback = "note") {
+  const k = await resolveKind(db, v, fallback);
+  if (k.error) throw new ApiError(400, k.error.replace(/^Erreur : /, ""));
+  return k.name;
+}
+
+// Longueur du texte des souvenirs envoyée à la recherche rapide.
+export const QS_CONTENT = 2000;
+
+// Projet parent d'un sous-projet (par identifiant).
+async function projectParent(db, id) {
+  const p = await db.prepare("SELECT * FROM projects WHERE id = ?").bind(Number(id)).first();
+  if (!p) throw new ApiError(404, "Projet parent introuvable.");
+  return p;
+}
 
 export async function tagsByMemory(db, ids) {
   const map = {};
@@ -232,7 +250,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
 
   // --- clés d'accès (une par compte Claude)
   if (res === "cles" && !id && m === "GET") {
-    const keys = (await db.prepare("SELECT id, name, default_group_id, show_reminders, created_at, last_used_at, revoked_at FROM api_keys ORDER BY revoked_at IS NOT NULL, created_at").all()).results;
+    const keys = (await db.prepare("SELECT id, name, default_group_id, show_reminders, can_create_groups, created_at, last_used_at, revoked_at FROM api_keys ORDER BY revoked_at IS NOT NULL, created_at").all()).results;
     const rules = (await db.prepare("SELECT key_id, group_id, access FROM api_key_rules").all()).results;
     for (const k of keys) k.regles = Object.fromEntries(rules.filter((r) => r.key_id === k.id).map((r) => [r.group_id, r.access]));
     return jsonOk({ cles: keys, cle_maitresse_active: masterKeyEnabled(env) });
@@ -245,7 +263,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     const rules = await rulesFrom(db, b.regles);
     await checkDefaultGroup(db, def, rules);
     const key = generateKey();
-    const r = await db.prepare("INSERT INTO api_keys(name, key_hash, default_group_id, show_reminders, created_at) VALUES (?,?,?,?,?)").bind(nom, await sha256hex(key), def, b.rappels === false ? 0 : 1, now()).run();
+    const r = await db.prepare("INSERT INTO api_keys(name, key_hash, default_group_id, show_reminders, can_create_groups, created_at) VALUES (?,?,?,?,?,?)").bind(nom, await sha256hex(key), def, b.rappels === false ? 0 : 1, b.creer_groupes ? 1 : 0, now()).run();
     const kid = r.meta.last_row_id;
     await db.batch(ruleStmts(db, kid, rules));
     return jsonOk({ ok: true, id: kid, cle: key, url: `${url.origin}/${key}/mcp` });
@@ -262,7 +280,8 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       : new Map((await db.prepare("SELECT group_id, access FROM api_key_rules WHERE key_id = ?").bind(k.id).all()).results.map((r) => [r.group_id, r.access]));
     await checkDefaultGroup(db, def, rules);
     const rappels = b.rappels != null ? (b.rappels ? 1 : 0) : k.show_reminders;
-    await db.batch([db.prepare("UPDATE api_keys SET name = ?, default_group_id = ?, show_reminders = ? WHERE id = ?").bind(nom, def, rappels, k.id), ...ruleStmts(db, k.id, rules)]);
+    const creer = b.creer_groupes != null ? (b.creer_groupes ? 1 : 0) : k.can_create_groups;
+    await db.batch([db.prepare("UPDATE api_keys SET name = ?, default_group_id = ?, show_reminders = ?, can_create_groups = ? WHERE id = ?").bind(nom, def, rappels, creer, k.id), ...ruleStmts(db, k.id, rules)]);
     return jsonOk({ ok: true });
   }
   if (res === "cles" && id && m === "DELETE") {
@@ -383,9 +402,12 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     const nom = String(b.nom || "").trim();
     if (!nom) throw new ApiError(400, "Le nom est obligatoire.");
     if (await db.prepare("SELECT 1 FROM projects WHERE name = ?").bind(nom).first()) throw new ApiError(409, `Un projet « ${nom} » existe déjà.`);
-    const gid = await groupIdFrom(db, b.groupe_id);
+    // Sous-projet : il prend le groupe de son parent.
+    const parent = b.parent_id ? await projectParent(db, b.parent_id) : null;
+    if (parent?.parent_id) throw new ApiError(400, `« ${parent.name} » est déjà un sous-projet : un seul niveau de sous-projets.`);
+    const gid = parent ? parent.group_id : await groupIdFrom(db, b.groupe_id);
     const statut = STATUTS.includes(b.statut) ? b.statut : "actif", ts = now();
-    const r = await db.prepare("INSERT INTO projects(name, description, status, group_id, created_at, updated_at) VALUES (?,?,?,?,?,?)").bind(nom, String(b.description || ""), statut, gid, ts, ts).run();
+    const r = await db.prepare("INSERT INTO projects(name, description, status, group_id, parent_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?)").bind(nom, String(b.description || ""), statut, gid, parent ? parent.id : null, ts, ts).run();
     return jsonOk({ ok: true, id: r.meta.last_row_id });
   }
   if (res === "projets" && id && m === "GET") {
@@ -416,10 +438,20 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       throw new ApiError(409, `Un projet « ${nom} » existe déjà.`);
     const statut = b.statut != null ? (STATUTS.includes(b.statut) ? b.statut : null) : r.status;
     if (!statut) throw new ApiError(400, "Statut invalide.");
-    const gid = b.groupe_id != null ? await groupIdFrom(db, b.groupe_id) : r.group_id;
+    // parent_id : absent = inchangé, null/0 = détaché.
+    const parent = "parent_id" in b ? (b.parent_id ? await projectParent(db, b.parent_id) : null) : undefined;
+    if (parent) {
+      const e = await parentError(db, r, parent);
+      if (e) throw new ApiError(400, e[0].toUpperCase() + e.slice(1));
+    }
+    let gid = b.groupe_id != null ? await groupIdFrom(db, b.groupe_id) : r.group_id;
+    const keepsParent = parent === undefined ? r.parent_id : parent?.id;
+    if (parent) gid = parent.group_id;
+    else if (keepsParent && gid !== r.group_id) throw new ApiError(400, "Un sous-projet suit le groupe de son parent : déplace le parent, ou détache d'abord le sous-projet.");
     await db.prepare("UPDATE projects SET name=?, description=?, status=?, updated_at=? WHERE id=?")
       .bind(nom, b.description != null ? String(b.description) : r.description, statut, now(), pid).run();
-    if (gid !== r.group_id) await moveProject(db, pid, gid);
+    if (parent !== undefined) await setParent(db, r, parent);
+    if (gid !== r.group_id && !parent) await moveProject(db, pid, gid);
     if (nom !== r.name) await reindexProject(db, pid);
     return jsonOk({ ok: true });
   }
@@ -430,6 +462,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       db.prepare("UPDATE memories SET project_id = NULL WHERE project_id = ?").bind(pid),
       db.prepare("UPDATE files SET project_id = NULL WHERE project_id = ?").bind(pid),
       db.prepare("DELETE FROM projects WHERE id = ?").bind(pid),
+      db.prepare("UPDATE projects SET parent_id = NULL WHERE parent_id = ?").bind(pid),
     ]);
     if (!del.meta.changes) throw new ApiError(404, "Projet introuvable.");
     for (const r of ids) await reindex(db, r.id);
@@ -443,7 +476,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     if (!titre || !contenu) throw new ApiError(400, "Titre et contenu sont obligatoires.");
     const { projectId: pid, groupId } = await placementFrom(db, b.projet_id, b.groupe_id), ts = now();
     const r = await db.prepare("INSERT INTO memories(title, content, kind, project_id, group_id, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)")
-      .bind(titre, contenu, String(b.type || "note").trim() || "note", pid, groupId, "interface web", ts, ts).run();
+      .bind(titre, contenu, await kindFrom(db, b.type), pid, groupId, "interface web", ts, ts).run();
     const mid = r.meta.last_row_id;
     await setTags(db, mid, normTags(b.tags));
     await reindex(db, mid);
@@ -461,7 +494,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     const place = "projet_id" in b ? await placementFrom(db, b.projet_id, b.groupe_id ?? r.group_id) : { projectId: r.project_id, groupId: r.group_id };
     const pid = place.projectId;
     await db.prepare("UPDATE memories SET title=?, content=?, kind=?, project_id=?, group_id=?, updated_at=? WHERE id=?")
-      .bind(titre, contenu, b.type ? String(b.type).trim() : r.kind, pid, place.groupId, now(), r.id).run();
+      .bind(titre, contenu, await kindFrom(db, b.type, r.kind), pid, place.groupId, now(), r.id).run();
     if (place.groupId !== r.group_id) await syncMemoryFiles(db, r.id, place.groupId);
     if (b.tags != null) await setTags(db, r.id, normTags(b.tags));
     await reindex(db, r.id);
@@ -537,6 +570,58 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
   }
 
   // --- recherche transverse
+  // --- types de souvenir (nom = identifiant ; « tache » est fixe)
+  if (res === "types-souvenirs" && !id && m === "GET") {
+    const n = new Map((await db.prepare("SELECT kind, COUNT(*) n FROM memories GROUP BY kind").all()).results.map((r) => [r.kind.toLowerCase(), r.n]));
+    return jsonOk({ types: (await listKinds(db)).map((k) => ({ ...k, n_souvenirs: n.get(k.name.toLowerCase()) || 0, fixe: k.name === TASK_KIND })) });
+  }
+  if (res === "types-souvenirs" && !id && m === "POST") {
+    const b = await readJson(request);
+    const nom = String(b.nom || "").trim();
+    if (!KIND_NAME.test(nom)) throw new ApiError(400, "Nom de type invalide : 1 à 30 lettres, chiffres, « - » ou « _ », sans espace.");
+    const ts = now();
+    const pos = b.position != null ? intIn(b.position, 0, 999, "Ordre") : ((await db.prepare("SELECT MAX(position) p FROM memory_kinds").first()).p || 0) + 1;
+    try {
+      await db.prepare("INSERT INTO memory_kinds(name, description, position, created_at, updated_at) VALUES (?,?,?,?,?)").bind(nom, String(b.description || "").trim(), pos, ts, ts).run();
+    } catch (e) {
+      throw new ApiError(409, `Le type « ${nom} » existe déjà.`);
+    }
+    return jsonOk({ ok: true, nom });
+  }
+  if (res === "types-souvenirs" && id && (m === "PATCH" || m === "DELETE")) {
+    const k = await db.prepare("SELECT * FROM memory_kinds WHERE name = ? COLLATE NOCASE").bind(decodeURIComponent(id)).first();
+    if (!k) throw new ApiError(404, "Type introuvable.");
+    if (m === "DELETE") {
+      if (k.name === TASK_KIND) throw new ApiError(400, "Le type « tache » est lié aux tâches : il ne peut pas être supprimé.");
+      // Les souvenirs de ce type passent dans `vers` (par défaut « note »).
+      const vers = await kindFrom(db, url.searchParams.get("vers") || "note");
+      if (vers.toLowerCase() === k.name.toLowerCase()) throw new ApiError(400, "Choisis un autre type de remplacement.");
+      if (vers === TASK_KIND) throw new ApiError(400, "Les souvenirs ne peuvent pas devenir des tâches en masse.");
+      const r = await db.batch([
+        db.prepare("UPDATE memories SET kind = ? WHERE kind = ? COLLATE NOCASE").bind(vers, k.name),
+        db.prepare("DELETE FROM memory_kinds WHERE name = ?").bind(k.name),
+      ]);
+      return jsonOk({ ok: true, deplaces: r[0].meta.changes });
+    }
+    const b = await readJson(request);
+    const nom = b.nom != null ? String(b.nom).trim() : k.name;
+    if (!KIND_NAME.test(nom)) throw new ApiError(400, "Nom de type invalide : 1 à 30 lettres, chiffres, « - » ou « _ », sans espace.");
+    if (k.name === TASK_KIND && nom !== TASK_KIND) throw new ApiError(400, "Le type « tache » est lié aux tâches : il ne peut pas être renommé.");
+    if (nom.toLowerCase() !== k.name.toLowerCase() && await db.prepare("SELECT 1 FROM memory_kinds WHERE name = ? COLLATE NOCASE").bind(nom).first())
+      throw new ApiError(409, `Le type « ${nom} » existe déjà.`);
+    await db.batch([
+      db.prepare("UPDATE memory_kinds SET name = ?, description = ?, position = ?, updated_at = ? WHERE name = ?")
+        .bind(nom, b.description != null ? String(b.description).trim() : k.description, b.position != null ? intIn(b.position, 0, 999, "Ordre") : k.position, now(), k.name),
+      db.prepare("UPDATE memories SET kind = ? WHERE kind = ? COLLATE NOCASE").bind(nom, k.name),
+    ]);
+    return jsonOk({ ok: true });
+  }
+
+  // Index léger des souvenirs pour la recherche rapide de /admin (Shift-Shift) : titre et début du texte.
+  if (res === "souvenirs-index" && !id && m === "GET") {
+    const souvenirs = (await db.prepare(`SELECT id, title, substr(content, 1, ${QS_CONTENT}) AS content, kind, project_id, group_id FROM memories ORDER BY updated_at DESC`).all()).results;
+    return jsonOk({ souvenirs });
+  }
   if (res === "recherche" && !id && m === "GET") {
     const q = String(url.searchParams.get("q") || "").trim();
     const tag = normTags([url.searchParams.get("tag") || ""])[0] || null;

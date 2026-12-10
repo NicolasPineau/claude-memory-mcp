@@ -1,4 +1,5 @@
 import { deleteMemory, ftsQuery, memoryTags, reindex, setTags, summary, syncMemoryFiles, touchProject } from "../../db/memories.js";
+import { kindVocabulary, resolveKind } from "../../db/kinds.js";
 import { ensureTaskRow } from "../../db/tasks.js";
 import { readOnlyError, resolvePlacement } from "../placement.js";
 import { DE, RO, WR, groupeArg, int, str, strList } from "../tool-helpers.js";
@@ -6,7 +7,7 @@ import { day, normTags, now } from "../../util.js";
 
 export const MEMORIES_TOOLS = {
   recall: {
-    description: "Cherche dans la mémoire. `requete` = mots-clés ou phrase libre (ex. « après-midi zoo »). Filtres optionnels : `projet` (nom), `groupe` (sous-groupes compris) et `tags` (tous requis). Requête vide = derniers souvenirs. Renvoie des extraits ; utilise `read_memory` pour le texte complet.",
+    description: "Cherche dans la mémoire. `requete` = mots-clés ou phrase libre (ex. « après-midi zoo »). Filtres optionnels : `projet` (nom, sous-projets compris), `groupe` (sous-groupes compris) et `tags` (tous requis). Requête vide = derniers souvenirs. Renvoie des extraits ; utilise `read_memory` pour le texte complet.",
     annotations: RO,
     inputSchema: { type: "object", properties: { requete: str("Mots-clés ou phrase"), projet: str("Nom du projet"), groupe: groupeArg("Limiter à ce groupe et ses sous-groupes"), tags: strList("Tags requis"), limite: int("Nombre max (défaut 10, max 50)") } },
     async run(db, a, { acl }) {
@@ -19,7 +20,7 @@ export const MEMORIES_TOOLS = {
         scope = acl.readableSubtree(g.group.id);
       }
       const where = [acl.sqlIn("m.group_id", scope)], params = [];
-      if (a.projet) { where.push("p.name = ? COLLATE NOCASE"); params.push(String(a.projet).trim()); }
+      if (a.projet) { where.push("(p.name = ?1 COLLATE NOCASE OR p.parent_id = (SELECT id FROM projects WHERE name = ?1 COLLATE NOCASE))".replaceAll("?1", "?")); params.push(String(a.projet).trim(), String(a.projet).trim()); }
       for (const t of tags) {
         where.push("EXISTS (SELECT 1 FROM memory_tags mt JOIN tags tg ON tg.id = mt.tag_id WHERE mt.memory_id = m.id AND tg.name = ?)");
         params.push(t);
@@ -44,18 +45,21 @@ export const MEMORIES_TOOLS = {
   },
 
   remember: {
-    description: "Enregistre un nouveau souvenir. À n'appeler qu'une fois en fin de conversation, après accord explicite de l'utilisateur. `contenu` doit être autonome et compréhensible plus tard. `projet` : nom du projet ; s'il n'existe pas, il est créé dans `groupe` (obligatoire dans ce cas). Sans projet, le souvenir va dans `groupe`, sinon dans le groupe par défaut du connecteur. `tags` : thèmes libres (ex. [\"bricolage\"]). `type` : note | decision | fait | idee | resume | tache | evenement (pour une tâche avec échéance, préfère add_task). `source` : d'où ça vient (ex. « compte perso, mobile »).",
+    description: "Enregistre un nouveau souvenir. À n'appeler qu'une fois en fin de conversation, après accord explicite de l'utilisateur. `contenu` doit être autonome et compréhensible plus tard. `projet` : nom du projet ; s'il n'existe pas, il est créé dans `groupe` (obligatoire dans ce cas). Sans projet, le souvenir va dans `groupe`, sinon dans le groupe par défaut du connecteur. `tags` : thèmes libres (ex. [\"bricolage\"]). `type` : un des types ci-dessous (défaut note ; pour une tâche avec échéance, préfère add_task). `source` : d'où ça vient (ex. « compte perso, mobile »).",
+    async describe(db) { return this.description + await kindVocabulary(db); },
     annotations: WR,
     inputSchema: { type: "object", required: ["titre", "contenu"], properties: { titre: str("Titre court"), contenu: str("Texte du souvenir"), projet: str("Projet"), groupe: groupeArg(), tags: strList("Tags"), type: str("Type de souvenir"), source: str("Origine") } },
     async run(db, a, { acl }) {
       const titre = String(a.titre || "").trim(), contenu = String(a.contenu || "").trim();
       if (!titre || !contenu) return "Erreur : titre et contenu sont obligatoires.";
+      const kind = await resolveKind(db, a.type);
+      if (kind.error) return kind.error;
       const place = await resolvePlacement(db, acl, a);
       if (place.error) return place.error;
       const tags = normTags(a.tags), ts = now();
       const pid = place.projectId;
       const r = await db.prepare("INSERT INTO memories(title, content, kind, project_id, group_id, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)")
-        .bind(titre, contenu, String(a.type || "note").trim() || "note", pid, place.groupId, String(a.source || ""), ts, ts).run();
+        .bind(titre, contenu, kind.name, pid, place.groupId, String(a.source || ""), ts, ts).run();
       const id = r.meta.last_row_id;
       await setTags(db, id, tags);
       await reindex(db, id);
@@ -87,13 +91,16 @@ export const MEMORIES_TOOLS = {
   },
 
   update_memory: {
-    description: "Met à jour un souvenir. Seuls les champs fournis changent. `contenu` remplace le texte ; `ajouter_au_contenu` ajoute un paragraphe daté à la fin. `tags` remplace tous les tags ; `ajouter_tags` en ajoute. `projet=\"\"` retire du projet. Pour changer de projet : `projet` (s'il n'existe pas, précise `groupe` pour le créer). Pour un souvenir sans projet, `groupe` le déplace. Ses fichiers joints suivent.",
+    description: "Met à jour un souvenir. Seuls les champs fournis changent. `contenu` remplace le texte ; `ajouter_au_contenu` ajoute un paragraphe daté à la fin. `tags` remplace tous les tags ; `ajouter_tags` en ajoute. `projet=\"\"` retire du projet. Pour changer de projet : `projet` (s'il n'existe pas, précise `groupe` pour le créer). Pour un souvenir sans projet, `groupe` le déplace. Ses fichiers joints suivent. `type` : un des types ci-dessous.",
+    async describe(db) { return this.description + await kindVocabulary(db); },
     annotations: WR,
     inputSchema: { type: "object", required: ["id"], properties: { id: int("Numéro"), titre: str("Nouveau titre"), contenu: str("Nouveau contenu"), ajouter_au_contenu: str("Texte à ajouter"), projet: str("Projet"), groupe: groupeArg(), tags: strList("Remplace les tags"), ajouter_tags: strList("Tags à ajouter"), type: str("Type") } },
     async run(db, a, { acl }) {
       const r = await db.prepare("SELECT * FROM memories WHERE id = ? AND " + acl.sqlIn("group_id")).bind(a.id).first();
       if (!r) return `Souvenir #${a.id} introuvable.`;
       if (!acl.canWrite(r.group_id)) return readOnlyError(acl, r.group_id);
+      const kind = await resolveKind(db, a.type, r.kind);
+      if (kind.error) return kind.error;
       let content = a.contenu != null ? String(a.contenu).trim() : r.content;
       if (a.ajouter_au_contenu) content += `\n\n[${day(now())}] ${String(a.ajouter_au_contenu).trim()}`;
       let pid = r.project_id, gid = r.group_id;
@@ -116,7 +123,7 @@ export const MEMORIES_TOOLS = {
         if (g.group.id !== gid) return `Erreur : ce souvenir suit le groupe de son projet. Déplace le projet (set_project) ou retire-le du projet (\`projet: ""\`).`;
       }
       await db.prepare("UPDATE memories SET title=?, content=?, kind=?, project_id=?, group_id=?, updated_at=? WHERE id=?")
-        .bind(a.titre ? String(a.titre).trim() : r.title, content, a.type || r.kind, pid, gid, now(), r.id).run();
+        .bind(a.titre ? String(a.titre).trim() : r.title, content, kind.name, pid, gid, now(), r.id).run();
       if (gid !== r.group_id) await syncMemoryFiles(db, r.id, gid);
       if (a.tags != null || (a.ajouter_tags && a.ajouter_tags.length)) {
         const cur = a.tags != null ? normTags(a.tags) : await memoryTags(db, r.id);

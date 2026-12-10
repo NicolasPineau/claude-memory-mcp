@@ -32,13 +32,14 @@ Tool names are in English; tool descriptions, parameters and server instructions
 | `update_memory` | Update a memory |
 | `forget` | Delete a memory |
 | `list_projects` | List projects (or only project and tag names) |
-| `set_project` | Create or update a project |
-| `project_context` | Load a project's context |
+| `set_project` | Create or update a project; `parent` makes it a sub-project (one level, same group as its parent) |
+| `project_context` | Load a project's context, sub-projects included |
 | `list_tags` | List tags |
 | `add_task` | Create a task (due date, criticality, type, recurrence) |
 | `update_task` | Update a task: status, due date, criticality… (done on a recurring task creates the next one) |
 | `list_tasks` | List tasks, one line each |
 | `list_groups` | List the groups this connector can see, with its rights |
+| `create_group` | Create a group or sub-group (only for keys allowed to, in `/admin`) |
 | `attach_file` | Attach a small text file |
 | `prepare_upload` | Get a one-time upload link for a larger or binary file |
 | `read_file` | Read a file or get a download link |
