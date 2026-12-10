@@ -182,6 +182,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     return jsonOk({
       configure: quota?.configured ?? false,
       offre: quota?.plan ?? "free",
+      erreur_memory: quota?.memoryError ?? null,
       verifie_le: quota?.verifiedAt ? new Date(quota.verifiedAt).toISOString() : null,
       erreur: quota?.error ?? null,
       metriques: quota?.rows ?? [],

@@ -23,6 +23,17 @@ export const reference = (m, p) => (p === "paid" && m.paid ? m.paid : m.real);
 
 export const WARN_RATIO = 0.8;
 
+// Ce qui appartient à Memory dans le compte, pour mesurer sa consommation propre (variables du Worker, voir wrangler.toml) :
+// MEMORY_WORKER (nom du Worker, « memory » par défaut), MEMORY_D1_ID (identifiant de la base, sans lui pas de lignes D1 propres),
+// MEMORY_R2_BUCKETS (noms des buckets séparés par des virgules).
+export function memoryScope(env = {}) {
+  return {
+    script: String(env.MEMORY_WORKER || "memory").trim(),
+    databaseId: String(env.MEMORY_D1_ID || "").trim(),
+    buckets: String(env.MEMORY_R2_BUCKETS || "memoire-fichiers,memoire-sauvegardes").split(",").map((b) => b.trim()).filter(Boolean),
+  };
+}
+
 export function thresholds(env = {}) {
   const out = {}, p = plan(env);
   for (const [k, m] of Object.entries(METRICS)) {

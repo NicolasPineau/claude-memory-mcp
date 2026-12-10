@@ -1,5 +1,5 @@
 import { fetchUsage } from "./analytics.js";
-import { METRICS, WARN_RATIO, periodKey, plan, reference, thresholds } from "./limits.js";
+import { METRICS, WARN_RATIO, memoryScope, periodKey, plan, reference, thresholds } from "./limits.js";
 
 // ------------------------------------------------------------------ garde-fous de consommation
 // La consommation du compte est lue dans l'API Analytics et mise en cache dans D1 (table usage_cache),
@@ -22,9 +22,10 @@ async function writeCache(db, entries) {
   return res[res.length - 1]?.meta?.size_after;
 }
 
-// Consommation courante. `fetchImpl` et `now` servent aux tests.
+// Consommation courante : `values` pour le compte entier, `mine` pour Memory seule (clés « m:<métrique> » dans le cache ;
+// une métrique absente n'a pas pu être mesurée à part). `fetchImpl` et `now` servent aux tests.
 export async function currentUsage(db, env, { fetchImpl, now = Date.now() } = {}) {
-  const cache = await readCache(db);
+  let cache = await readCache(db);
   const configured = Boolean(env.CF_ACCOUNT_ID && env.CF_API_TOKEN);
   const status = cache._status || null; // value = 1 si le dernier rafraîchissement a réussi
   const lastTry = status ? status.updated_at : 0;
@@ -36,8 +37,11 @@ export async function currentUsage(db, env, { fetchImpl, now = Date.now() } = {}
     let entries = [], ok = configured;
     if (configured) {
       try {
-        const u = await fetchUsage({ accountId: env.CF_ACCOUNT_ID, token: env.CF_API_TOKEN, fetchImpl, now: date });
+        const { memory, memoryError, ...u } = await fetchUsage({ accountId: env.CF_ACCOUNT_ID, token: env.CF_API_TOKEN, fetchImpl, now: date, scope: memoryScope(env) });
         entries = Object.entries(u).map(([k, v]) => [k, v, periodKey(METRICS[k].period, date), now]);
+        await db.prepare("DELETE FROM usage_cache WHERE metric LIKE 'm:%'").run();
+        for (const [k, v] of Object.entries(memory || {})) entries.push(["m:" + k, v, periodKey(METRICS[k].period, date), now]);
+        entries.push(["_memory", memory ? 1 : 0, memoryError || "", now]);
         error = null;
       } catch (e) {
         ok = false;
@@ -48,26 +52,34 @@ export async function currentUsage(db, env, { fetchImpl, now = Date.now() } = {}
     if (ok) entries.push(["_verified", now, "", now]);
     const size = await writeCache(db, entries);
     if (size) await writeCache(db, [["d1_size_mb", size / 1e6, "", now]]);
-    Object.assign(cache, await readCache(db));
+    cache = await readCache(db); // relu en entier : les métriques « m: » effacées disparaissent aussi
   }
 
   // Une période écoulée (nouveau jour, nouveau mois) remet son compteur à zéro.
-  const date = new Date(now), values = {};
+  const date = new Date(now), values = {}, mine = {};
+  const current = (c, m) => (!m.period || c.period === periodKey(m.period, date) ? Number(c.value) : 0);
   for (const [k, m] of Object.entries(METRICS)) {
-    const c = cache[k];
-    values[k] = c && (!m.period || c.period === periodKey(m.period, date)) ? Number(c.value) : 0;
+    values[k] = cache[k] ? current(cache[k], m) : 0;
+    if (cache["m:" + k]) mine[k] = current(cache["m:" + k], m);
   }
-  return { configured, values, verifiedAt: cache._verified ? Number(cache._verified.value) : null, error };
+  if (Object.keys(mine).length && cache.d1_size_mb) mine.d1_size_mb = values.d1_size_mb; // taille mesurée sur la base de Memory elle-même
+  const memoryError = cache._memory && !cache._memory.value ? cache._memory.period || null : null;
+  return { configured, values, mine, memoryError, verifiedAt: cache._verified ? Number(cache._verified.value) : null, error };
 }
 
-// Compare la consommation aux seuils.
+// Compare la consommation aux seuils. En gratuit, c'est le compte qui compte : un dépassement bloque tous ses Workers.
+// En payant, rien n'est bloqué et brider Memory ne freine pas les autres Workers : on juge sur la consommation de Memory
+// seule quand elle est connue, le total du compte reste affiché (et signalé dans /admin à partir de 80 %).
 export function evaluate(usage, limits, p = "free") {
   const rows = Object.entries(METRICS).map(([k, m]) => {
-    const value = usage.values[k] || 0, limit = limits[k];
-    return { metric: k, label: m.label, unit: m.unit, period: m.period, value, limit, real: reference(m, p), ratio: limit ? value / limit : 0 };
+    const compte = usage.values[k] || 0, memory = usage.mine?.[k] ?? null, limit = limits[k];
+    const base = p === "paid" && memory !== null ? "memory" : "compte", value = base === "memory" ? memory : compte;
+    return { metric: k, label: m.label, unit: m.unit, period: m.period, value, compte, memory, base, limit, real: reference(m, p),
+      ratio: limit ? value / limit : 0, ratio_compte: limit ? compte / limit : 0 };
   });
   return {
     plan: p,
+    memoryError: usage.memoryError ?? null,
     rows,
     blocked: rows.filter((r) => r.ratio >= 1),
     warnings: rows.filter((r) => r.ratio >= WARN_RATIO && r.ratio < 1),
@@ -82,7 +94,7 @@ export async function checkQuota(db, env, opts) {
 }
 
 const when = (r) => (r.period === "day" ? " aujourd'hui, remise à zéro à minuit UTC" : r.period === "month" ? " ce mois-ci, remise à zéro le 1er à minuit UTC" : "");
-const line = (r) => `${r.label} ${fmt(r.value)}${r.unit} / ${fmt(r.limit)}${r.unit} (${Math.round(r.ratio * 100)} %)${when(r)}`;
+const line = (r) => `${r.label}${r.base === "memory" ? " de Memory" : ""} ${fmt(r.value)}${r.unit} / ${fmt(r.limit)}${r.unit} (${Math.round(r.ratio * 100)} %)${when(r)}`;
 
 // Lignes « ⚠️ Quota » à ajouter à chaque réponse d'outil MCP.
 export function warningLines(ev) {

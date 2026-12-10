@@ -2,7 +2,8 @@ import { SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { parseUsage } from "../src/quota/analytics.js";
 import { REFRESH_MS, currentUsage, evaluate } from "../src/quota/guard.js";
-import { plan, thresholds } from "../src/quota/limits.js";
+import { memoryScope, plan, thresholds } from "../src/quota/limits.js";
+import { usageQuery } from "../src/quota/analytics.js";
 import { blockedMessage } from "../src/quota/guard.js";
 import { MASTER, admin, call, env, rpc, schema, usage } from "./helpers.js";
 
@@ -40,6 +41,25 @@ describe("lecture de l'API Analytics", () => {
     expect(u).toEqual({ requests_day: 1234, d1_reads_day: 9000, d1_writes_day: 300, r2_class_a_month: 17, r2_class_b_month: 7, r2_storage_gb: 3.001 });
   });
 
+  it("mesure aussi Memory seule : son Worker, sa base D1 et ses buckets", () => {
+    const sc = memoryScope({ MEMORY_D1_ID: "base-test" });
+    expect(sc).toEqual({ script: "memory", databaseId: "base-test", buckets: ["memoire-fichiers", "memoire-sauvegardes"] });
+    const qy = usageQuery("acc", new Date("2026-12-10T12:00:00Z"), sc);
+    expect(qy).toContain('m_workers: workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: "2026-12-10T00:00:00Z", datetime_leq: "2026-12-10T12:00:00.000Z", scriptName: "memory" })');
+    expect(qy).toContain('databaseId: "base-test"');
+    expect(qy).toContain('bucketName_in: ["memoire-fichiers", "memoire-sauvegardes"]');
+    expect(usageQuery("acc", new Date(), memoryScope({}))).not.toContain("m_d1");
+    expect(usageQuery("acc", new Date())).not.toContain("m_");
+    const u = parseUsage(reply({
+      workers: [{ sum: { requests: 117_605 } }], d1: [{ sum: { rowsRead: 22_357_868, rowsWritten: 78_457 } }], r2ops: [], r2storage: [],
+      m_workers: [{ sum: { requests: 305 } }], m_d1: [{ sum: { rowsRead: 71_000, rowsWritten: 1_250 } }], m_r2ops: [], m_r2storage: [],
+    }));
+    expect(u.requests_day).toBe(117_605);
+    expect(u.memory).toMatchObject({ requests_day: 305, d1_reads_day: 71_000, d1_writes_day: 1_250 });
+    const sansD1 = parseUsage(reply({ workers: [], d1: [], r2ops: [], r2storage: [], m_workers: [{ sum: { requests: 3 } }], m_r2ops: [], m_r2storage: [] }));
+    expect(sansD1.memory).toEqual({ requests_day: 3, r2_class_a_month: 0, r2_class_b_month: 0, r2_storage_gb: 0 });
+  });
+
   it("signale les erreurs de l'API", () => {
     expect(() => parseUsage({ errors: [{ message: "non autorisé" }] })).toThrow(/non autorisé/);
     expect(() => parseUsage({ data: { viewer: { accounts: [] } } })).toThrow(/compte introuvable/);
@@ -61,6 +81,37 @@ describe("cache et périodes", () => {
     expect(f.calls.length).toBe(1);
     expect(f.calls[0]).toContain('accountTag: "acc"');
     expect((await currentUsage(env.DB, cfg, { fetchImpl: f, now: t0 + REFRESH_MS })).values.requests_day).toBe(90);
+  });
+
+  it("met en cache la consommation de Memory seule, et se rabat sur le compte si ses filtres sont refusés", async () => {
+    const env2 = { ...cfg, MEMORY_D1_ID: "base-test" };
+    const f = fakeFetch([
+      reply({ workers: [{ sum: { requests: 117_605 } }], d1: [{ sum: { rowsRead: 22_000_000, rowsWritten: 78_000 } }], r2ops: [], r2storage: [], m_workers: [{ sum: { requests: 305 } }], m_d1: [{ sum: { rowsRead: 71_000, rowsWritten: 1_250 } }], m_r2ops: [], m_r2storage: [] }),
+      { errors: [{ message: "unknown field bucketName_in" }] },
+      reply({ workers: [{ sum: { requests: 120_000 } }], d1: [], r2ops: [], r2storage: [] }),
+    ]);
+    const u = await currentUsage(env.DB, env2, { fetchImpl: f, now: t0 });
+    expect(u.values.requests_day).toBe(117_605);
+    expect(u.mine).toMatchObject({ requests_day: 305, d1_reads_day: 71_000, d1_writes_day: 1_250 });
+    expect(u.mine.d1_size_mb).toBe(u.values.d1_size_mb);
+    const ev = evaluate(u, thresholds({ QUOTA_PLAN: "paid" }), "paid");
+    expect(ev.blocked).toEqual([]);
+    expect(evaluate(u, thresholds({}), "free").blocked.map((r) => r.metric)).toEqual(["requests_day", "d1_reads_day", "d1_writes_day"]);
+    const u2 = await currentUsage(env.DB, env2, { fetchImpl: f, now: t0 + REFRESH_MS });
+    expect(f.calls.length).toBe(3);
+    expect(u2.values.requests_day).toBe(120_000);
+    expect(u2.mine).toEqual({});
+    expect(u2.memoryError).toMatch(/bucketName_in/);
+    expect(u2.error).toBe(null);
+  });
+
+  it("en payant, juge sur Memory seule et signale qu'il s'agit de Memory", () => {
+    const usageP = { configured: true, values: { requests_day: 400_000 }, mine: { requests_day: 340_000 } };
+    const ev = evaluate(usageP, thresholds({ QUOTA_PLAN: "paid" }), "paid");
+    expect(ev.blocked.map((r) => r.metric)).toEqual(["requests_day"]);
+    expect(blockedMessage(ev)).toMatch(/requêtes Workers de Memory 340[\s ]000/);
+    expect(ev.rows[0]).toMatchObject({ base: "memory", compte: 400_000, memory: 340_000 });
+    expect(evaluate({ configured: true, values: { requests_day: 10 } }, thresholds({ QUOTA_PLAN: "paid" }), "paid").rows[0].base).toBe("compte");
   });
 
   it("garde les derniers chiffres et signale l'erreur si l'API ne répond pas", async () => {
