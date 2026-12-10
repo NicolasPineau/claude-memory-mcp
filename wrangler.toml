@@ -37,6 +37,13 @@ bucket_name = "memoire-fichiers"
 binding = "BACKUPS"
 bucket_name = "memoire-sauvegardes"
 
+# Ce qui appartient à Memory dans le compte : sert à mesurer sa consommation propre, à part de celle des autres Workers.
+# MEMORY_D1_ID reprend l'identifiant de la base ci-dessus.
+[vars]
+MEMORY_WORKER = "memory"
+MEMORY_D1_ID = "9e1381a5-90c1-4bce-8ca8-d74af8c3c910"
+MEMORY_R2_BUCKETS = "memoire-fichiers,memoire-sauvegardes"
+
 # Garde-fous de consommation : définir sur le Worker (Settings > Variables and Secrets), pas ici :
 #   CF_ACCOUNT_ID  (variable)  identifiant du compte Cloudflare
 #   CF_API_TOKEN   (secret)    jeton « Account Analytics : Read »
