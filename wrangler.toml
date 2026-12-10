@@ -11,6 +11,11 @@ keep_vars = true
 workers_dev = true
 preview_urls = false
 
+# Fichiers statiques (bibliothèque de la page Galaxie de /admin), servis sans passer par le Worker.
+# Reconstruits avec scripts/galaxie-entry.js (voir l'en-tête du fichier).
+[assets]
+directory = "./public"
+
 [[d1_databases]]
 binding = "DB"                       # doit rester exactement "DB"
 database_name = "memoire"
