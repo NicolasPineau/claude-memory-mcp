@@ -9,6 +9,12 @@ describe("page /admin", () => {
     expect(PAGE_HEADERS["content-security-policy"] ?? PAGE_HEADERS["Content-Security-Policy"]).toMatch(/script-src 'self'/);
   });
 
+  it("se pilote au clavier dans la Galaxie", () => {
+    const h = adminPage("test@exemple.fr");
+    expect(h).toContain("KeyW:[0,0,1]");
+    expect(h).toContain('removeEventListener("keydown",kd)');
+  });
+
   it("a un thème clair et un thème sombre", () => {
     const h = adminPage("test@exemple.fr");
     expect(h).toContain("prefers-color-scheme:dark");
