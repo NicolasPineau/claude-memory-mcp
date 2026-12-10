@@ -1,23 +1,33 @@
 // ------------------------------------------------------------------ seuils de consommation
-// Limites gratuites Cloudflare (vérifiées le 23/11/2026) et seuils par défaut à 50 %, pour garder de la marge
-// si les offres gratuites baissent. Chaque seuil se règle par une variable d'environnement, sans redéploiement.
+// Deux offres Cloudflare, choisies par la variable QUOTA_PLAN (« free » par défaut, « paid » pour Workers Paid à 5 $/mois).
+// - free (limites vérifiées le 23/11/2026) : seuils par défaut à 50 %, car dépasser bloque tout le compte jusqu'à minuit UTC.
+// - paid : rien n'est bloqué, le dépassement est facturé. Les quotas inclus sont mensuels (10 M requêtes Workers,
+//   25 Md lignes D1 lues, 50 M lignes écrites, 5 Go de stockage D1) : le seuil journalier en est la part d'un jour (÷ 30),
+//   pour ne pas payer de supplément. R2 garde les mêmes quotas gratuits quelle que soit l'offre Workers.
+// Chaque seuil se règle aussi par une variable d'environnement QUOTA_*, sans redéploiement ; elle l'emporte sur l'offre.
 export const METRICS = {
-  requests_day: { label: "requêtes Workers", unit: "", period: "day", env: "QUOTA_REQUESTS_DAY", def: 50_000, real: 100_000 },
-  d1_reads_day: { label: "lignes D1 lues", unit: "", period: "day", env: "QUOTA_D1_READS_DAY", def: 2_500_000, real: 5_000_000 },
-  d1_writes_day: { label: "lignes D1 écrites", unit: "", period: "day", env: "QUOTA_D1_WRITES_DAY", def: 50_000, real: 100_000 },
-  d1_size_mb: { label: "taille de la base D1", unit: " Mo", period: null, env: "QUOTA_D1_SIZE_MB", def: 250, real: 500 },
+  requests_day: { label: "requêtes Workers", unit: "", period: "day", env: "QUOTA_REQUESTS_DAY", def: 50_000, real: 100_000, paid: 330_000 },
+  d1_reads_day: { label: "lignes D1 lues", unit: "", period: "day", env: "QUOTA_D1_READS_DAY", def: 2_500_000, real: 5_000_000, paid: 830_000_000 },
+  d1_writes_day: { label: "lignes D1 écrites", unit: "", period: "day", env: "QUOTA_D1_WRITES_DAY", def: 50_000, real: 100_000, paid: 1_650_000 },
+  d1_size_mb: { label: "taille de la base D1", unit: " Mo", period: null, env: "QUOTA_D1_SIZE_MB", def: 250, real: 500, paid: 5_000 },
   r2_storage_gb: { label: "stockage R2", unit: " Go", period: null, env: "QUOTA_R2_STORAGE_GB", def: 5, real: 10 },
   r2_class_a_month: { label: "opérations R2 classe A", unit: "", period: "month", env: "QUOTA_R2_CLASS_A_MONTH", def: 500_000, real: 1_000_000 },
   r2_class_b_month: { label: "opérations R2 classe B", unit: "", period: "month", env: "QUOTA_R2_CLASS_B_MONTH", def: 5_000_000, real: 10_000_000 },
 };
 
+// Offre déclarée : « paid » si QUOTA_PLAN vaut paid (ou payant), sinon « free ».
+export const plan = (env = {}) => (/^(paid|payant)$/i.test(String(env.QUOTA_PLAN || "").trim()) ? "paid" : "free");
+
+// Quota de référence d'une métrique pour l'offre : limite gratuite, ou part journalière de l'inclus payant.
+export const reference = (m, p) => (p === "paid" && m.paid ? m.paid : m.real);
+
 export const WARN_RATIO = 0.8;
 
 export function thresholds(env = {}) {
-  const out = {};
+  const out = {}, p = plan(env);
   for (const [k, m] of Object.entries(METRICS)) {
     const v = Number(env[m.env]);
-    out[k] = Number.isFinite(v) && v > 0 ? v : m.def;
+    out[k] = Number.isFinite(v) && v > 0 ? v : p === "paid" && m.paid ? m.paid : m.def;
   }
   return out;
 }

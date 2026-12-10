@@ -137,6 +137,8 @@ In Claude, go to **Settings → Connectors → Add custom connector** and paste 
 
 Thresholds default to **50 % of the Cloudflare free limits**, to keep a margin if those limits shrink. Each can be changed with a Worker variable, without redeploying:
 
+On **Workers Paid** ($5/month), set the variable `QUOTA_PLAN=paid`: nothing gets blocked any more, overage is billed, so the Workers and D1 thresholds become one day's share of the monthly included amount (330,000 requests, 830,000,000 rows read, 1,650,000 rows written per day, 5,000 MB of D1). R2 keeps the same free allowance on both plans, so its thresholds don't change. A `QUOTA_*` variable still overrides the plan.
+
 | Variable | Default | Free limit |
 |---|---|---|
 | `QUOTA_REQUESTS_DAY` | 50,000 | 100,000 Workers requests / day |

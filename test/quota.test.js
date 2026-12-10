@@ -2,7 +2,8 @@ import { SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { parseUsage } from "../src/quota/analytics.js";
 import { REFRESH_MS, currentUsage, evaluate } from "../src/quota/guard.js";
-import { thresholds } from "../src/quota/limits.js";
+import { plan, thresholds } from "../src/quota/limits.js";
+import { blockedMessage } from "../src/quota/guard.js";
 import { MASTER, admin, call, env, rpc, schema, usage } from "./helpers.js";
 
 const reply = (acc) => ({ data: { viewer: { accounts: [acc] } } });
@@ -90,6 +91,19 @@ describe("cache et périodes", () => {
     expect(thresholds({ QUOTA_D1_WRITES_DAY: "20000", QUOTA_R2_STORAGE_GB: "abc" })).toMatchObject({ d1_writes_day: 20_000, r2_storage_gb: 5 });
     const ev = evaluate({ configured: true, values: { d1_writes_day: 20_000 } }, thresholds({ QUOTA_D1_WRITES_DAY: "20000" }));
     expect(ev.blocked.map((r) => r.metric)).toEqual(["d1_writes_day"]);
+  });
+
+  it("relève les seuils Workers et D1 avec QUOTA_PLAN=paid, sans toucher à R2", () => {
+    expect(plan({})).toBe("free");
+    expect(plan({ QUOTA_PLAN: " Paid " })).toBe("paid");
+    expect(plan({ QUOTA_PLAN: "payant" })).toBe("paid");
+    const t = thresholds({ QUOTA_PLAN: "paid" });
+    expect(t).toMatchObject({ requests_day: 330_000, d1_reads_day: 830_000_000, d1_writes_day: 1_650_000, d1_size_mb: 5_000, r2_storage_gb: 5, r2_class_a_month: 500_000 });
+    expect(thresholds({ QUOTA_PLAN: "paid", QUOTA_REQUESTS_DAY: "1000" }).requests_day).toBe(1_000); // la variable l'emporte
+    const ev = evaluate({ configured: true, values: { d1_reads_day: 3_000_000, requests_day: 400_000 } }, t, "paid");
+    expect(ev.blocked.map((r) => r.metric)).toEqual(["requests_day"]);
+    expect(ev.rows.find((r) => r.metric === "d1_reads_day").real).toBe(830_000_000);
+    expect(blockedMessage(ev)).toMatch(/éviter un dépassement facturé/);
   });
 });
 

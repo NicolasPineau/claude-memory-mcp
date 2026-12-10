@@ -1,5 +1,5 @@
 import { fetchUsage } from "./analytics.js";
-import { METRICS, WARN_RATIO, periodKey, thresholds } from "./limits.js";
+import { METRICS, WARN_RATIO, periodKey, plan, reference, thresholds } from "./limits.js";
 
 // ------------------------------------------------------------------ garde-fous de consommation
 // La consommation du compte est lue dans l'API Analytics et mise en cache dans D1 (table usage_cache),
@@ -61,12 +61,13 @@ export async function currentUsage(db, env, { fetchImpl, now = Date.now() } = {}
 }
 
 // Compare la consommation aux seuils.
-export function evaluate(usage, limits) {
+export function evaluate(usage, limits, p = "free") {
   const rows = Object.entries(METRICS).map(([k, m]) => {
     const value = usage.values[k] || 0, limit = limits[k];
-    return { metric: k, label: m.label, unit: m.unit, period: m.period, value, limit, real: m.real, ratio: limit ? value / limit : 0 };
+    return { metric: k, label: m.label, unit: m.unit, period: m.period, value, limit, real: reference(m, p), ratio: limit ? value / limit : 0 };
   });
   return {
+    plan: p,
     rows,
     blocked: rows.filter((r) => r.ratio >= 1),
     warnings: rows.filter((r) => r.ratio >= WARN_RATIO && r.ratio < 1),
@@ -77,7 +78,7 @@ export function evaluate(usage, limits) {
 }
 
 export async function checkQuota(db, env, opts) {
-  return evaluate(await currentUsage(db, env, opts), thresholds(env));
+  return evaluate(await currentUsage(db, env, opts), thresholds(env), plan(env));
 }
 
 const when = (r) => (r.period === "day" ? " aujourd'hui, remise à zéro à minuit UTC" : r.period === "month" ? " ce mois-ci, remise à zéro le 1er à minuit UTC" : "");
@@ -92,5 +93,5 @@ export function warningLines(ev) {
 }
 
 export function blockedMessage(ev) {
-  return `Erreur : quota atteint, appel refusé pour préserver l'offre gratuite. ${ev.blocked.map(line).join(" ; ")}.`;
+  return `Erreur : quota atteint, appel refusé pour ${ev.plan === "paid" ? "éviter un dépassement facturé" : "préserver l'offre gratuite"}. ${ev.blocked.map(line).join(" ; ")}.`;
 }
