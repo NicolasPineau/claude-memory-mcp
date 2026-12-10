@@ -1,0 +1,17 @@
+import { describe, expect, it } from "vitest";
+import { PAGE_HEADERS, adminPage } from "../src/admin/page.js";
+
+describe("page /admin", () => {
+  it("propose la page Galaxie et charge sa bibliothèque depuis le Worker", () => {
+    const h = adminPage("test@exemple.fr");
+    expect(h).toContain('id="ngalaxie"');
+    expect(h).toContain("/admin/vendor/galaxie.js");
+    expect(PAGE_HEADERS["content-security-policy"] ?? PAGE_HEADERS["Content-Security-Policy"]).toMatch(/script-src 'self'/);
+  });
+
+  it("a un thème clair et un thème sombre", () => {
+    const h = adminPage("test@exemple.fr");
+    expect(h).toContain("prefers-color-scheme:dark");
+    expect(h).toContain("data-theme=dark");
+  });
+});

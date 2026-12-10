@@ -32,6 +32,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `scripts/migrate-files-to-r2.mjs` | Migration ponctuelle du contenu des fichiers de D1 vers R2 (lancée par `.github/workflows/migrate-files.yml`) |
 | `.github/workflows/backup.yml` | Lance la sauvegarde chaque dimanche à 02:00 UTC |
 | `src/admin/` | `/admin` : `index.js` (routage), `api.js` (API JSON), `page.js` (interface HTML) |
+| `public/admin/vendor/galaxie.js` | Bibliothèque 3D de la page Galaxie (3d-force-graph + three), servie en fichier statique (`[assets]` de `wrangler.toml`) ; reconstruite avec `scripts/galaxie-entry.js` |
 | `test/` | Tests Vitest exécutés dans le runtime Workers, avec une D1 locale |
 
 ## Conventions
