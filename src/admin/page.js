@@ -268,6 +268,8 @@ main#main.full{max-width:none;padding:0;height:100vh;position:relative;overflow:
 .gxleg{left:20px;bottom:20px;padding:10px 14px;font-size:.76rem;display:flex;flex-direction:column;gap:5px;max-width:260px}
 .gxleg span{display:flex;align-items:center;gap:8px;opacity:.85}.gxleg i{width:9px;height:9px;border-radius:99px;flex:0 0 auto;box-shadow:0 0 10px currentColor}
 .gxhelp{opacity:.55;margin-top:4px}
+.gxleg span.gxhelp{display:block;line-height:1.75}
+.gxhelp kbd{display:inline-block;min-width:1.6em;padding:0 4px;margin:0 1px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-bottom-width:2px;border-radius:4px;font-family:inherit;font-size:.7rem;font-weight:600;line-height:1.4;text-align:center;color:#fff}
 .gxload{inset:0;display:grid;place-items:center;font-size:.9rem;opacity:.7}
 .scene-tooltip{font:600 .8rem/1.3 "Inter",system-ui,sans-serif!important;padding:6px 10px!important;border-radius:8px!important;background:rgba(18,18,28,.85)!important;border:1px solid rgba(255,255,255,.12)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -702,17 +704,12 @@ if(e.key==="/"){e.preventDefault();$("#sq").focus()}else if(e.key==="n"&&$("#pmf
 // --- galaxie 3D : groupes = soleils, projets = planètes, sous-projets = lunes (3d-force-graph, chargé à la demande)
 let GX=null;
 function loadGalaxie(){return window.Galaxie?Promise.resolve():new Promise((ok,ko)=>{const sc=document.createElement("script");sc.src="/admin/vendor/galaxie.js";sc.onload=ok;sc.onerror=()=>ko(new Error("Bibliothèque 3D introuvable"));document.head.appendChild(sc)})}
-function glowTexture(T){const c=document.createElement("canvas");c.width=c.height=128;const x=c.getContext("2d"),g=x.createRadialGradient(64,64,0,64,64,64);
-g.addColorStop(0,"rgba(255,255,255,1)");g.addColorStop(.18,"rgba(255,255,255,.55)");g.addColorStop(.45,"rgba(255,255,255,.12)");g.addColorStop(1,"rgba(255,255,255,0)");x.fillStyle=g;x.fillRect(0,0,128,128);return new T.CanvasTexture(c)}
-function labelSprite(T,text,size){const c=document.createElement("canvas"),x=c.getContext("2d"),f=600+" 44px Inter,system-ui,sans-serif";x.font=f;const w=Math.ceil(x.measureText(text).width)+24;c.width=w;c.height=64;
-x.font=f;x.textBaseline="middle";x.shadowColor="rgba(0,0,0,.9)";x.shadowBlur=10;x.fillStyle="rgba(214,220,236,.78)";x.fillText(text,12,34);
-const sp=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false,depthTest:false}));sp.renderOrder=10;sp.scale.set(size*w/64,size,1);return sp}
 async function galaxiePage(){if(GX)GX._destructor();state.cur=null;renderList();const m=$("#main");m.classList.add("full");
 m.innerHTML='<div id="gx"></div><div class="gxui gxload">Chargement de la galaxie…</div>';
 try{await loadGalaxie()}catch(e){m.innerHTML='<div class="gxui gxload">'+esc(e.message)+"</div>";return}
 if(!$("#gx"))return; // l'utilisateur est parti entre-temps
 $(".gxload")?.remove();
-const {ForceGraph3D,THREE:T,UnrealBloomPass}=window.Galaxie,glow=glowTexture(T);
+const {ForceGraph3D,SpriteText,THREE:T,UnrealBloomPass}=window.Galaxie;
 const col=(g)=>new T.Color().setHSL(hue(g.chemin)/360,.75,.62),colHex=(g)=>"#"+col(g).getHexString();
 const nodes=[{id:"core",type:"core",name:"Mémoire",val:3}],links=[];
 for(const g of state.groupes){nodes.push({id:"g"+g.id,type:"group",name:g.nom,path:g.chemin,g,val:6});links.push({source:g.parent_id?"g"+g.parent_id:"core",target:"g"+g.id,kind:"g"})}
@@ -721,36 +718,38 @@ nodes.push({id:"p"+p.id,type:p.parent_id?"moon":"planet",name:p.name,p,g,arch:p.
 links.push({source:p.parent_id&&state.projets.some((x)=>x.id===p.parent_id)?"p"+p.parent_id:"g"+p.group_id,target:"p"+p.id,kind:"p"})}
 const byId=new Map(nodes.map((n)=>[n.id,n]));
 m.insertAdjacentHTML("beforeend",'<div class="gxui gxtop"><h2>Galaxie</h2><span class="sp"></span><div style="position:relative"><input id="gxq" type="search" placeholder="Trouver un projet ou un groupe…" autocomplete="off"><div class="gxui gxglass gxsug" id="gxs" hidden></div></div><button type="button" id="gxrot" class="on" title="Rotation automatique">↻ Rotation</button><button type="button" id="gxhome" title="Vue d\\'ensemble">⌂ Vue d\\'ensemble</button></div>'+
-'<div class="gxui gxglass gxleg">'+state.groupes.filter((g)=>!g.parent_id).map((g)=>'<span><i style="background:'+colHex(g)+';color:'+colHex(g)+'"></i>'+esc(g.nom)+"</span>").join("")+'<span class="gxhelp">Glisser : tourner · molette : zoomer · clic : s\\'approcher</span></div>');
+'<div class="gxui gxglass gxleg">'+state.groupes.filter((g)=>!g.parent_id).map((g)=>'<span><i style="background:'+colHex(g)+';color:'+colHex(g)+'"></i>'+esc(g.nom)+"</span>").join("")+'<span class="gxhelp">Souris : glisser pour tourner, molette pour zoomer, clic pour s\\'approcher</span><span class="gxhelp">Clavier : <kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> ou flèches · <kbd>R</kbd>/<kbd>F</kbd> monter/descendre · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>Maj</kbd> plus vite · <kbd>0</kbd> vue d\\'ensemble</span></div>');
 const el=$("#gx"),G=new ForceGraph3D(el,{controlType:"orbit"}).width(el.clientWidth).height(el.clientHeight).backgroundColor("#05060a").showNavInfo(false)
 .graphData({nodes,links}).nodeLabel((n)=>n.type==="core"?"":esc(n.name)+(n.type==="group"?" · groupe":" · "+(n.p.n_souvenirs||0)+" souvenir(s)"))
-.nodeThreeObject((n)=>{const o=new T.Group(),c=n.type==="core"?new T.Color("#ffd9a8"):col(n.g||{chemin:""}),r=n.type==="core"?9:n.type==="group"?6:n.type==="moon"?1.6:2.2+Math.sqrt(n.p.n_souvenirs||0)*.9;
-const sph=new T.Mesh(new T.SphereGeometry(r,24,24),new T.MeshBasicMaterial({color:c.clone().lerp(new T.Color("#ffffff"),n.type==="planet"||n.type==="moon"?.15:.55),transparent:true,opacity:n.arch?.35:1}));o.add(sph);
-const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color:c,blending:T.AdditiveBlending,transparent:true,depthWrite:false,opacity:n.arch?.25:n.type==="planet"||n.type==="moon"?.7:1}));
-const hs=r*(n.type==="core"?9:n.type==="group"?7:4.5);halo.scale.set(hs,hs,1);o.add(halo);
-if(n.type==="group"||n.type==="core"){const l=labelSprite(T,n.name,n.type==="core"?9:7);l.position.set(0,r*1.5+6,0);o.add(l)}
-else if(n.type==="planet"&&(n.p.n_souvenirs||0)>=3){const l=labelSprite(T,n.name,4.5);l.position.set(0,r*1.5+4,0);o.add(l)}
-return o})
+.nodeThreeObject((n)=>{const big=n.type==="core"||n.type==="group",s=new SpriteText(n.name,n.type==="core"?16:n.type==="group"?9:n.type==="moon"?4:5+Math.sqrt(n.p.n_souvenirs||0)*.5,n.type==="core"?"#ffe2bf":colHex(n.g||{chemin:""}));
+s.fontFace="Inter,system-ui,sans-serif";s.fontWeight=big?"700":"500";s.material.depthWrite=false;
+if(n.type==="group"){s.backgroundColor="rgba(10,12,22,.72)";s.borderColor=colHex(n.g);s.borderWidth=.5;s.borderRadius=5;s.padding=[4,2]}
+if(n.arch)s.material.opacity=.35;return s})
 .linkColor((l)=>l.kind==="g"?"rgba(255,220,180,0.35)":"rgba(160,180,255,0.18)").linkWidth((l)=>l.kind==="g"?.6:.25).linkOpacity(.5)
 .linkDirectionalParticles((l)=>l.kind==="g"?2:1).linkDirectionalParticleWidth(.9).linkDirectionalParticleSpeed(.004).linkDirectionalParticleColor(()=>"#ffe3c4")
 .onNodeClick((n)=>focus(n)).onBackgroundClick(()=>card(null)).onNodeHover((n)=>{el.style.cursor=n?"pointer":""});
-G.d3Force("link").distance((l)=>l.kind==="g"?(l.source.type==="core"||l.source.id==="core"?120:80):l.target.type==="moon"?14:34);
+G.d3Force("link").distance((l)=>l.kind==="g"?(l.source.type==="core"||l.source.id==="core"?160:110):l.target.type==="moon"?26:55);
 G.d3Force("charge").strength((n)=>n.type==="core"?-400:n.type==="group"?-260:-40);
 // champ d'étoiles lointaines
 const N=2200,pos=new Float32Array(N*3);for(let i=0;i<N;i++){const r=1600+Math.random()*1800,t=Math.random()*Math.PI*2,u=Math.acos(2*Math.random()-1);pos.set([r*Math.sin(u)*Math.cos(t),r*Math.sin(u)*Math.sin(t),r*Math.cos(u)],i*3)}
 const sg=new T.BufferGeometry();sg.setAttribute("position",new T.Float32BufferAttribute(pos,3));G.scene().add(new T.Points(sg,new T.PointsMaterial({color:0xffffff,size:2.2,sizeAttenuation:false,transparent:true,opacity:.75,depthWrite:false})));
-try{G.postProcessingComposer().addPass(new UnrealBloomPass(new T.Vector2(el.clientWidth,el.clientHeight),.85,.6,.35))}catch(_){}
+try{G.postProcessingComposer().addPass(new UnrealBloomPass(new T.Vector2(el.clientWidth,el.clientHeight),.55,.5,.45))}catch(_){}
 const ctl=G.controls();ctl.autoRotate=true;ctl.autoRotateSpeed=.55;ctl.enableDamping=true;
 G.cameraPosition({x:0,y:140,z:520});
-function card(n){$("#gxc")?.remove();if(!n||n.type==="core")return;
+// met en avant l'objet visé et ses voisins directs, estompe le reste
+function dim(n){const keep=new Set(n?[n.id]:[]);if(n)for(const l of links){const a=l.source.id??l.source,b=l.target.id??l.target;if(a===n.id)keep.add(b);if(b===n.id)keep.add(a)}
+for(const x of nodes){const o=x.__threeObj;if(o&&o.material)o.material.opacity=(x.arch?.35:1)*(!n||keep.has(x.id)?1:.15)}}
+function card(n){$("#gxc")?.remove();if(!n)dim(null);if(!n||n.type==="core")return;
 const p=n.p,g=n.g,kids=p?state.projets.filter((c)=>c.parent_id===p.id):state.projets.filter((x)=>x.group_id===g.id);
 m.insertAdjacentHTML("beforeend",'<div class="gxui gxglass gxcard" id="gxc"><button type="button" class="ib x" title="Fermer">✕</button><div class="k" style="color:'+colHex(g)+'">'+(p?(p.parent_id?"Sous-projet · ":"Projet · ")+esc(gpath(p.group_id)):"Groupe"+(g.parent_id?" · "+esc(gpath(g.parent_id)):""))+"</div><h3>"+esc(n.name)+"</h3>"+
 (p?(p.description?"<p>"+esc(p.description)+"</p>":"")+'<div class="st"><span><b>'+(p.n_souvenirs||0)+"</b> souvenirs</span><span><b>"+(p.n_fichiers||0)+"</b> fichiers</span>"+(p.updated_at?"<span>"+esc(ago(p.updated_at))+"</span>":"")+"</div>"
 :'<div class="st"><span><b>'+kids.length+"</b> projet"+(kids.length>1?"s":"")+"</span></div>")+
 '<div class="acts" style="margin:0"><button type="button" class="p" id="gxo">'+(p?"Ouvrir le projet":"Voir dans la liste")+"</button></div></div>");
 $("#gxc .x").onclick=()=>card(null);$("#gxo").onclick=()=>{GX&&GX._destructor&&GX._destructor();if(p)openProjet(p.id);else{const c=new Set(JSON.parse(localStorage.getItem("mem-closed")||"[]"));c.delete(g.id);localStorage.setItem("mem-closed",JSON.stringify([...c]));home()}}}
-function focus(n){if(!n)return;ctl.autoRotate=false;$("#gxrot").classList.remove("on");const d=n.type==="group"?230:n.type==="moon"?70:110,k=1+d/Math.max(1,Math.hypot(n.x,n.y,n.z));
-G.cameraPosition({x:n.x*k,y:n.y*k+d*.25,z:n.z*k},n,1600);setTimeout(()=>card(n),900)}
+function focus(n){if(!n)return;ctl.autoRotate=false;$("#gxrot").classList.remove("on");const d=n.type==="group"?320:n.type==="moon"?120:180,par=links.find((l)=>(l.target.id??l.target)===n.id)?.source,o=par&&typeof par==="object"?par:{x:0,y:0,z:0},ex=n.x-o.x,ey=n.y-o.y,ez=n.z-o.z,L=Math.hypot(ex,ey,ez)||1,rx=ex/L,ry=ey/L,rz=ez/L,pl=Math.hypot(rx,rz)||1;
+// caméra décalée sur le côté du lien vers le parent : le parent ne se retrouve pas derrière l'objet visé
+const vx=.55*rx-.75*rz/pl,vy=.55*ry+.35,vz=.55*rz+.75*rx/pl,vl=Math.hypot(vx,vy,vz);
+dim(n);G.cameraPosition({x:n.x+d*vx/vl,y:n.y+d*vy/vl,z:n.z+d*vz/vl},n,1600);setTimeout(()=>card(n),900)}
 $("#gxrot").onclick=(e)=>{ctl.autoRotate=!ctl.autoRotate;e.currentTarget.classList.toggle("on",ctl.autoRotate)};
 $("#gxhome").onclick=()=>{card(null);G.zoomToFit(1200,60)};
 const q=$("#gxq"),sug=$("#gxs");let hits=[],sel=0;
@@ -759,7 +758,23 @@ q.oninput=()=>{const v=norm(q.value).trim();sel=0;hits=v?nodes.filter((n)=>n.typ
 q.onkeydown=(e)=>{if(e.key==="ArrowDown"){sel=Math.min(sel+1,hits.length-1);draw();e.preventDefault()}else if(e.key==="ArrowUp"){sel=Math.max(sel-1,0);draw();e.preventDefault()}else if(e.key==="Enter"&&hits[sel]){focus(hits[sel]);hits=[];draw();q.blur()}else if(e.key==="Escape"){q.value="";hits=[];draw()}};
 sug.onmousedown=(e)=>{const d=e.target.closest("[data-i]");if(d){e.preventDefault();focus(hits[Number(d.dataset.i)]);hits=[];draw();q.blur()}};
 const ro=new ResizeObserver(()=>{if(el.isConnected)G.width(el.clientWidth).height(el.clientHeight)});ro.observe(el);
-GX=G;GX._destructor=()=>{ro.disconnect();try{G._destructor()}catch(_){}GX=null};
+// déplacement au clavier (touches physiques : ZQSD en AZERTY, WASD en QWERTY, ou flèches) ; R/F monter/descendre, +/- avancer/reculer vers le centre visé, Maj accélère
+const held=new Set(),MOVE={KeyW:[0,0,1],ArrowUp:[0,0,1],KeyS:[0,0,-1],ArrowDown:[0,0,-1],KeyA:[-1,0,0],ArrowLeft:[-1,0,0],KeyD:[1,0,0],ArrowRight:[1,0,0],KeyR:[0,1,0],KeyF:[0,-1,0]};
+let raf=0,fast=false;
+const typing=(e)=>/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable;
+const step=()=>{raf=0;if(!held.size||!el.isConnected)return;const cam=G.camera(),t=ctl.target;let fx=t.x-cam.position.x,fy=t.y-cam.position.y,fz=t.z-cam.position.z;const fl=Math.hypot(fx,fy,fz)||1;fx/=fl;fy/=fl;fz/=fl;
+const rl=Math.hypot(fz,fx)||1,rx=-fz/rl,rz=fx/rl,v=(fast?9:3)*Math.max(.6,Math.min(4,fl/150));let dx=0,dy=0,dz=0;
+for(const k of held){const [r,u,f]=MOVE[k];dx+=rx*r+fx*f;dy+=u+fy*f;dz+=rz*r+fz*f}
+for(const o of [cam.position,t]){o.x+=dx*v;o.y+=dy*v;o.z+=dz*v}raf=requestAnimationFrame(step)};
+const kd=(e)=>{if(typing(e)||e.ctrlKey||e.metaKey||e.altKey)return;fast=e.shiftKey;
+if(MOVE[e.code]){e.preventDefault();if(ctl.autoRotate){ctl.autoRotate=false;$("#gxrot").classList.remove("on")}held.add(e.code);if(!raf)raf=requestAnimationFrame(step)}
+else if(e.key==="+"||e.key==="-"){e.preventDefault();const cam=G.camera(),t=ctl.target,k=e.key==="+"?.8:1.25;for(const a of ["x","y","z"])cam.position[a]=t[a]+(cam.position[a]-t[a])*k}
+else if(e.key==="Escape"){card(null)}
+else if(e.key==="0"){card(null);G.zoomToFit(1200,60)}};
+const ku=(e)=>{held.delete(e.code);fast=e.shiftKey};
+const blur=()=>held.clear();
+addEventListener("keydown",kd);addEventListener("keyup",ku);addEventListener("blur",blur);
+GX=G;GX._destructor=()=>{removeEventListener("keydown",kd);removeEventListener("keyup",ku);removeEventListener("blur",blur);cancelAnimationFrame(raf);ro.disconnect();try{G._destructor()}catch(_){}GX=null};
 setTimeout(()=>{if(GX===G)G.zoomToFit(1500,80)},2200)}
 
 // --- navigation de la barre latérale : bouton actif, menu mobile
