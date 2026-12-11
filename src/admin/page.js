@@ -64,6 +64,7 @@ background:color-mix(in srgb,var(--bg2) 55%,var(--bg));overflow:hidden}
 .me{display:flex;align-items:center;gap:9px;padding:8px 8px 2px;font-size:.78rem;color:var(--mut);min-width:0}
 .me .av{flex:0 0 auto;display:grid;place-items:center;width:26px;height:26px;border-radius:99px;background:linear-gradient(135deg,var(--bd2),var(--bg2));color:var(--txt);font-weight:700;font-size:.72rem;text-transform:uppercase;border:1px solid var(--bd)}
 .me .em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.me .out{margin-left:auto;flex:0 0 auto;display:grid;place-items:center;width:28px;height:28px;border-radius:8px;color:var(--mut)}.me .out:hover{background:var(--bg2);color:var(--ko)}.me .out svg{width:15px;height:15px}
 
 /* --- arbre des projets */
 .grp{margin-top:2px}
@@ -294,7 +295,7 @@ main#main.full{max-width:none;padding:0;height:100vh;position:relative;overflow:
 <button type="button" id="ntypes" data-v="types"><svg viewBox="0 0 24 24"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>Types</button>
 <button type="button" id="ncles" data-v="cles"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M17 6l3 3M15 8l2 2"/></svg>Clés d'accès</button>
 </nav>
-<div class="me"><span class="av">${escHtml(String(email || "?").trim().charAt(0))}</span><span class="em">${escHtml(email)}</span></div>
+<div class="me"><span class="av">${escHtml(String(email || "?").trim().charAt(0))}</span><span class="em">${escHtml(email)}</span><a class="out" href="/cdn-cgi/access/logout" title="Se déconnecter" aria-label="Se déconnecter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></a></div>
 </div>
 </aside>
 <div class="content">
