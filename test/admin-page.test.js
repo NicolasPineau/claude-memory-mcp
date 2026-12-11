@@ -15,6 +15,10 @@ describe("page /admin", () => {
     expect(h).toContain('removeEventListener("keydown",kd)');
   });
 
+  it("propose la déconnexion de Cloudflare Access", () => {
+    expect(adminPage("test@exemple.fr")).toContain('href="/cdn-cgi/access/logout"');
+  });
+
   it("a un thème clair et un thème sombre", () => {
     const h = adminPage("test@exemple.fr");
     expect(h).toContain("prefers-color-scheme:dark");
