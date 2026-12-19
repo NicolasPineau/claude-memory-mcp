@@ -10,6 +10,8 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: android
@@ -30,3 +32,12 @@ jobs:
           name: memoire-compagnon-debug
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
+      - name: Publication en version « android-debug » (téléchargeable depuis le téléphone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk memoire-compagnon.apk
+          gh release delete android-debug -y --cleanup-tag || true
+          gh release create android-debug memoire-compagnon.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Appli Android compagnon (debug)" \
+            --notes "APK de debug, à installer à la main (sideload). Aucune clé dedans : la configuration se colle depuis /admin › Canaux."
