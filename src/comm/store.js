@@ -114,7 +114,7 @@ export async function upsertChats(db, chats, groupOf) {
   return new Map(rows.map((r) => [r.channel + SEP + r.source_id, r]));
 }
 
-const IDENTITY_SQL = "SELECT i.id AS identity_id, i.channel, i.address, c.id, c.mode, c.priority, c.group_id, c.channels_off, c.name, c.seen_name FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.channel || char(31) || i.address IN (?)";
+const IDENTITY_SQL = "SELECT i.id AS identity_id, i.channel, i.address, i.label, c.id, c.mode, c.priority, c.group_id, c.channels_off, c.name, c.seen_name FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.channel || char(31) || i.address IN (?)";
 
 // Nom vu sur le canal : WhatsApp (nom choisi par la personne) et mail (nom affiché de l'expéditeur). Les noms des SMS,
 // appels et notifications viennent du carnet du téléphone, qui peut mélanger plusieurs comptes : jamais repris.
@@ -142,12 +142,12 @@ export async function identities(db, create, groupOf) {
     for (const [c, a, n, key] of missing.values()) {
       const existing = key && (byKey.get(key) ?? fresh.get(key));
       if (existing) {
-        stmts.push(db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address, key) VALUES (?, ?, ?, ?)").bind(existing, c, a, key));
+        stmts.push(db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address, key, label) VALUES (?, ?, ?, ?, ?)").bind(existing, c, a, key, n || ""));
         continue;
       }
       // Fiche créée et identité liée dans le même lot ; les identités de même clé du lot rejoignent la fiche ensuite.
       stmts.push(db.prepare("INSERT INTO comm_contacts(name, seen_name, group_id, created_at, updated_at) VALUES (?,?,?,?,?)").bind(n || key || a, n || "", groupOf(c === "tel" ? "sms" : c), ts, ts));
-      stmts.push(db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address, key) VALUES (last_insert_rowid(), ?, ?, ?)").bind(c, a, key));
+      stmts.push(db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address, key, label) VALUES (last_insert_rowid(), ?, ?, ?, ?)").bind(c, a, key, n || ""));
       if (key) fresh.set(key, null);
     }
     // Deux identités nouvelles de même clé dans un même lot (même numéro sur WhatsApp et par SMS) : la seconde est liée
@@ -160,12 +160,14 @@ export async function identities(db, create, groupOf) {
     rows = await selectIn(db, IDENTITY_SQL, keys);
     for (const r of rows) if (missing.has(r.channel + SEP + r.address)) changed.add(r.id);
   }
-  // Nom vu qui change (une personne renomme son profil WhatsApp) : mis à jour.
+  // Nom vu qui change (une personne renomme son profil WhatsApp) : mis à jour, sur la fiche et sur l'identité (label : sert
+// à nommer la fiche créée quand on sépare cette identité).
   const names = new Map();
   for (const [c, a, n] of create) if (n) names.set(c + SEP + a, n);
   const upd = [];
   for (const r of rows) {
     const n = names.get(r.channel + SEP + r.address);
+    if (n && n !== r.label) upd.push(db.prepare("UPDATE comm_identities SET label = ? WHERE id = ?").bind(n, r.identity_id));
     if (n && n !== r.seen_name) { upd.push(db.prepare("UPDATE comm_contacts SET seen_name = ? WHERE id = ?").bind(n, r.id)); r.seen_name = n; changed.add(r.id); }
   }
   await batched(db, upd);

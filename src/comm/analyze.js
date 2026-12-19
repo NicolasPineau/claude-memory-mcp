@@ -5,6 +5,7 @@ import { systemAlert } from "./notify.js";
 import { commSettings, setSetting, settingInt } from "./settings.js";
 import { addUsage } from "./usage.js";
 import { FLAG_MENTION, FLAG_REPLY_ME } from "./store.js";
+import { fmtEur } from "./money.js";
 
 // ------------------------------------------------------------------ analyse périodique par l'IA
 // Tour d'une conversation selon sa priorité effective (la plus urgente entre la sienne et celles des contacts suivis qui y
@@ -222,7 +223,7 @@ async function recordUsage(db, usage, s, at) {
 }
 
 const BLOCK_MSG = {
-  budget: (b) => `Budget API du mois atteint (${b.spent.toFixed(2)} $ sur ${b.budget} $) : plus aucune analyse jusqu'au 1er du mois prochain. Réglable dans /admin › Canaux.`,
+  budget: (b) => `Budget API du mois atteint (${fmtEur(b.spent)} sur ${fmtEur(b.budget)}) : plus aucune analyse jusqu'au 1er du mois prochain. Réglable dans /admin › Canaux.`,
   tokens: (_, s) => `Plafond de ${Number(s.comm_tokens_jour).toLocaleString("fr-FR")} tokens atteint aujourd'hui : analyse arrêtée jusqu'à minuit UTC.`,
 };
 
@@ -230,7 +231,7 @@ const BLOCK_MSG = {
 async function budgetAlerts(db, env, s, at, send) {
   const b = await budgetState(db, s, at);
   if (b.ratio >= 1) await systemAlert(db, env, "budget100", BLOCK_MSG.budget(b), { at, period: "month", send, priority: 5 });
-  else if (b.ratio >= 0.8) await systemAlert(db, env, "budget80", `Budget API du mois à ${Math.round(b.ratio * 100)} % (${b.spent.toFixed(2)} $ sur ${b.budget} $). Estimation de fin de mois : ${b.estimate.toFixed(2)} $.`, { at, period: "month", send });
+  else if (b.ratio >= 0.8) await systemAlert(db, env, "budget80", `Budget API du mois à ${Math.round(b.ratio * 100)} % (${fmtEur(b.spent)} sur ${fmtEur(b.budget)}). Estimation de fin de mois : ${fmtEur(b.estimate)}.`, { at, period: "month", send });
 }
 
 // Un passage d'analyse. Renvoie { calls, alerts, failed, stopped }.

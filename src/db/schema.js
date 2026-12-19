@@ -58,6 +58,16 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS comm_usage (day TEXT NOT NULL, metric TEXT NOT NULL, value INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, metric))`,
   // v12 : volume de messages par fiche et par jour, gardés ou non (sans texte). kind : contact (personne), chat (groupe),
   // sender (expéditeur Gmail hors onglet Principale, pour les désinscriptions).
+  // v12 : copie du carnet Google de Nicolas (API People), jamais sauvegardée (relue depuis Google). keep : « à garder » (ménage).
+  `CREATE TABLE IF NOT EXISTS google_contacts (resource TEXT PRIMARY KEY, etag TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', phones TEXT NOT NULL DEFAULT '[]', emails TEXT NOT NULL DEFAULT '[]', keep INTEGER NOT NULL DEFAULT 0, seen_at TEXT, updated_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS google_contact_keys (key TEXT NOT NULL, resource TEXT NOT NULL, PRIMARY KEY (key, resource))`,
+  `CREATE INDEX IF NOT EXISTS google_contact_keys_resource ON google_contact_keys(resource)`,
+  // Ménage du carnet Google : historique des écritures (copie avant modification, pour annuler) et décisions sur les
+  // doublons douteux (distinct, plus_tard). Sauvegardés.
+  `CREATE TABLE IF NOT EXISTS google_history (id INTEGER PRIMARY KEY, action TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', data TEXT NOT NULL, created_at TEXT NOT NULL, undone_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS google_pairs (a TEXT NOT NULL, b TEXT NOT NULL, decision TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`,
+  // Expéditeurs Gmail (volume dans comm_activity, kind sender) et leur lien de désinscription (List-Unsubscribe).
+  `CREATE TABLE IF NOT EXISTS comm_senders (id INTEGER PRIMARY KEY, address TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', unsubscribe TEXT NOT NULL DEFAULT '', one_click INTEGER NOT NULL DEFAULT 0, other_tab INTEGER NOT NULL DEFAULT 0, last_at TEXT, unsubscribed_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS comm_activity (kind TEXT NOT NULL, ref_id INTEGER NOT NULL, channel TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, ref_id, channel, day))`,
 ];
 

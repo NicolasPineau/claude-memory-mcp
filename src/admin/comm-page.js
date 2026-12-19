@@ -1,18 +1,42 @@
 import { qrMatrix } from "./qr.js";
 
-// ------------------------------------------------------------------ page « Canaux » de /admin (module Communications)
+// ------------------------------------------------------------------ page « Canaux » de /admin (module Communications, V2)
 // Code client sérialisé (`.toString()`) dans la page : il utilise les fonctions globales de la page ($, $$, api, esc, toast,
-// state, groupOpts, projOpts, renderList). Pas de barre oblique inverse ni de « ${ » dans ce code (il traverse un gabarit).
+// state, groupOpts, projOpts, renderList). Pas de « ${ » dans ce code (il traverse un gabarit).
+// Onglets : Fiches (liste des personnes et groupes les plus actifs, fiche), Alertes, Ménage (carnet Google, désinscriptions),
+// Réglages (tableau libellé / valeur), Connexions (WhatsApp, Google, appareils, coût).
 export const COMM_NAV = `<button type="button" id="ncanaux" data-v="canaux"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>Canaux</button>`;
 
 /* eslint-disable no-undef */
 function commClient(qrMatrix) {
   const CH = { tel: "Téléphone", whatsapp: "WhatsApp", gmail: "Gmail", sms: "SMS", call: "Appels manqués", notification: "Notifications Android", telegram: "Telegram", signal: "Signal" };
   const ST = { connecte: "connecté", deconnecte: "déconnecté", expire: "session expirée", erreur: "erreur" };
-  const PRI = ["critique", "important", "normal"];
-  const cs = { chatsPage: 1, contactsPage: 1, alertes: "ouvertes", poll: null };
-  // Dates affichées en heure de Paris (« 19/12 14:30 »).
+  // Pastilles : rouge critique, violet important, bleu normal, gris coupé. Les mêmes partout.
+  const COL = { critique: "#d1453b", important: "#8b5cf6", normal: "#3b82f6", coupe: "#9ca3af" };
+  const PRI = [["critique", "Critique"], ["important", "Important"], ["normal", "Normal"]];
+  const MODE = [["auto", "Auto"], ["toujours", "Toujours"], ["jamais", "Jamais"]];
+  const SW = [["whatsapp", "WhatsApp"], ["gmail", "Gmail"], ["tel", "Téléphone"]];
+  const cs = { tab: "fiches", q: "", canal: "", tout: false, alertes: "ouvertes", poll: null, j: null };
   const when = (s) => (s ? new Date(s).toLocaleString("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "jamais");
+  const date = (s) => (s ? new Date(s).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : "?");
+  const eur = (x) => Number(x || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+  const status = (f) => (f.mode === "jamais" ? "coupe" : f.priority);
+  const dot = (st, title) => '<span class="pd" title="' + esc(title || st) + '" style="background:' + (COL[st] || COL.normal) + '"></span>';
+  const badge = (f) => {
+    const st = status(f), label = f.mode === "jamais" ? "Coupé" : f.mode === "auto" ? "Auto" : (PRI.find((p) => p[0] === f.priority) || [0, ""])[1];
+    return '<span class="cb" style="color:' + COL[st] + ";border-color:" + COL[st] + '">' + dot(st) + esc(label) + "</span>";
+  };
+  // Icônes des canaux (SVG en ligne, sans dépendance).
+  const SVG = {
+    whatsapp: '<path d="M20 11.5a8 8 0 0 1-11.8 7L4 20l1.5-4.1A8 8 0 1 1 20 11.5Z"/>',
+    gmail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    tel: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+    groupe: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19a6 6 0 0 1 12 0M14 19a4.5 4.5 0 0 1 7 0"/>',
+  };
+  const icon = (k, title) => '<svg class="ci" viewBox="0 0 24 24" aria-label="' + esc(title || k) + '"><title>' + esc(title || k) + "</title>" + (SVG[k] || SVG.whatsapp) + "</svg>";
+  const initials = (n) => (String(n || "?").replace(/[^A-Za-zÀ-ÿ0-9 ]/g, " ").trim().split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("") || "#").toUpperCase();
+  const hue = (n) => { let h = 0; for (const c of String(n || "")) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+  const avatar = (f) => '<span class="av" style="background:hsl(' + hue(f.name) + ' 45% 52%)">' + (f.type === "g" ? icon("groupe", "Groupe") : esc(initials(f.name))) + "</span>";
   const qrSvg = (text) => {
     const m = qrMatrix(text), n = m.length + 8;
     let p = "";
@@ -20,129 +44,302 @@ function commClient(qrMatrix) {
     return '<svg viewBox="0 0 ' + n + " " + n + '" width="240" height="240" style="background:#fff;border-radius:8px"><path d="' + p + '" fill="#000"/></svg>';
   };
   window.commQrSvg = qrSvg;
-  const followForm = (x, kind) => '<form class="cf" data-kind="' + kind + '" data-id="' + x.id + '" hidden>' +
-    (kind === "contacts" ? '<label>Nom</label><input name="nom" value="' + esc(x.name) + '">' : "") +
-    '<label>Consigne (vide : tout surveiller)</label><textarea name="consigne" placeholder="ex. seulement les dates de réunion et ce qu\'on me demande">' + esc(x.instruction) + "</textarea>" +
-    '<div class="row"><div><label>Priorité</label><select name="priorite">' + PRI.map((p) => '<option' + (p === x.priority ? " selected" : "") + ">" + p + "</option>").join("") + "</select></div>" +
-    '<div><label>Projet lié</label><select name="projet_id">' + projOpts(x.project_id) + "</select></div>" +
-    '<div><label>Groupe</label><select name="groupe_id">' + groupOpts(x.group_id) + "</select></div></div>" +
-    '<div class="acts"><button class="p">Enregistrer</button></div></form>';
-  const row = (x, kind, meta) => '<div class="crow" style="border-top:1px solid var(--bd);padding:8px 0">' +
-    '<div style="display:flex;gap:10px;align-items:center"><input type="checkbox" aria-label="Suivre" data-follow="' + kind + ":" + x.id + '"' + (x.followed ? " checked" : "") + ' title="Suivre">' +
-    '<div style="flex:1;min-width:0"><b>' + esc(x.name || "(sans nom)") + '</b> <span class="meta">' + meta + "</span></div>" +
-    (x.followed ? '<span class="badge">' + esc(x.priority) + "</span>" : "") +
-    (kind === "contacts" ? '<button type="button" class="ib" data-merge="' + x.id + '" data-name="' + esc(x.name) + '" title="Fusionner avec un autre contact (même personne)">⇄</button>' : "") +
-    '<button type="button" class="ib" data-edit="' + kind + ":" + x.id + '" title="Réglages">⚙</button></div>' + followForm(x, kind) + "</div>";
+  const busy = async (b, fn) => { b.disabled = true; try { await fn(); } catch (_) { /* toast déjà affiché */ } finally { b.disabled = false; } };
+  const seg = (name, list, cur) => '<div class="sg" role="radiogroup">' + list.map((x) => '<label><input type="radio" name="' + name + '" value="' + x[0] + '"' + (x[0] === cur ? " checked" : "") + '><span>' + (name === "priorite" ? dot(x[0]) : "") + esc(x[1]) + "</span></label>").join("") + "</div>";
 
-  // Coût et compteurs : budget API du mois, estimation de fin de mois, plafonds du jour (coupure dure), D1.
-  function costHtml(j) {
-    const b = j.budget, c = j.compteurs || {}, r = j.reglages;
-    const pct = (v, max) => (max > 0 ? Math.min(100, Math.round((v / max) * 100)) : 0);
-    const bar = (v, max) => '<div style="height:6px;border-radius:3px;background:var(--bd);margin:2px 0 8px"><div style="height:6px;border-radius:3px;width:' + pct(v, max) + '%;background:' + (v >= max ? "var(--ko)" : v >= 0.8 * max ? "#b26a00" : "var(--acc)") + '"></div></div>';
-    const usd = (x) => x.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
-    const tok = (c.tokens_in || 0) + (c.tokens_out || 0), cmin = Math.round((c.container_seconds || 0) / 60);
-    const d1 = j.d1 || {}, d1l = (k, label) => (d1[k] ? " · " + label + " " + Number(d1[k].valeur).toLocaleString("fr-FR") + " / " + Number(d1[k].limite).toLocaleString("fr-FR") : "");
-    return '<div class="row"><div><b>API Claude ce mois-ci : ' + usd(b.spent) + " / " + usd(b.budget) + '</b><span class="meta"> · fin de mois estimée ' + usd(b.estimate) + "</span>" + bar(b.spent, b.budget) + "</div>" +
-      "<div><b>Tokens aujourd'hui : " + tok.toLocaleString("fr-FR") + " / " + Number(r.comm_tokens_jour).toLocaleString("fr-FR") + "</b>" + bar(tok, Number(r.comm_tokens_jour)) + "</div>" +
-      "<div><b>Container aujourd'hui : " + cmin + " / " + r.comm_container_min_jour + " min</b>" + bar(cmin, Number(r.comm_container_min_jour)) + "</div></div>" +
-      '<p class="meta">Aujourd\'hui : ' + (c.messages || 0) + " message(s) stocké(s), " + (c.alerts || 0) + " alerte(s)" + d1l("d1_reads_day", "lignes D1 lues") + d1l("d1_writes_day", "écrites") + ". Au-delà d'un plafond, tout s'arrête jusqu'à minuit UTC (le budget, jusqu'au 1er du mois).</p>";
-  }
+  const CSS = "<style>#cn .ko{color:var(--ko)}#cn .tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}#cn .tabs button.on{background:var(--acc);color:#fff;border-color:var(--acc)}" +
+    "#cn .pd{display:inline-block;width:10px;height:10px;border-radius:99px;margin-right:6px;vertical-align:-1px;flex:none}" +
+    "#cn .cb{display:inline-flex;align-items:center;font-size:.74rem;font-weight:620;padding:2px 9px;border-radius:99px;border:1px solid;white-space:nowrap}" +
+    "#cn .fr{display:flex;align-items:center;gap:10px;padding:9px 4px;border-top:1px solid var(--bd);cursor:pointer}#cn .fr:hover{background:var(--bg2)}" +
+    "#cn .av{display:grid;place-items:center;width:38px;height:38px;border-radius:99px;color:#fff;font-weight:650;font-size:.85rem;flex:none}#cn .av .ci{stroke:#fff;width:20px;height:20px}" +
+    "#cn .fn{flex:1;min-width:0}#cn .fn b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cn .ics{display:flex;gap:4px;align-items:center;margin-top:3px}" +
+    "#cn .ci{width:15px;height:15px;fill:none;stroke:var(--mut);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}#cn .ci.off{opacity:.35}" +
+    "#cn .vb{height:5px;border-radius:3px;background:var(--bd);flex:1;max-width:120px;margin-left:6px}#cn .vb i{display:block;height:5px;border-radius:3px;background:var(--acc)}" +
+    "#cn .sg{display:inline-flex;border:1px solid var(--bd2);border-radius:10px;overflow:hidden;flex-wrap:wrap}#cn .sg input{display:none}#cn .sg span{display:inline-flex;align-items:center;padding:7px 12px;cursor:pointer}" +
+    "#cn .sg input:checked+span{background:var(--accs);color:var(--acc);font-weight:620}#cn .blk{border-top:1px solid var(--bd);padding:10px 0}#cn .blk>label:first-child,#cn .blk>b{display:block;margin-bottom:6px}" +
+    "#cn .idr{display:flex;gap:8px;align-items:center;padding:5px 0}#cn .idr span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}" +
+    "#cn .msg{padding:6px 0;border-top:1px dashed var(--bd)}#cn .msg .meta{display:block}#cn table.rg{width:100%;border-collapse:collapse}#cn table.rg td{padding:8px 6px;border-top:1px solid var(--bd);vertical-align:middle}" +
+    "#cn table.rg td:first-child{width:60%}#cn table.rg th{text-align:left;padding:14px 6px 4px;font-size:.8rem;color:var(--mut)}#cn table.rg select,#cn table.rg input{width:100%}" +
+    "#cn .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}#cn .kpi div{border:1px solid var(--bd);border-radius:10px;padding:10px}#cn .kpi b{display:block;font-size:1.4rem}" +
+    "#cn .duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}#cn .duo>div{border:1px solid var(--bd);border-radius:10px;padding:10px}" +
+    "#cn .chan{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;border-top:1px solid var(--bd);padding:8px 0}#cn .chan b{min-width:9em}#cn .steps{list-style:none;padding:0;margin:8px 0 0}#cn .steps li{padding:5px 0}" +
+    "@media(max-width:640px){#cn .duo{grid-template-columns:1fr}#cn table.rg td:first-child{width:55%}}@media(hover:none){#cn .ib{width:40px;height:40px}#cn .acts button{padding:9px 14px}}</style>";
 
-  function gmailHtml(j) {
-    const g = j.canaux.find((a) => a.channel === "gmail") || {};
-    if (!j.gmail_configure) return '<section class="card"><h3>Gmail</h3><p class="meta">Non configuré : GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET (client OAuth de l\'agenda) sur le Worker.</p></section>';
-    const on = g.status === "connecte" || g.status === "erreur";
-    return '<section class="card"><h3>Gmail</h3><p class="meta">' + (on ? "Connecté (lecture seule). Seuls les mails des expéditeurs suivis sont gardés ; promotions, réseaux sociaux et newsletters sont écartés." : g.status === "expire" ? "Autorisation expirée : reconnecte." : "Non connecté.") + "</p>" +
-      '<div class="acts">' + (on ? '<button type="button" data-a="gmsync">Synchroniser maintenant</button><button type="button" class="d" data-a="gmoff">Déconnecter</button>' : '<a href="/admin/gmail/connect"><button type="button" class="p">Connecter Gmail</button></a>') + "</div></section>";
-  }
-
-  // Styles propres à la page : cibles tactiles d'au moins 40 px sur téléphone, listes plutôt que tableaux.
-  const CSS = "<style>#cn .crow input[type=checkbox]{width:22px;height:22px;flex:none}#cn .chan{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;border-top:1px solid var(--bd);padding:8px 0}" +
-    "#cn .chan b{min-width:9em}#cn .chan select{width:auto;max-width:100%}#cn .tb input[type=search]{flex:1;min-width:8em}#cn details summary{cursor:pointer;margin:10px 0;font-weight:600}" +
-    "#cn .steps{list-style:none;padding:0;margin:8px 0 0}#cn .steps li{padding:5px 0}#cn .ko{color:var(--ko)}" +
-    "#cn .row>div{min-width:9em}@media(max-width:640px){#cn .tb input[type=search]{flex-basis:100%;order:3}}@media(hover:none){#cn .ib{width:40px;height:40px}#cn .acts button,#cn .chan button{padding:9px 14px;font-size:.9rem}}</style>";
-
-  // Mise en route : ce qui reste à faire, dans l'ordre ; masquée quand tout est fait.
-  function setupHtml(j) {
-    const r = j.reglages, wa = j.whatsapp || {};
-    const suivis = j.contacts_suivis + j.canaux.reduce((s, a) => s + a.n_suivies, 0);
-    const steps = [
-      [j.cle_api, "Clé de l'API Claude (secret ANTHROPIC_API_KEY sur le Worker) : sans elle, aucun message n'est analysé, donc aucune alerte."],
-      [j.ntfy, "Alertes sur le téléphone : secret NTFY_TOPIC sur le Worker et appli ntfy abonnée au même sujet."],
-      [!!r.comm_profil, "Profil : décris-toi en deux ou trois lignes (Réglages, en bas) ; l'IA trie mieux ce qui te concerne."],
-    ];
-    if (j.relais_configure) steps.push([!!wa.linked, "WhatsApp : bouton « Lier », QR code à scanner avec le téléphone (ouvre cette page sur un ordinateur)."]);
-    if (j.gmail_configure) steps.push([j.canaux.some((a) => a.channel === "gmail" && a.status !== "deconnecte"), "Gmail : bouton « Connecter Gmail » (lecture seule)."]);
-    steps.push([j.appareils_actifs > 0, "SMS, appels et notifications : crée une clé d'appareil (section Appareils) et colle-la dans l'appli Android."]);
-    steps.push([suivis > 0, "Suivis : coche les conversations et les personnes à surveiller. Rien n'est gardé ni analysé hors suivi ; les conversations apparaissent après la première synchro."]);
-    if (steps.every((s) => s[0])) return "";
-    return '<section class="card"><h2>Mise en route</h2><ol class="steps">' + steps.map((s) => "<li>" + (s[0] ? "✅ <span class=\"meta\">" : "⬜ <span>") + esc(s[1]) + "</span></li>").join("") + "</ol></section>";
-  }
-
-  async function canauxPage() {
+  // ------------------------------------------------------------ cadre commun : onglets, pannes
+  async function canauxPage(tab) {
+    if (tab) cs.tab = tab;
     state.cur = null; renderList();
+    clearInterval(cs.poll);
     $("#main").innerHTML = '<section class="card"><p class="meta">Chargement des canaux…</p></section>';
-    let j;
-    try { j = await api("GET", "comm"); } catch (e) {
+    try { cs.j = await api("GET", "comm"); } catch (e) {
       $("#main").innerHTML = '<section class="card"><p class="ko">Impossible de charger les canaux : ' + esc(e.message || "erreur") + '</p><div class="acts"><button type="button" class="p" id="cretry">Réessayer</button></div></section>';
       $("#cretry").onclick = () => canauxPage();
       return;
     }
-    const r = j.reglages;
-    const wa = j.whatsapp || {};
-    const chan = (a) => '<div class="chan"><b>' + esc(CH[a.channel] || a.channel) + '</b><span' + (a.status === "expire" || a.status === "erreur" ? ' class="ko"' : "") + ">" + esc(ST[a.status] || a.status) + (a.fail_count ? " · " + a.fail_count + " échec(s)" : "") + '</span><span class="meta">synchro ' + esc(when(a.last_sync)) + " · " + a.n_suivies + " suivie(s) sur " + a.n_conversations + " · " + a.n_messages + " msg</span>" +
-      '<label class="meta" style="display:flex;gap:6px;align-items:center;margin:0">Groupe des nouveautés <select data-cgroup="' + a.channel + '">' + groupOpts(a.group_id, "— par défaut —") + "</select></label>" +
-      (a.last_error && a.last_error !== ST[a.status] ? '<div class="ko" style="flex-basis:100%">' + esc(a.last_error) + "</div>" : "") + "</div>";
+    const j = cs.j;
+    const T = [["fiches", "Fiches"], ["alertes", "Alertes" + (j.alertes_ouvertes ? " (" + j.alertes_ouvertes + ")" : "")], ["menage", "Ménage"], ["reglages", "Réglages"], ["connexions", "Connexions"]];
     const pannes = (j.pannes || []).length ? '<section class="card" style="border-color:var(--ko)"><b>À vérifier</b><ul>' + j.pannes.map((p) => "<li>" + esc(p.replace(" (/admin › Canaux)", "")) + "</li>").join("") + "</ul></section>" : "";
-    $("#main").innerHTML = CSS + '<div id="cn">' + (r.comm_api_suspendue === "1" ? '<section class="card" style="border-color:var(--ko)"><b>Analyse suspendue</b> : l\'API Claude a refusé la clé (401/403). Vérifie le secret ANTHROPIC_API_KEY, puis <button type="button" data-a="apion">Réactiver</button></section>' : "") +
-      pannes + setupHtml(j) +
-      '<section class="card"><div class="tb"><h3>Alertes</h3><span class="sp"></span><select id="astat"><option value="ouvertes">Ouvertes</option><option value="traitees">Traitées</option><option value="toutes">Toutes</option></select><button type="button" id="aall">Tout traiter</button></div><div id="alist"></div></section>' +
-      '<section class="card"><h3>Réponses en attente</h3><p class="meta">Messages qui attendent ta réponse depuis plus de ' + esc(r.comm_delai_reponse_h) + " h. « Répondu » les retire (utile quand tu as répondu par un autre moyen : SMS, appel).</p><div id=\"rlist\"></div></section>" +
-      '<section class="card"><h2>Canaux</h2>' + costHtml(j) + '<p class="meta">' + j.alertes_ouvertes + " alerte(s) ouverte(s), " + j.contacts_suivis + " contact(s) suivi(s).</p>" + j.canaux.map(chan).join("") +
-      '<h3>WhatsApp</h3><p class="meta">' + (!j.relais_configure ? "Relais non configuré sur le Worker." : wa.linked ? "Lié." : "Non lié. Le QR code se scanne avec le téléphone : ouvre cette page sur un ordinateur.") + (wa.pending ? " Un lot attend d'être stocké." : "") + (wa.erreur ? " " + esc(wa.erreur) : "") + "</p>" +
-      (j.relais_configure ? '<div class="acts"><button type="button" class="p" data-a="walink">' + (wa.linked ? "Relier" : "Lier") + ' (QR code)</button>' + (wa.linked ? '<button type="button" data-a="wasync">Synchroniser maintenant</button><button type="button" class="d" data-a="waunlink">Délier</button>' : "") + "</div>" : "") + "<div id=\"waqr\"></div></section>" +
-      gmailHtml(j) +
-      '<section class="card"><div class="tb"><h3>Conversations</h3><span class="sp"></span><input id="cq" type="search" placeholder="Rechercher…"><select id="ccanal"><option value="">Tous canaux</option>' + Object.keys(CH).filter((k) => k !== "tel").map((k) => '<option value="' + k + '">' + CH[k] + "</option>").join("") + '</select><select id="csuivi"><option value="">Toutes</option><option value="1">Suivies</option><option value="0">Non suivies</option></select></div><p class="meta">Coche pour suivre : seuls les messages des conversations suivies (à partir de maintenant) sont gardés et analysés. ⚙ : consigne, priorité, projet.</p><div id="clist"></div></section>' +
-      '<section class="card"><div class="tb"><h3>Contacts</h3><span class="sp"></span><input id="kq" type="search" placeholder="Nom, numéro, adresse…"><select id="ksuivi"><option value="">Tous</option><option value="1">Suivis</option><option value="0">Non suivis</option></select></div><p class="meta">Une personne suivie l\'est partout : ses messages privés et ses messages dans tous les groupes. ⇄ : fusionner deux fiches de la même personne.</p><div id="klist"></div></section>' +
-      '<section class="card"><h3>Appareils (appli Android)</h3><p class="meta">SMS, appels manqués et notifications envoyés par le téléphone. Installation : dossier android/ du dépôt.</p><div id="dlist"></div><form id="df" class="row"><div><label>Nouvel appareil</label><input name="nom" placeholder="ex. Mon téléphone" required></div><div style="align-self:end"><button class="p">Créer une clé</button></div></form><div id="dnew"></div></section>' +
-      '<section class="card"><h2>Réglages du module</h2><form id="crf">' +
-      '<label>Profil : qui tu es, tes rôles, ce qui compte pour toi (envoyé à l\'IA qui trie)</label><textarea name="comm_profil" placeholder="ex. Développeur indépendant, bénévole dans une association ; important : école, santé, clients">' + esc(r.comm_profil) + "</textarea>" +
-      '<p class="meta">Priorités : Critique = analyse toutes les ' + esc(r.comm_freq_critique) + " min et alerte tout de suite, même la nuit ; Important = toutes les " + esc(r.comm_freq_important) + " min ; Normal = une fois par jour, à " + esc(r.comm_heure_normal) + ". Les alertes Important et Normal n'arrivent que dans la plage ci-dessous, regroupées.</p>" +
-      '<div class="row">' + [["comm_alerte_debut", "Alertes à partir de", "time"], ["comm_alerte_fin", "jusqu'à", "time"], ["comm_delai_reponse_h", "Réponse en attente après (h)", "number"]].map(fld).join("") + "</div>" +
-      "<details><summary>Réglages avancés (fréquences, budget, plafonds, modèle)</summary>" +
-      '<div class="row">' + [["comm_freq_critique", "Analyse Critique (min)", "number"], ["comm_freq_important", "Analyse Important (min)", "number"], ["comm_heure_normal", "Analyse Normal (heure de Paris)", "time"], ["comm_retention_jours", "Rétention des messages (jours)", "number"]].map(fld).join("") + '</div><div class="row">' +
-      [["comm_budget_usd", "Budget API par mois ($)", "text"], ["comm_tokens_jour", "Plafond de tokens par jour", "number"], ["comm_container_min_jour", "Plafond de minutes de container par jour", "number"]].map(fld).join("") + '</div><div class="row">' +
-      [["comm_modele", "Modèle d'analyse", "text"], ["comm_prix_entree", "Tarif entrée ($/M)", "text"], ["comm_prix_sortie", "Tarif sortie ($/M)", "text"], ["comm_prix_cache_lecture", "Lecture de cache ($/M)", "text"], ["comm_prix_cache_ecriture", "Écriture de cache ($/M)", "text"]].map(fld).join("") + "</div>" +
-      '<p class="meta">Les tarifs servent à calculer le coût affiché et à arrêter l\'analyse au budget : garde-les à jour si tu changes de modèle.</p></details>' +
-      '<div class="acts"><button class="p">Enregistrer</button></div></form></section></div>';
-    function fld([k, label, type]) { return '<div><label>' + label + '</label><input name="' + k + '" type="' + type + '" value="' + esc(r[k]) + '"' + (type === "number" ? ' inputmode="numeric"' : type === "text" && k !== "comm_modele" ? ' inputmode="decimal"' : "") + "></div>"; }
-    $("#crf").onsubmit = async (e) => {
-      e.preventDefault();
-      const f = e.target, o = {};
-      Object.keys(r).forEach((k) => { if (f[k]) o[k] = f[k].type === "checkbox" ? f[k].checked : f[k].value; });
-      await api("PUT", "comm-reglages", o); toast("Réglages enregistrés");
-    };
-    $$("[data-cgroup]").forEach((s) => s.onchange = async () => { await api("PUT", "comm-canaux/" + s.dataset.cgroup, { groupe_id: s.value ? Number(s.value) : null }); toast("Enregistré"); });
-    const wl = $('[data-a="walink"]');
-    if (wl) wl.onclick = waLink;
-    const on = $('[data-a="apion"]');
+    $("#main").innerHTML = CSS + '<div id="cn"><div class="tabs">' + T.map((t) => '<button type="button" data-tab="' + t[0] + '"' + (t[0] === cs.tab ? ' class="on"' : "") + ">" + esc(t[1]) + "</button>").join("") + "</div>" +
+      (j.reglages.comm_api_suspendue === "1" ? '<section class="card" style="border-color:var(--ko)"><b>Analyse suspendue</b> : l\'API Claude a refusé la clé (401/403). Vérifie le secret ANTHROPIC_API_KEY, puis <button type="button" id="apion">Réactiver</button></section>' : "") +
+      pannes + '<div id="ctab"></div></div>';
+    $$("[data-tab]").forEach((b) => b.onclick = () => canauxPage(b.dataset.tab));
+    const on = $("#apion");
     if (on) on.onclick = async () => { await api("PUT", "comm-reglages", { comm_api_suspendue: false }); toast("Analyse réactivée"); canauxPage(); };
-    const busy = async (b, fn) => { b.disabled = true; try { await fn(); } finally { b.disabled = false; } };
-    const ws = $('[data-a="wasync"]');
-    if (ws) ws.onclick = () => busy(ws, async () => { toast("Synchro en cours (jusqu'à 2 min)…"); const x = await api("POST", "comm-synchro/whatsapp"); toast("WhatsApp : " + x.accepted + " nouveau(x) message(s), " + x.ignored + " hors suivi"); canauxPage(); });
-    const gs = $('[data-a="gmsync"]'), go = $('[data-a="gmoff"]');
-    if (gs) gs.onclick = () => busy(gs, async () => { toast("Synchro Gmail…"); const x = await api("POST", "comm-synchro/gmail"); toast("Gmail : " + x.accepted + " nouveau(x) mail(s) gardé(s), " + x.ignored + " hors suivi"); canauxPage(); });
-    if (go) go.onclick = async () => { if (!confirm("Déconnecter Gmail ? Le jeton est oublié ; les mails déjà gardés restent.")) return; await api("DELETE", "comm-lien/gmail"); toast("Gmail déconnecté"); canauxPage(); };
-    const un = $('[data-a="waunlink"]');
-    if (un) un.onclick = async () => { if (!confirm("Délier WhatsApp ? La session est oubliée ; il faudra scanner un nouveau QR code.")) return; await api("DELETE", "comm-lien/whatsapp"); toast("Délié"); canauxPage(); };
-    const deb = (fn) => { let h; return () => { clearTimeout(h); h = setTimeout(fn, 250); }; };
-    $("#cq").oninput = deb(() => { cs.chatsPage = 1; loadChats(); });
-    $("#ccanal").onchange = $("#csuivi").onchange = () => { cs.chatsPage = 1; loadChats(); };
-    $("#kq").oninput = deb(() => { cs.contactsPage = 1; loadContacts(); });
-    $("#ksuivi").onchange = () => { cs.contactsPage = 1; loadContacts(); };
+    ({ fiches: fichesTab, alertes: alertesTab, menage: menageTab, reglages: reglagesTab, connexions: connexionsTab })[cs.tab]();
+  }
+
+  // ------------------------------------------------------------ Fiches : liste
+  async function fichesTab() {
+    const el = $("#ctab");
+    el.innerHTML = '<section class="card"><div class="tb"><input id="fq" type="search" placeholder="Nom, numéro, adresse…" value="' + esc(cs.q) + '" style="flex:1;min-width:10em"><span class="sp"></span>' +
+      seg("fcanal", [["", "Tous"]].concat(SW), cs.canal) + '</div><p class="meta">Suivi automatique : les personnes et groupes actifs dans les 30 jours sont suivis sans rien régler. ⚙ ou un appui : la fiche.</p><div id="flist"></div></section>';
+    let h;
+    $("#fq").oninput = () => { clearTimeout(h); h = setTimeout(() => { cs.q = $("#fq").value; cs.tout = false; loadFiches(); }, 250); };
+    $("#fq").onkeydown = (e) => { if (e.key === "Enter") { const first = $("#flist [data-ref]"); if (first) ficheView(first.dataset.ref); } };
+    $$('input[name="fcanal"]').forEach((r) => r.onchange = () => { cs.canal = r.value; cs.tout = false; loadFiches(); });
+    loadFiches();
+  }
+  async function loadFiches() {
+    const p = new URLSearchParams({ q: cs.q, canal: cs.canal, tout: cs.tout ? "1" : "" });
+    const j = await api("GET", "comm-fiches?" + p), el = $("#flist");
+    if (!el) return;
+    const max = Math.max(1, ...j.fiches.map((f) => f.volume));
+    el.innerHTML = (j.fiches.map((f) => '<div class="fr" data-ref="' + f.ref + '">' + avatar(f) + '<div class="fn"><b>' + esc(f.name || "(sans nom)") + '</b><div class="ics">' +
+      (f.type === "g" ? icon("groupe", "Groupe WhatsApp") : "") + f.channels.map((c) => '<span title="' + esc(CH[c] || c) + (f.off.includes(c) ? " (coupé)" : "") + '">' + icon(c, CH[c]).replace('class="ci"', 'class="ci' + (f.off.includes(c) ? " off" : "") + '"') + "</span>").join("") +
+      '<span class="vb" title="' + f.volume + ' messages sur 30 jours"><i style="width:' + Math.round((f.volume / max) * 100) + '%"></i></span><span class="meta" style="margin-left:6px">' + f.volume + "</span></div></div>" +
+      badge(f) + '<button type="button" class="ib" title="Réglages de la fiche">⚙</button></div>').join("") || '<p class="empty">Aucune fiche' + (cs.q ? " pour cette recherche" : " : elles apparaissent après la première synchro") + ".</p>") +
+      (j.autres ? '<div class="acts"><button type="button" id="fmore">Voir les ' + j.autres + " autres</button></div>" : "");
+    $$("[data-ref]", el).forEach((r) => r.onclick = () => ficheView(r.dataset.ref));
+    const more = $("#fmore");
+    if (more) more.onclick = () => { cs.tout = true; loadFiches(); };
+  }
+
+  // ------------------------------------------------------------ Fiche : blocs dans l'ordre (suivi, priorité, consigne, projet,
+  // groupe, canaux, identités, réponses attendues et derniers messages)
+  async function ficheView(ref) {
+    const j = await api("GET", "comm-fiches/" + ref), f = j.fiche, el = $("#ctab");
+    const person = f.type === "p", r = cs.j.reglages;
+    const ids = person ? f.identities : [];
+    const has = person ? SW.filter((s) => ids.some((i) => (i.channel === "notification" ? "tel" : i.channel) === s[0])) : [];
+    const msgs = (list) => list.map((m) => '<div class="msg"><span class="meta">' + esc((CH[m.channel] || m.channel) + " · " + (m.chat || "") + " · " + m.author + " · " + when(m.sent_at)) + "</span>« " + esc(m.text) + " »</div>").join("");
+    el.innerHTML = '<section class="card"><div class="tb"><button type="button" id="fback">‹ Fiches</button><span class="sp"></span>' + badge(f) + "</div>" +
+      '<div style="display:flex;gap:12px;align-items:center;margin:10px 0">' + avatar(f) + "<div><h2 style=\"margin:0\">" + esc(f.name || "(sans nom)") + '</h2><span class="meta">' +
+      (person ? (f.google ? "Contact Google : " + esc(f.google.name || "(sans nom)") : "Absent du carnet Google") : "Groupe WhatsApp" + (f.members ? " · " + f.members + " membres" : "")) +
+      " · actif " + esc(when(f.last)) + " · " + f.volume.reduce((s, v) => s + v.n, 0) + " message(s) sur 30 jours</span></div></div>" +
+      '<form id="ff">' +
+      '<div class="blk"><b>Suivi</b>' + seg("mode", MODE, f.mode) + '<p class="meta">Auto : suivi modéré tant que ' + (person ? "la personne" : "le groupe") + " est actif dans les 30 jours ; Toujours : la consigne décide ; Jamais : rien n'est gardé.</p></div>" +
+      '<div class="blk"><b>Priorité (tous ses canaux)</b>' + seg("priorite", PRI, f.priority) + "</div>" +
+      '<div class="blk"><label>Consigne (s\'ajoute à la consigne par défaut : « ' + esc(r.comm_consigne_defaut) + ' »)</label><textarea name="consigne" placeholder="ex. seulement les dates des matchs">' + esc(f.instruction) + "</textarea></div>" +
+      '<div class="blk"><label>Projet Memory</label><select name="projet_id">' + projOpts(f.project_id).replace("— aucun projet —", "auto (l'IA choisit, info par info)") + "</select></div>" +
+      '<div class="blk"><label>Groupe Memory</label><select name="groupe_id">' + groupOpts(f.group_id) + "</select></div>" +
+      (person ? '<div class="blk"><b>Canaux de cette personne</b>' + (has.length ? has.map((s) => '<label style="display:inline-flex;gap:6px;align-items:center;margin-right:14px"><input type="checkbox" name="canal_' + s[0] + '"' + (f.off.includes(s[0]) ? "" : " checked") + ">" + icon(s[0], s[1]) + esc(s[1]) + "</label>").join("") : '<span class="meta">aucun</span>') + "</div>" +
+        '<div class="blk"><label>Nom donné dans Memory (vide : nom du carnet Google, sinon nom vu sur WhatsApp)</label><input name="nom" value="' + esc(f.memory_name) + '" placeholder="' + esc(f.google_name || f.seen_name || "") + '"></div>' : "") +
+      '<div class="acts"><button class="p">Enregistrer</button></div></form>' +
+      (person ? '<div class="blk"><b>Identités liées</b>' + ids.map((i) => '<div class="idr">' + icon(i.channel === "notification" ? "tel" : i.channel, CH[i.channel]) + "<span>" + esc(i.key || i.address) + (i.label ? ' <span class="meta">(' + esc(i.label) + ")</span>" : "") + (i.in_google ? ' <span class="meta">· dans Google</span>' : "") + "</span>" +
+        (ids.length > 1 ? '<button type="button" data-split="' + i.id + '">Séparer</button>' : "") + "</div>").join("") +
+        '<div class="tb" style="margin-top:6px"><input id="lq" type="search" placeholder="Lier une identité : nom, numéro, adresse…" style="flex:1"></div><div id="lres"></div>' +
+        (f.google ? "" : '<div class="acts"><button type="button" id="gadd">Ajouter au carnet Google</button></div>') + "</div>" : "") +
+      '<div class="blk"><b>Réponses attendues</b>' + (msgs(f.replies) || '<span class="meta">aucune</span>') + "</div>" +
+      '<div class="blk"><b>Derniers messages gardés</b>' + (msgs(f.recent) || '<span class="meta">aucun</span>') + "</div></section>";
+    $("#fback").onclick = () => fichesTab();
+    $("#ff").onsubmit = async (e) => {
+      e.preventDefault();
+      const x = e.target, o = { mode: x.mode.value, priorite: x.priorite.value, consigne: x.consigne.value, projet_id: x.projet_id.value ? Number(x.projet_id.value) : null, groupe_id: Number(x.groupe_id.value) };
+      if (person) { o.canaux_coupes = has.filter((s) => !x["canal_" + s[0]].checked).map((s) => s[0]); o.nom = x.nom.value; }
+      await api("PUT", "comm-fiches/" + ref, o); toast("Fiche enregistrée"); ficheView(ref);
+    };
+    $$("[data-split]", el).forEach((b) => b.onclick = () => busy(b, async () => {
+      if (!confirm("Séparer cette identité dans une nouvelle fiche ? Elle est aussi retirée du contact Google.")) return;
+      const x = await api("POST", "comm-separer/" + b.dataset.split); toast("Identité séparée"); ficheView(ref); void x;
+    }));
+    const lq = $("#lq");
+    if (lq) {
+      let h;
+      lq.oninput = () => { clearTimeout(h); h = setTimeout(async () => {
+        if (lq.value.trim().length < 2) { $("#lres").innerHTML = ""; return; }
+        const x = await api("GET", "comm-identites?" + new URLSearchParams({ q: lq.value, sauf: f.id }));
+        $("#lres").innerHTML = x.identites.map((i) => '<div class="idr">' + icon(i.channel === "notification" ? "tel" : i.channel, CH[i.channel]) + "<span>" + esc(i.key || i.address) + ' <span class="meta">fiche ' + esc(i.name) + '</span></span><button type="button" data-link="' + i.id + '">Lier</button></div>').join("") || '<p class="meta">Aucune identité.</p>';
+        $$("[data-link]").forEach((b) => b.onclick = () => busy(b, async () => {
+          const y = await api("POST", "comm-lier/" + f.id, { identite: Number(b.dataset.link) });
+          toast("Identité liée" + (y.google ? " · " + y.google : "")); ficheView(ref);
+        }));
+      }, 250); };
+    }
+    const ga = $("#gadd");
+    if (ga) ga.onclick = () => busy(ga, async () => { await api("POST", "comm-google-ajout/" + f.id); toast("Ajouté au carnet Google"); ficheView(ref); });
+  }
+
+  // ------------------------------------------------------------ Alertes et réponses en attente
+  function alertesTab() {
+    const r = cs.j.reglages;
+    $("#ctab").innerHTML = '<section class="card"><div class="tb"><h3>Alertes</h3><span class="sp"></span><select id="astat"><option value="ouvertes">Ouvertes</option><option value="traitees">Traitées</option><option value="toutes">Toutes</option></select><button type="button" id="aall">Tout traiter</button></div><div id="alist"></div></section>' +
+      '<section class="card"><h3>Réponses en attente</h3><p class="meta">Messages qui attendent ta réponse depuis plus de ' + esc(r.comm_delai_reponse_h) + " h. « Répondu » les retire (utile quand tu as répondu par un autre moyen : SMS, appel).</p><div id=\"rlist\"></div></section>";
     $("#astat").value = cs.alertes;
     $("#astat").onchange = () => { cs.alertes = $("#astat").value; loadAlertes(); };
     $("#aall").onclick = async () => { if (!confirm("Marquer toutes les alertes ouvertes comme traitées ?")) return; const x = await api("PUT", "comm-alertes", { toutes: true }); toast(x.traitees + " alerte(s) traitée(s)"); loadAlertes(); loadReplies(); };
+    loadAlertes(); loadReplies();
+  }
+  async function loadAlertes() {
+    const j = await api("GET", "comm-alertes?statut=" + cs.alertes), el = $("#alist");
+    el.innerHTML = j.alertes.map((a) => '<div style="border-top:1px solid var(--bd);padding:8px 0"><div style="display:flex;gap:8px;align-items:center">' + (a.level === "alerte" ? dot(a.priority) : '<span class="badge">' + esc(a.level === "a_ranger" ? (a.memory_id ? "rangé" : "non rangé") : "échec") + "</span>") + "<b style=\"flex:1\">" + esc((CH[a.channel] || "") + " · " + (a.conversation || "")) + '</b><span class="meta">' + esc(when(a.created_at)) + "</span>" +
+      (a.handled_at ? "" : '<button type="button" data-done="' + a.id + '">Traité</button>') + "</div><div>" + esc(a.summary) + '</div><div class="meta">' + esc(a.reason) + (a.event_date ? " · proposition : " + esc(a.event_title || "") + " le " + esc(a.event_date) + (a.event_time ? " " + esc(a.event_time) : "") : "") + (a.projet ? " · projet " + esc(a.projet) : "") + "</div>" +
+      (a.message ? '<div class="meta" style="white-space:pre-wrap">« ' + esc(a.auteur || "") + " : " + esc(a.message) + " »</div>" : "") + "</div>").join("") || '<p class="empty">Aucune alerte.</p>';
+    $$("[data-done]", el).forEach((b) => b.onclick = async () => { await api("PUT", "comm-alertes/" + b.dataset.done, { traitee: true }); toast("Traitée"); loadAlertes(); loadReplies(); });
+  }
+  async function loadReplies() {
+    const j = await api("GET", "comm-attentes"), el = $("#rlist");
+    el.innerHTML = j.attentes.map((x) => '<div style="border-top:1px solid var(--bd);padding:8px 0"><div style="display:flex;gap:8px;align-items:center"><b style="flex:1">' + esc((CH[x.channel] || x.channel) + " · " + (x.conversation || "") + (x.auteur && x.auteur !== x.conversation ? " · " + x.auteur : "")) + '</b><span class="meta">' + esc(when(x.sent_at)) + '</span><button type="button" data-rep="' + x.id + '">Répondu</button></div><div class="meta" style="white-space:pre-wrap">« ' + esc(x.message) + " »</div></div>").join("") || '<p class="empty">Aucune réponse en attente.</p>';
+    $$("[data-rep]", el).forEach((b) => b.onclick = async () => { await api("PUT", "comm-attentes/" + b.dataset.rep, { repondu: true }); toast("Retiré"); loadReplies(); });
+  }
+
+  // ------------------------------------------------------------ Ménage du carnet Google et désinscriptions
+  async function menageTab() {
+    const el = $("#ctab");
+    el.innerHTML = '<section class="card"><p class="meta">Chargement du carnet…</p></section>';
+    const j = await api("GET", "comm-menage"), k = j.indicateurs;
+    if (!j.etat.droit) {
+      el.innerHTML = '<section class="card"><h3>Ménage des contacts Google</h3><p>Le droit sur les contacts manque : reconnecte Google (onglet Connexions, « Reconnecter Google »). Active aussi « People API » dans la console Google Cloud.</p></section>' + '<div id="xp"></div>';
+      return loadSenders();
+    }
+    const kp = (n, label) => "<div><b>" + n + "</b><span class=\"meta\">" + esc(label) + "</span></div>";
+    el.innerHTML = '<section class="card"><h3>Ménage des contacts Google</h3><div class="kpi">' + kp(k.contacts, "contacts") + kp(k.doublons_surs + k.doublons_douteux, "doublons probables") + kp(k.sans_activite, "sans activité depuis 2 ans") + kp(k.sans_nom, "sans nom") + "</div>" +
+      '<p class="meta">L\'activité n\'est connue que par les canaux suivis, depuis le ' + esc(date(k.activite_connue_depuis)) + " : un contact « sans activité » a pu écrire avant, ou ailleurs (appel non manqué, autre messagerie).</p></section>" +
+      '<section class="card"><h3>Doublons</h3>' + (k.doublons_surs ? '<p>' + k.doublons_surs + ' doublon(s) sûr(s) : même numéro ou adresse et même nom.</p><div class="acts"><button type="button" class="p" id="msure">Fusionner les ' + k.doublons_surs + " doublons sûrs</button></div>" : '<p class="meta">Aucun doublon sûr.</p>') + '<div id="dbt"></div></section>' +
+      '<section class="card"><h3>Sans activité depuis 2 ans</h3><div id="ina"></div></section>' +
+      '<section class="card"><h3>Sans nom</h3><div id="nn"></div></section>' +
+      '<section class="card"><h3>Expéditeurs qui inondent la boîte</h3><div id="xp"></div></section>' +
+      '<section class="card"><h3>Historique</h3>' + (j.historique.map((h) => '<div class="idr"><span>' + esc(h.summary) + ' <span class="meta">' + esc(when(h.created_at)) + "</span></span>" + (h.undone_at ? '<span class="meta">annulé</span>' : '<button type="button" data-undo="' + h.id + '">Annuler</button>') + "</div>").join("") || '<p class="meta">Rien pour l\'instant.</p>') + "</section>";
+    const ms = $("#msure");
+    if (ms) ms.onclick = () => busy(ms, async () => { const x = await api("POST", "comm-menage/surs"); toast(x.merged + " fusion(s) ; annulables dans l'historique"); menageTab(); });
+    $$("[data-undo]").forEach((b) => b.onclick = () => busy(b, async () => { await api("POST", "comm-menage/annuler", { id: Number(b.dataset.undo) }); toast("Annulé"); menageTab(); }));
+    loadDoubtful(); loadInactive(); loadNameless(); loadSenders();
+  }
+  const keysOf = (c) => c.phones.concat(c.emails).map((x) => x.key || x.value).filter(Boolean);
+  async function loadDoubtful() {
+    const d = await api("GET", "comm-menage/douteux"), el = $("#dbt");
+    if (!d.reste) { el.innerHTML = '<p class="meta">Aucun doublon douteux à examiner.</p>'; return; }
+    const side = (c) => "<div><b>" + esc(c.name || "(sans nom)") + "</b>" + keysOf(c).map((x) => '<div class="meta">' + esc(x) + "</div>").join("") + "</div>";
+    el.innerHTML = '<p>Doublon douteux (' + d.reste + " à examiner)" + (d.communs.length ? " : en commun " + esc(d.communs.join(", ")) : " : même nom") + '</p><div class="duo">' + side(d.a) + side(d.b) + "</div>" +
+      '<label>Nom à garder</label><input id="dname" value="' + esc(d.proposition) + '"><div class="acts"><button type="button" class="p" data-dec="fusionner">Fusionner</button><button type="button" data-dec="distinct">Pas la même personne</button><button type="button" data-dec="plus_tard">Plus tard</button></div>';
+    $$("[data-dec]", el).forEach((b) => b.onclick = () => busy(b, async () => { await api("POST", "comm-menage/decision", { a: d.a.resource, b: d.b.resource, decision: b.dataset.dec, nom: $("#dname").value }); toast("Enregistré"); loadDoubtful(); }));
+  }
+  async function loadInactive() {
+    const j = await api("GET", "comm-menage/inactifs"), el = $("#ina");
+    el.innerHTML = (j.contacts.length ? '<p class="meta">Coche ceux à supprimer (corbeille de Google Contacts, récupérables 30 jours) ou à garder (ils sortent de la liste).</p>' : "") +
+      (j.contacts.map((c) => '<label class="idr"><input type="checkbox" value="' + esc(c.resource) + '"><span>' + esc(c.name || "(sans nom)") + ' <span class="meta">' + esc(keysOf(c).join(", ")) + "</span></span></label>").join("") || '<p class="meta">Aucun.</p>') +
+      (j.contacts.length ? '<div class="acts"><button type="button" class="d" id="idel">Supprimer la sélection</button><button type="button" id="ikeep">À garder</button></div>' : "");
+    const sel = () => $$("#ina input:checked").map((x) => x.value);
+    const del = $("#idel"), keep = $("#ikeep");
+    if (del) del.onclick = () => busy(del, async () => { const l = sel(); if (!l.length || !confirm("Supprimer " + l.length + " contact(s) du carnet Google ? (corbeille Google, annulable ici)")) return; await api("POST", "comm-menage/supprimer", { contacts: l }); toast(l.length + " supprimé(s)"); menageTab(); });
+    if (keep) keep.onclick = () => busy(keep, async () => { const l = sel(); if (!l.length) return; await api("POST", "comm-menage/garder", { contacts: l }); toast("Gardé(s)"); loadInactive(); });
+  }
+  async function loadNameless() {
+    const j = await api("GET", "comm-menage/sans-nom"), el = $("#nn");
+    el.innerHTML = j.contacts.map((c, i) => '<div class="idr"><span>' + esc(keysOf(c).join(", ")) + '</span><input data-nn="' + i + '" value="' + esc(c.proposition || "") + '" placeholder="Nom" style="max-width:12em"><button type="button" data-nap="' + i + '">Appliquer</button></div>').join("") || '<p class="meta">Aucun.</p>';
+    $$("[data-nap]", el).forEach((b) => b.onclick = () => busy(b, async () => { const c = j.contacts[Number(b.dataset.nap)]; await api("POST", "comm-menage/nom", { contact: c.resource, nom: $('[data-nn="' + b.dataset.nap + '"]').value }); toast("Nom appliqué"); loadNameless(); }));
+  }
+  async function loadSenders() {
+    const j = await api("GET", "comm-expediteurs"), el = $("#xp");
+    if (!el) return;
+    el.innerHTML = '<p class="meta">Gmail reste en lecture seule : la désinscription se fait en un clic quand l\'expéditeur le permet, sinon le lien s\'ouvre et tu finis toi-même.</p>' +
+      (j.expediteurs.map((s) => '<div class="idr"><span><b>' + esc(s.name || s.address) + '</b> <span class="meta">' + esc(s.address) + " · " + s.n + " mail(s) en 30 j" + (s.unsubscribed_at ? " · désinscrit" : "") + "</span></span>" +
+        (s.moyen === "aucun" || s.unsubscribed_at ? "" : '<button type="button" data-uns="' + esc(s.address) + '">' + (s.moyen === "un_clic" ? "Se désinscrire" : "Lien de désinscription") + "</button>") + "</div>").join("") || '<p class="meta">Aucun expéditeur noté pour l\'instant.</p>');
+    $$("[data-uns]", el).forEach((b) => b.onclick = () => busy(b, async () => {
+      const x = await api("POST", "comm-expediteurs/desinscrire", { expediteur: b.dataset.uns });
+      if (x.status === "fait") { toast("Désinscrit"); loadSenders(); }
+      else if (x.lien) { window.open(x.lien, "_blank", "noopener"); toast(x.status === "echec" ? "Échec du clic : le lien s'ouvre" : "Le lien s'ouvre : termine la désinscription"); }
+      else toast("Pas de lien de désinscription", true);
+    }));
+  }
+
+  // ------------------------------------------------------------ Réglages : tableau libellé détaillé / valeur
+  function reglagesTab() {
+    const j = cs.j, r = j.reglages;
+    const extra = (k) => k === "comm_modele" ? '<div class="meta">Tarifs : ' + eur(j.modeles[r.comm_modele] ? j.modeles[r.comm_modele].entree * j.taux.valeur : 0) + " / " + eur(j.modeles[r.comm_modele] ? j.modeles[r.comm_modele].sortie * j.taux.valeur : 0) + " par million de tokens (entrée / sortie)</div>"
+      : k === "comm_tokens_jour" ? '<div class="meta">Coût s\'il est entièrement consommé : ' + eur(j.cout_plafond.jour) + " par jour, " + eur(j.cout_plafond.mois) + " par mois</div>"
+      : k === "comm_budget_eur" ? '<div class="meta">Ce mois-ci : ' + eur(j.budget.spent) + ", fin de mois estimée " + eur(j.budget.estimate) + "</div>"
+      : k === "comm_taux_repli" ? '<div class="meta">Taux utilisé : ' + String(j.taux.valeur).replace(".", ",") + " € pour 1 $" + (j.taux.date ? " (BCE, " + date(j.taux.date) + ")" : " (repli)") + "</div>" : "";
+    const ctrl = (m) => {
+      const v = r[m.key];
+      if (m.type === "bool") return '<input type="checkbox" name="' + m.key + '"' + (v === "1" ? " checked" : "") + ' style="width:22px;height:22px">';
+      if (m.type === "text") return '<textarea name="' + m.key + '" rows="3">' + esc(v) + "</textarea>";
+      if (m.choices) {
+        const list = m.choices.includes(v) ? m.choices : m.choices.concat([v]);
+        return '<select name="' + m.key + '">' + list.map((c) => '<option value="' + esc(c) + '"' + (c === v ? " selected" : "") + ">" + esc(m.key === "comm_modele" ? (j.modeles[c] ? j.modeles[c].label : c) : Number.isFinite(Number(c)) && c.length > 4 ? Number(c).toLocaleString("fr-FR") : c) + (m.unit ? " " + esc(m.unit) : "") + "</option>").join("") + "</select>";
+      }
+      return '<input name="' + m.key + '" value="' + esc(v) + '" inputmode="decimal">' + (m.unit ? ' <span class="meta">' + esc(m.unit) + "</span>" : "");
+    };
+    const pri = { comm_freq_critique: "critique", comm_freq_important: "important", comm_heure_normal: "normal" };
+    let sec = "";
+    $("#ctab").innerHTML = '<section class="card"><h2>Réglages du module</h2><form id="crf"><table class="rg">' + j.meta.map((m) => {
+      const head = m.section !== sec ? '<tr><th colspan="2">' + esc(m.section) + "</th></tr>" : "";
+      sec = m.section;
+      return head + "<tr><td>" + (pri[m.key] ? dot(pri[m.key]) : "") + esc(m.label) + extra(m.key) + "</td><td>" + ctrl(m) + "</td></tr>";
+    }).join("") + '</table><div class="acts"><button class="p">Enregistrer</button></div></form></section>';
+    $("#crf").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target, o = {};
+      j.meta.forEach((m) => { const x = f[m.key]; if (x) o[m.key] = x.type === "checkbox" ? x.checked : x.value; });
+      await api("PUT", "comm-reglages", o); toast("Réglages enregistrés"); canauxPage("reglages");
+    };
+  }
+
+  // ------------------------------------------------------------ Connexions : mise en route, comptes, WhatsApp, Google, appareils
+  function setupHtml(j) {
+    const r = j.reglages, wa = j.whatsapp || {}, gc = j.contacts_google || {};
+    const steps = [
+      [j.cle_api, "Clé de l'API Claude (secret ANTHROPIC_API_KEY sur le Worker) : sans elle, aucun message n'est analysé, donc aucune alerte."],
+      [j.ntfy, "Alertes sur le téléphone : secret NTFY_TOPIC sur le Worker et appli ntfy abonnée au même sujet."],
+      [!!r.comm_profil, "Profil : décris-toi en deux ou trois lignes (onglet Réglages) ; l'IA trie mieux ce qui te concerne."],
+    ];
+    if (j.relais_configure) steps.push([!!wa.linked, "WhatsApp : bouton « Lier », QR code à scanner avec le téléphone (ouvre cette page sur un ordinateur)."]);
+    if (j.gmail_configure) steps.push([j.canaux.some((a) => a.channel === "gmail" && a.status !== "deconnecte"), "Google : bouton « Connecter Google » (Gmail en lecture seule et contacts)."]);
+    if (j.gmail_configure) steps.push([!!gc.droit, "Contacts Google : active « People API » dans la console Google Cloud, puis reconnecte Google une fois."]);
+    steps.push([j.appareils_actifs > 0, "SMS, appels et notifications : crée une clé d'appareil (section Appareils) et colle-la dans l'appli Android."]);
+    if (steps.every((s) => s[0])) return "";
+    return '<section class="card"><h2>Mise en route</h2><ol class="steps">' + steps.map((s) => "<li>" + (s[0] ? "✅ <span class=\"meta\">" : "⬜ <span>") + esc(s[1]) + "</span></li>").join("") + "</ol></section>";
+  }
+  function costHtml(j) {
+    const b = j.budget, c = j.compteurs || {}, r = j.reglages;
+    const pct = (v, max) => (max > 0 ? Math.min(100, Math.round((v / max) * 100)) : 0);
+    const bar = (v, max) => '<div style="height:6px;border-radius:3px;background:var(--bd);margin:2px 0 8px"><div style="height:6px;border-radius:3px;width:' + pct(v, max) + '%;background:' + (v >= max ? "var(--ko)" : v >= 0.8 * max ? "#b26a00" : "var(--acc)") + '"></div></div>';
+    const tok = (c.tokens_in || 0) + (c.tokens_out || 0), cmin = Math.round((c.container_seconds || 0) / 60);
+    const d1 = j.d1 || {}, d1l = (k, label) => (d1[k] ? " · " + label + " " + Number(d1[k].valeur).toLocaleString("fr-FR") + " / " + Number(d1[k].limite).toLocaleString("fr-FR") : "");
+    return '<div class="row"><div><b>API Claude ce mois-ci : ' + eur(b.spent) + " / " + eur(b.budget) + '</b><span class="meta"> · fin de mois estimée ' + eur(b.estimate) + "</span>" + bar(b.spent, b.budget) + "</div>" +
+      "<div><b>Tokens aujourd'hui : " + tok.toLocaleString("fr-FR") + " / " + Number(r.comm_tokens_jour).toLocaleString("fr-FR") + "</b>" + bar(tok, Number(r.comm_tokens_jour)) + '<span class="meta">plafond : ' + eur(j.cout_plafond.jour) + " par jour, " + eur(j.cout_plafond.mois) + " par mois</span></div>" +
+      "<div><b>Container aujourd'hui : " + cmin + " / " + r.comm_container_min_jour + " min</b>" + bar(cmin, Number(r.comm_container_min_jour)) + "</div></div>" +
+      '<p class="meta">Aujourd\'hui : ' + (c.messages || 0) + " message(s) gardé(s), " + (c.alerts || 0) + " alerte(s)" + d1l("d1_reads_day", "lignes D1 lues") + d1l("d1_writes_day", "écrites") + ". Au-delà d'un plafond, tout s'arrête jusqu'à minuit UTC (le budget, jusqu'au 1er du mois).</p>";
+  }
+  function googleHtml(j) {
+    const g = j.canaux.find((a) => a.channel === "gmail") || {}, gc = j.contacts_google || {};
+    if (!j.gmail_configure) return '<section class="card"><h3>Google (Gmail et contacts)</h3><p class="meta">Non configuré : GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET (client OAuth de l\'agenda) sur le Worker.</p></section>';
+    const on = g.status === "connecte" || g.status === "erreur";
+    return '<section class="card"><h3>Google (Gmail et contacts)</h3><p class="meta">' + (on ? "Connecté. Gmail en lecture seule : seul l'onglet Principale est suivi d'office." : g.status === "expire" ? "Autorisation expirée : reconnecte." : "Non connecté.") + "</p>" +
+      (on && !gc.droit ? '<p class="ko">Contacts : droit manquant. Active « People API » dans la console Google Cloud, puis « Reconnecter Google ».</p>' : "") +
+      (on && gc.droit ? '<p class="meta">Contacts : ' + gc.contacts + " dans le carnet · synchro " + esc(when(gc.derniere_synchro)) + (gc.erreur ? ' · <span class="ko">' + esc(gc.erreur) + "</span>" : "") + "</p>" : "") +
+      '<div class="acts">' + (on ? '<button type="button" data-a="gmsync">Synchroniser Gmail</button>' + (gc.droit ? '<button type="button" data-a="gcsync">Synchroniser les contacts</button>' : "") + '<a href="/admin/gmail/connect"><button type="button"' + (gc.droit ? "" : ' class="p"') + '>Reconnecter Google</button></a><button type="button" class="d" data-a="gmoff">Déconnecter</button>' : '<a href="/admin/gmail/connect"><button type="button" class="p">Connecter Google</button></a>') + "</div></section>";
+  }
+  function connexionsTab() {
+    const j = cs.j, wa = j.whatsapp || {};
+    const chan = (a) => '<div class="chan"><b>' + esc(CH[a.channel] || a.channel) + '</b><span' + (a.status === "expire" || a.status === "erreur" ? ' class="ko"' : "") + ">" + esc(ST[a.status] || a.status) + (a.fail_count ? " · " + a.fail_count + " échec(s)" : "") + '</span><span class="meta">synchro ' + esc(when(a.last_sync)) + " · " + a.n_messages + " msg gardés</span>" +
+      '<label class="meta" style="display:flex;gap:6px;align-items:center;margin:0">Groupe des nouveautés <select data-cgroup="' + a.channel + '" style="width:auto">' + groupOpts(a.group_id, "— par défaut —") + "</select></label>" +
+      (a.last_error && a.last_error !== ST[a.status] ? '<div class="ko" style="flex-basis:100%">' + esc(a.last_error) + "</div>" : "") + "</div>";
+    $("#ctab").innerHTML = setupHtml(j) + '<section class="card"><h2>Coût et comptes</h2>' + costHtml(j) + j.canaux.map(chan).join("") + "</section>" +
+      '<section class="card"><h3>WhatsApp</h3><p class="meta">' + (!j.relais_configure ? "Relais non configuré sur le Worker." : wa.linked ? "Lié." : "Non lié. Le QR code se scanne avec le téléphone : ouvre cette page sur un ordinateur.") + (wa.pending ? " Un lot attend d'être stocké." : "") + (wa.erreur ? " " + esc(wa.erreur) : "") + "</p>" +
+      (j.relais_configure ? '<div class="acts"><button type="button" class="p" data-a="walink">' + (wa.linked ? "Relier" : "Lier") + ' (QR code)</button>' + (wa.linked ? '<button type="button" data-a="wasync">Synchroniser maintenant</button><button type="button" class="d" data-a="waunlink">Délier</button>' : "") + "</div>" : "") + '<div id="waqr"></div></section>' +
+      googleHtml(j) +
+      '<section class="card"><h3>Appareils (appli Android)</h3><p class="meta">SMS, appels manqués et notifications envoyés par le téléphone. Installation : dossier android/ du dépôt.</p><div id="dlist"></div><form id="df" class="row"><div><label>Nouvel appareil</label><input name="nom" placeholder="ex. Mon téléphone" required></div><div style="align-self:end"><button class="p">Créer une clé</button></div></form><div id="dnew"></div></section>';
+    $$("[data-cgroup]").forEach((s) => s.onchange = async () => { await api("PUT", "comm-canaux/" + s.dataset.cgroup, { groupe_id: s.value ? Number(s.value) : null }); toast("Enregistré"); });
+    const wl = $('[data-a="walink"]');
+    if (wl) wl.onclick = waLink;
+    const ws = $('[data-a="wasync"]');
+    if (ws) ws.onclick = () => busy(ws, async () => { toast("Synchro en cours (jusqu'à 2 min)…"); const x = await api("POST", "comm-synchro/whatsapp"); toast("WhatsApp : " + x.accepted + " nouveau(x) message(s) gardé(s)"); canauxPage(); });
+    const gs = $('[data-a="gmsync"]'), gcs = $('[data-a="gcsync"]'), go = $('[data-a="gmoff"]');
+    if (gs) gs.onclick = () => busy(gs, async () => { toast("Synchro Gmail…"); const x = await api("POST", "comm-synchro/gmail"); toast("Gmail : " + x.accepted + " nouveau(x) mail(s) gardé(s)"); canauxPage(); });
+    if (gcs) gcs.onclick = () => busy(gcs, async () => { toast("Synchro des contacts…"); const x = await api("POST", "comm-synchro/contacts"); toast("Contacts : " + (x.contacts || 0) + " lu(s), " + (x.merged || 0) + " fiche(s) fusionnée(s)"); canauxPage(); });
+    if (go) go.onclick = async () => { if (!confirm("Déconnecter Google ? Le jeton est oublié ; les mails déjà gardés restent.")) return; await api("DELETE", "comm-lien/gmail"); toast("Google déconnecté"); canauxPage(); };
+    const un = $('[data-a="waunlink"]');
+    if (un) un.onclick = async () => { if (!confirm("Délier WhatsApp ? La session est oubliée ; il faudra scanner un nouveau QR code.")) return; await api("DELETE", "comm-lien/whatsapp"); toast("Délié"); canauxPage(); };
     $("#df").onsubmit = async (e) => {
       e.preventDefault();
       const x = await api("POST", "comm-appareils", { nom: e.target.nom.value });
@@ -155,58 +352,7 @@ function commClient(qrMatrix) {
       };
       loadDevices();
     };
-    loadAlertes(); loadReplies(); loadChats(); loadContacts(); loadDevices();
-  }
-
-  const pager = (j, key, fn) => j.total > j.par_page ? '<div class="acts"><button type="button" data-pg="-1"' + (j.page <= 1 ? " disabled" : "") + '>‹</button><span class="meta">page ' + j.page + " / " + Math.ceil(j.total / j.par_page) + '</span><button type="button" data-pg="1"' + (j.page * j.par_page >= j.total ? " disabled" : "") + ">›</button></div>" : "";
-  function wire(el, reload) {
-    $$("[data-follow]", el).forEach((cb) => cb.onchange = async () => {
-      const [kind, id] = cb.dataset.follow.split(":");
-      await api("PUT", (kind === "contacts" ? "comm-contacts/" : "comm-chats/") + id, { suivi: cb.checked });
-      toast(cb.checked ? "Suivi" : "N'est plus suivi"); reload();
-    });
-    $$("[data-edit]", el).forEach((b) => b.onclick = () => { const f = b.closest(".crow").querySelector("form"); f.hidden = !f.hidden; });
-    // Fusion : premier clic = contact à garder, second clic = contact à absorber.
-    $$("[data-merge]", el).forEach((b) => b.onclick = async () => {
-      if (!cs.merge) { cs.merge = { id: b.dataset.merge, name: b.dataset.name }; toast("Garder « " + cs.merge.name + " » : clique ⇄ sur le contact à absorber"); return; }
-      const keep = cs.merge; cs.merge = null;
-      if (keep.id === b.dataset.merge) return;
-      if (!confirm("Fusionner : garder « " + keep.name + " » et lui rattacher les identités et messages de « " + b.dataset.name + " » ?")) return;
-      await api("POST", "comm-fusion", { garder: Number(keep.id), absorber: Number(b.dataset.merge) }); toast("Contacts fusionnés"); reload();
-    });
-    $$("form.cf", el).forEach((f) => f.onsubmit = async (e) => {
-      e.preventDefault();
-      const o = { consigne: f.consigne.value, priorite: f.priorite.value, projet_id: f.projet_id.value ? Number(f.projet_id.value) : null, groupe_id: f.groupe_id.value ? Number(f.groupe_id.value) : null };
-      if (f.nom) o.nom = f.nom.value;
-      await api("PUT", (f.dataset.kind === "contacts" ? "comm-contacts/" : "comm-chats/") + f.dataset.id, o);
-      toast("Enregistré"); reload();
-    });
-  }
-  async function loadChats() {
-    const p = new URLSearchParams({ page: cs.chatsPage, q: $("#cq").value, canal: $("#ccanal").value, suivi: $("#csuivi").value });
-    const j = await api("GET", "comm-chats?" + p), el = $("#clist");
-    el.innerHTML = (j.chats.map((x) => row(x, "chats", esc(CH[x.channel] || x.channel) + " · " + esc(x.kind) + (x.members ? " · " + x.members + " membres" : "") + " · " + (x.last_message_at ? esc(when(x.last_message_at)) : "—") + (x.n_messages ? " · " + x.n_messages + " msg" : ""))).join("") || '<p class="empty">Aucune conversation découverte pour l\'instant.</p>') + pager(j);
-    $$("[data-pg]", el).forEach((b) => b.onclick = () => { cs.chatsPage += Number(b.dataset.pg); loadChats(); });
-    wire(el, loadChats);
-  }
-  async function loadContacts() {
-    const p = new URLSearchParams({ page: cs.contactsPage, q: $("#kq").value, suivi: $("#ksuivi").value });
-    const j = await api("GET", "comm-contacts?" + p), el = $("#klist");
-    el.innerHTML = (j.contacts.map((x) => row(x, "contacts", (x.identites || []).map((i) => esc((CH[i.channel] || i.channel) + " " + i.address)).join(", ") + (x.dernier_message ? " · " + esc(when(x.dernier_message)) : ""))).join("") || '<p class="empty">Aucun contact.</p>') + pager(j);
-    $$("[data-pg]", el).forEach((b) => b.onclick = () => { cs.contactsPage += Number(b.dataset.pg); loadContacts(); });
-    wire(el, loadContacts);
-  }
-  async function loadAlertes() {
-    const j = await api("GET", "comm-alertes?statut=" + cs.alertes), el = $("#alist");
-    el.innerHTML = j.alertes.map((a) => '<div style="border-top:1px solid var(--bd);padding:8px 0"><div style="display:flex;gap:8px;align-items:center"><span class="badge">' + esc(a.level === "alerte" ? a.priority : a.level === "a_ranger" ? (a.memory_id ? "rangé" : "non rangé") : "échec") + "</span><b style=\"flex:1\">" + esc((CH[a.channel] || "") + " · " + (a.conversation || "")) + '</b><span class="meta">' + esc(when(a.created_at)) + "</span>" +
-      (a.handled_at ? "" : '<button type="button" data-done="' + a.id + '">Traité</button>') + "</div><div>" + esc(a.summary) + '</div><div class="meta">' + esc(a.reason) + (a.event_date ? " · proposition : " + esc(a.event_title || "") + " le " + esc(a.event_date) + (a.event_time ? " " + esc(a.event_time) : "") : "") + (a.projet ? " · projet " + esc(a.projet) : "") + "</div>" +
-      (a.message ? '<div class="meta" style="white-space:pre-wrap">« ' + esc(a.auteur || "") + " : " + esc(a.message) + " »</div>" : "") + "</div>").join("") || '<p class="empty">Aucune alerte.</p>';
-    $$("[data-done]", el).forEach((b) => b.onclick = async () => { await api("PUT", "comm-alertes/" + b.dataset.done, { traitee: true }); toast("Traitée"); loadAlertes(); loadReplies(); });
-  }
-  async function loadReplies() {
-    const j = await api("GET", "comm-attentes"), el = $("#rlist");
-    el.innerHTML = j.attentes.map((x) => '<div style="border-top:1px solid var(--bd);padding:8px 0"><div style="display:flex;gap:8px;align-items:center"><b style="flex:1">' + esc((CH[x.channel] || x.channel) + " · " + (x.conversation || "") + (x.auteur && x.auteur !== x.conversation ? " · " + x.auteur : "")) + '</b><span class="meta">' + esc(when(x.sent_at)) + '</span><button type="button" data-rep="' + x.id + '">Répondu</button></div><div class="meta" style="white-space:pre-wrap">« ' + esc(x.message) + " »</div></div>").join("") || '<p class="empty">Aucune réponse en attente.</p>';
-    $$("[data-rep]", el).forEach((b) => b.onclick = async () => { await api("PUT", "comm-attentes/" + b.dataset.rep, { repondu: true }); toast("Retiré"); loadReplies(); });
+    loadDevices();
   }
   async function loadDevices() {
     const j = await api("GET", "comm-appareils"), el = $("#dlist");

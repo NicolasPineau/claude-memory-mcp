@@ -1,5 +1,6 @@
 import { jsonOk, now } from "../util.js";
-import { commSettings, saveCommSettings, validateCommSettings } from "../comm/settings.js";
+import { SETTINGS_META, commSettings, saveCommSettings, validateCommSettings } from "../comm/settings.js";
+import { MODELS, capCost, usdToEur } from "../comm/money.js";
 import { PRIORITIES } from "../comm/store.js";
 import { addUsage, usageOf } from "../comm/usage.js";
 import { collectWhatsApp, getAccount, relayStub, setAccount } from "../comm/collect.js";
@@ -10,8 +11,11 @@ import { pendingRepliesSql, replyCutoff } from "../comm/analyze.js";
 import { healthLines } from "../comm/briefing.js";
 import { handleAlerts } from "../comm/notify.js";
 import { generateKey, sha256hex } from "../auth/keys.js";
-import { MODES, mergeContacts, syncChatGroups } from "../comm/fiches.js";
-import { refreshNames } from "../comm/identity.js";
+import { MODES } from "../comm/fiches.js";
+import { addFicheToGoogle, contactsState, linkWithGoogle, splitWithGoogle, syncContacts } from "../google/people.js";
+import { TOP, ficheDetail, listFiches, searchIdentities, updateFiche } from "../comm/fiche-view.js";
+import { activitySince, decidePair, deleteContacts, historyList, inactiveContacts, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../google/cleanup.js";
+import { flooders, unsubscribe } from "../comm/unsubscribe.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
 // Appelé par adminApi (src/admin/api.js) ; les écritures sont déjà filtrées (origine, quota) par src/admin/index.js.
@@ -24,7 +28,6 @@ async function body(request) {
   try { return await request.json(); } catch { return fail(400, "JSON invalide."); }
 }
 
-const like = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
 const PAGE = 50;
 
 // Champs communs d'une conversation ou d'un contact suivi : { suivi, consigne, priorite, projet_id, groupe_id }.
@@ -57,13 +60,6 @@ async function followFields(db, b) {
   return f;
 }
 
-async function update(db, table, id, f) {
-  if (!Object.keys(f).length) return;
-  f.updated_at = now();
-  const r = await db.prepare(`UPDATE ${table} SET ${Object.keys(f).map((c) => c + " = ?").join(", ")} WHERE id = ?`).bind(...Object.values(f), id).run();
-  if (!r.meta.changes) fail(404, "Élément introuvable.");
-}
-
 export async function commApi(request, db, path, url, env, quota = null) {
   const m = request.method, [res, id] = path, q = url.searchParams;
   const page = Math.max(1, parseInt(q.get("page")) || 1);
@@ -81,6 +77,8 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const d1 = Object.fromEntries((quota?.rows || []).filter((r) => r.metric.startsWith("d1_")).map((r) => [r.metric, { valeur: r.value, limite: r.limit }]));
     return jsonOk({ canaux, whatsapp, gmail_configure: gmailConfigured(env), relais_configure: !!relay, cle_api: !!env.ANTHROPIC_API_KEY, ntfy: !!env.NTFY_TOPIC,
       pannes: await healthLines(db, env), appareils_actifs: (await db.prepare("SELECT COUNT(*) n FROM comm_devices WHERE revoked_at IS NULL").first()).n, compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
+      meta: SETTINGS_META.filter((x) => !x.hidden), modeles: MODELS, cout_plafond: capCost(reglages), taux: { valeur: usdToEur(reglages), date: reglages.comm_taux_date || null },
+      contacts_google: await contactsState(db),
       contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE mode = 'toujours'").first()).n,
       alertes_ouvertes: (await db.prepare("SELECT COUNT(*) n FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").first()).n });
   }
@@ -99,48 +97,37 @@ export async function commApi(request, db, path, url, env, quota = null) {
     return jsonOk({ ok: true });
   }
 
-  if (res === "comm-chats" && !id && m === "GET") {
-    const where = ["1"], params = [];
-    if (q.get("q")) { where.push("c.name LIKE ? ESCAPE '\\'"); params.push(like(q.get("q"))); }
-    if (q.get("canal")) { where.push("c.channel = ?"); params.push(q.get("canal")); }
-    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push(q.get("suivi") === "1" ? "c.mode = 'toujours'" : "c.mode <> 'toujours'"); }
-    const w = where.join(" AND ");
-    const total = (await db.prepare(`SELECT COUNT(*) n FROM comm_chats c WHERE ${w}`).bind(...params).first()).n;
-    const chats = (await db.prepare(`SELECT c.id, c.channel, c.source_id, c.name, c.kind, c.members, c.mode, (c.mode = 'toujours') AS followed, c.instruction, c.priority, c.project_id, c.group_id, c.last_message_at, c.last_analyzed_at,
-      (SELECT COUNT(*) FROM comm_messages x WHERE x.chat_id = c.id) AS n_messages
-      FROM comm_chats c WHERE ${w} ORDER BY c.mode = 'toujours' DESC, COALESCE(c.last_message_at, '') DESC, c.id DESC LIMIT ? OFFSET ?`).bind(...params, PAGE, (page - 1) * PAGE).all()).results;
-    return jsonOk({ chats, total, page, par_page: PAGE });
+  // Fiches (personnes tous canaux, groupes WhatsApp) : les 30 plus actives sur 30 jours, puis « Voir les N autres ».
+  if (res === "comm-fiches" && !id && m === "GET") {
+    const tout = q.get("tout") === "1";
+    const r = await listFiches(db, { q: q.get("q") || "", canal: q.get("canal") || "", limit: tout ? 500 : TOP, offset: Math.max(0, Number(q.get("offset")) || 0) });
+    if (r.error) fail(400, r.error);
+    return jsonOk({ ...r, autres: Math.max(0, r.total - r.fiches.length) });
   }
-  if (res === "comm-chats" && id && m === "PUT") {
-    await update(db, "comm_chats", Number(id), await followFields(db, await body(request)));
+  if (res === "comm-fiches" && id && m === "GET") {
+    const f = await ficheDetail(db, id);
+    if (!f) fail(404, "Fiche introuvable.");
+    return jsonOk({ fiche: f });
+  }
+  if (res === "comm-fiches" && id && m === "PUT") {
+    const r = await updateFiche(db, id, await body(request));
+    if (r.error) fail(r.status, r.error);
     return jsonOk({ ok: true });
   }
-
-  if (res === "comm-contacts" && !id && m === "GET") {
-    const where = ["1"], params = [];
-    if (q.get("q")) {
-      where.push("(c.name LIKE ?1 ESCAPE '\\' OR EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND (i.address LIKE ?1 ESCAPE '\\' OR i.label LIKE ?1 ESCAPE '\\')))");
-      params.push(like(q.get("q")));
-    }
-    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push(q.get("suivi") === "1" ? "c.mode = 'toujours'" : "c.mode <> 'toujours'"); }
-    const w = where.join(" AND ");
-    const total = (await db.prepare(`SELECT COUNT(*) n FROM comm_contacts c WHERE ${w}`).bind(...params).first()).n;
-    const contacts = (await db.prepare(`SELECT c.*, (c.mode = 'toujours') AS followed, (SELECT MAX(x.sent_at) FROM comm_messages x WHERE x.contact_id = c.id) AS dernier_message
-      FROM comm_contacts c WHERE ${w} ORDER BY c.mode = 'toujours' DESC, c.updated_at DESC, c.id DESC LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`).bind(...params).all()).results;
-    if (contacts.length) {
-      const ids = contacts.map((c) => c.id);
-      const idents = (await db.prepare(`SELECT id, contact_id, channel, address, label FROM comm_identities WHERE contact_id IN (${ids.join(",")}) ORDER BY channel, address`).all()).results;
-      for (const c of contacts) c.identites = idents.filter((i) => i.contact_id === c.id);
-    }
-    return jsonOk({ contacts, total, page, par_page: PAGE });
+  // Lier / séparer une identité (avec le carnet Google), ajouter une fiche à Google, chercher une identité à lier.
+  if (res === "comm-identites" && !id && m === "GET") return jsonOk({ identites: await searchIdentities(db, q.get("q") || "", { exclude: Number(q.get("sauf")) || 0 }) });
+  if (res === "comm-lier" && id && m === "POST") {
+    const r = await linkWithGoogle(db, env, Number(id), Number((await body(request)).identite));
+    if (r.error) fail(404, r.error);
+    return jsonOk({ ok: true, fusion: r.merged, google: r.google || null });
   }
-  if (res === "comm-contacts" && id && m === "PUT") {
-    const b = await body(request), f = await followFields(db, b);
-    if (b.nom != null) f.memory_name = String(b.nom).trim().slice(0, 200); // vide : nom Google, puis nom vu
-    await update(db, "comm_contacts", Number(id), f);
-    await syncChatGroups(db, [Number(id)]);
-    await refreshNames(db, [Number(id)]);
-    return jsonOk({ ok: true });
+  if (res === "comm-separer" && id && m === "POST") {
+    const r = await splitWithGoogle(db, env, Number(id));
+    if (r.error) fail(409, r.error);
+    return jsonOk({ ok: true, fiche: "p" + r.contactId });
+  }
+  if (res === "comm-google-ajout" && id && m === "POST") {
+    try { return jsonOk({ ok: true, ...(await addFicheToGoogle(db, env, Number(id))) }); } catch (e) { fail(502, e.message); }
   }
 
   if (res === "comm-alertes" && !id && m === "GET") {
@@ -228,13 +215,29 @@ export async function commApi(request, db, path, url, env, quota = null) {
     if (!r.meta.changes) fail(404, "Appareil introuvable ou déjà révoqué.");
     return jsonOk({ ok: true });
   }
-  // Fusion de deux contacts (une même personne vue sur deux canaux) : identités et messages rattachés à `garder`.
-  if (res === "comm-fusion" && !id && m === "POST") {
-    const b = await body(request), keepId = Number(b.garder), dropId = Number(b.absorber);
-    if (!Number.isInteger(keepId) || !Number.isInteger(dropId) || keepId === dropId) fail(400, "Choisis deux contacts différents (garder, absorber).");
-    if (!(await mergeContacts(db, keepId, dropId))) fail(404, "Contact introuvable.");
-    return jsonOk({ ok: true });
+  // Contacts Google : synchro manuelle (sinon une fois par heure avec le cron).
+  if (res === "comm-synchro" && id === "contacts" && m === "POST") {
+    const r = await syncContacts(db, env, { force: true });
+    if (r.status !== "ok" && r.status !== "resynchro") fail(r.status === "ignore" ? 409 : 502, `Synchro impossible : ${r.error || r.reason}.`);
+    return jsonOk({ ok: true, ...r });
   }
+  // Ménage du carnet Google (src/google/cleanup.js). Les écritures passent par Google : erreur Google → 502.
+  if (res === "comm-menage") {
+    const g = async (fn) => { try { return await fn(); } catch (e) { return fail(e instanceof CommApiError ? e.status : 502, e.message); } };
+    if (!id && m === "GET") return jsonOk({ indicateurs: await indicators(db), historique: await historyList(db), etat: await contactsState(db) });
+    if (id === "surs" && m === "POST") return jsonOk({ ok: true, ...(await g(() => mergeSure(db, env))) });
+    if (id === "douteux" && m === "GET") return jsonOk(await nextDoubtful(db));
+    if (id === "decision" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, ...(await g(() => decidePair(db, env, String(b.a), String(b.b), b.decision, b.nom))) }); }
+    if (id === "inactifs" && m === "GET") return jsonOk({ contacts: await inactiveContacts(db), depuis: await activitySince(db) });
+    if (id === "supprimer" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, ...(await g(() => deleteContacts(db, env, (b.contacts || []).map(String)))) }); }
+    if (id === "garder" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, n: await markKeep(db, (b.contacts || []).map(String), b.garder !== false) }); }
+    if (id === "sans-nom" && m === "GET") return jsonOk({ contacts: await namelessContacts(db) });
+    if (id === "nom" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, historique: await g(() => nameContact(db, env, String(b.contact), b.nom)) }); }
+    if (id === "annuler" && m === "POST") { const b = await body(request); return jsonOk(await g(() => undo(db, env, Number(b.id)))); }
+  }
+  // Expéditeurs qui inondent la boîte ; désinscription en un clic si l'expéditeur le permet, sinon le lien.
+  if (res === "comm-expediteurs" && !id && m === "GET") return jsonOk({ expediteurs: await flooders(db) });
+  if (res === "comm-expediteurs" && id === "desinscrire" && m === "POST") return jsonOk(await unsubscribe(db, (await body(request)).expediteur));
   if (res === "comm-synchro" && id === "whatsapp" && m === "POST") {
     if (await containerBlocked(db)) fail(429, "Plafond de minutes de container atteint aujourd'hui (réglable).");
     const r = await collectWhatsApp(db, env);

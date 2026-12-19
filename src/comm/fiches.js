@@ -113,7 +113,8 @@ export async function splitIdentity(db, identityId, seenName = "") {
   if (total <= s.all.length) return { error: "C'est la seule identité de la fiche : rien à séparer." };
   const src = await db.prepare("SELECT group_id FROM comm_contacts WHERE id = ?").bind(from).first();
   const ts = now();
-  const r = await db.prepare("INSERT INTO comm_contacts(name, seen_name, group_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").bind(seenName || s.identity.address, seenName, src.group_id, ts, ts).run();
+  const seen = seenName || s.all.map((i) => i.label).find(Boolean) || "";
+  const r = await db.prepare("INSERT INTO comm_contacts(name, seen_name, group_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").bind(seen || s.identity.address, seen, src.group_id, ts, ts).run();
   const id = r.meta.last_row_id;
   await moveIdentities(db, s.all, from, id);
   await syncChatGroups(db, [id]);
