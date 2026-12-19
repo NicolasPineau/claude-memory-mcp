@@ -16,6 +16,9 @@ const SEP = "\u001f";
 // Groupe d'un message pour les droits : celui de la conversation si elle est suivie, sinon celui du contact auteur.
 export const MSG_GROUP = "(CASE WHEN ch.followed = 1 THEN ch.group_id ELSE COALESCE(co.group_id, ch.group_id) END)";
 
+// Canal d'une identité : SMS et appels partagent le numéro de téléphone (« tel »), pour un seul contact par personne.
+export const idChannel = (channel) => (channel === "sms" || channel === "call" ? "tel" : channel);
+
 const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 // Contrôle et nettoie un message normalisé. Renvoie { msg } ou { error }.
@@ -113,7 +116,7 @@ export async function identities(db, create, lookOnly, groupOf) {
   if (missing.length) {
     const ts = now();
     await batched(db, missing.flatMap(([c, a, n]) => [
-      db.prepare("INSERT INTO comm_contacts(name, group_id, created_at, updated_at) VALUES (?,?,?,?)").bind(n || a, groupOf(c), ts, ts),
+      db.prepare("INSERT INTO comm_contacts(name, group_id, created_at, updated_at) VALUES (?,?,?,?)").bind(n || a, groupOf(c === "tel" ? "sms" : c), ts, ts),
       db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address) VALUES (last_insert_rowid(), ?, ?)").bind(c, a),
     ]), 50);
     rows = await selectIn(db, IDENTITY_SQL, keys);
@@ -128,9 +131,9 @@ export async function ingest(db, messages, { chats = [] } = {}) {
   const allChats = [...chats.map((c) => ({ ...c, last: c.last_message_at || null })), ...messages.map((m) => ({ channel: m.channel, ...m.chat, last: m.sent_at }))];
   if (!allChats.length) return { accepted: 0, duplicates: 0, ignored: 0, last: null };
   const chatRows = await upsertChats(db, allChats, groupOf);
-  const authors = messages.filter((m) => !m.from_me && m.author.address).map((m) => [m.channel, m.author.address, m.author.name]);
+  const authors = messages.filter((m) => !m.from_me && m.author.address).map((m) => [idChannel(m.channel), m.author.address, m.author.name]);
   // Conversation privée : la personne en face a pour adresse l'identifiant de la conversation.
-  const counterparts = messages.filter((m) => m.from_me && m.chat.kind === "prive").map((m) => m.channel + SEP + m.chat.source_id);
+  const counterparts = messages.filter((m) => m.from_me && m.chat.kind === "prive").map((m) => idChannel(m.channel) + SEP + m.chat.source_id);
   const ids = await identities(db, authors, counterparts, groupOf);
   const fromMeChats = [...new Set(messages.filter((m) => m.from_me).map((m) => chatRows.get(m.channel + SEP + m.chat.source_id)?.id).filter(Boolean))];
   const withMessages = new Set(fromMeChats.length ? (await selectIn(db, "SELECT DISTINCT chat_id FROM comm_messages WHERE chat_id IN (?)", fromMeChats)).map((r) => r.chat_id) : []);
@@ -140,9 +143,9 @@ export async function ingest(db, messages, { chats = [] } = {}) {
   for (const m of messages) {
     if (!last || m.sent_at > last) last = m.sent_at;
     const chat = chatRows.get(m.channel + SEP + m.chat.source_id);
-    const author = m.from_me ? null : ids.get(m.channel + SEP + m.author.address);
+    const author = m.from_me ? null : ids.get(idChannel(m.channel) + SEP + m.author.address);
     const followed = chat.followed === 1 || author?.followed === 1 ||
-      (m.from_me && (withMessages.has(chat.id) || (m.chat.kind === "prive" && ids.get(m.channel + SEP + m.chat.source_id)?.followed === 1)));
+      (m.from_me && (withMessages.has(chat.id) || (m.chat.kind === "prive" && ids.get(idChannel(m.channel) + SEP + m.chat.source_id)?.followed === 1)));
     if (!followed) { ignored++; continue; }
     keep.push({ m, chat, author });
   }

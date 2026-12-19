@@ -6,6 +6,7 @@ import { collectWhatsApp, getAccount, relayStub, setAccount } from "../comm/coll
 import { budgetState } from "../comm/claude.js";
 import { containerBlocked } from "../comm/guard.js";
 import { gmailConfigured, syncGmail } from "../comm/gmail.js";
+import { generateKey, sha256hex } from "../auth/keys.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
 // Appelé par adminApi (src/admin/api.js) ; les écritures sont déjà filtrées (origine, quota) par src/admin/index.js.
@@ -176,6 +177,25 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const r = await syncGmail(db, env);
     if (r.status !== "ok") fail(r.status === "ignore" ? 409 : 502, `Synchro impossible : ${r.error || r.reason}.`);
     return jsonOk({ ok: true, ...r });
+  }
+  // Appareils (appli Android) : la clé n'est affichée qu'une fois, en texte et en QR code ; seul son hash est stocké.
+  if (res === "comm-appareils" && !id && m === "GET") {
+    const appareils = (await db.prepare("SELECT id, name, created_at, last_seen_at, revoked_at FROM comm_devices ORDER BY revoked_at IS NOT NULL, created_at DESC").all()).results;
+    const limit = new Date(Date.now() - 86400_000).toISOString();
+    for (const a of appareils) a.muet = !a.revoked_at && (!a.last_seen_at || a.last_seen_at < limit);
+    return jsonOk({ appareils });
+  }
+  if (res === "comm-appareils" && !id && m === "POST") {
+    const nom = String((await body(request)).nom || "").trim().slice(0, 100);
+    if (!nom) fail(400, "Le nom est obligatoire.");
+    const key = generateKey();
+    const r = await db.prepare("INSERT INTO comm_devices(name, key_hash, created_at) VALUES (?, ?, ?)").bind(nom, await sha256hex(key), now()).run();
+    return jsonOk({ ok: true, id: r.meta.last_row_id, cle: key, url: url.origin, qr: JSON.stringify({ url: url.origin, key }) });
+  }
+  if (res === "comm-appareils" && id && m === "DELETE") {
+    const r = await db.prepare("UPDATE comm_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), Number(id)).run();
+    if (!r.meta.changes) fail(404, "Appareil introuvable ou déjà révoqué.");
+    return jsonOk({ ok: true });
   }
   // Fusion de deux contacts (une même personne vue sur deux canaux) : identités et messages rattachés à `garder`.
   if (res === "comm-fusion" && !id && m === "POST") {

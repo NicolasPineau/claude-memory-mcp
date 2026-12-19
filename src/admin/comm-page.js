@@ -7,7 +7,7 @@ export const COMM_NAV = `<button type="button" id="ncanaux" data-v="canaux"><svg
 
 /* eslint-disable no-undef */
 function commClient(qrMatrix) {
-  const CH = { whatsapp: "WhatsApp", gmail: "Gmail", outlook: "Outlook (notifications)", sms: "SMS", call: "Appels manqués", notification: "Notifications Android", telegram: "Telegram", signal: "Signal" };
+  const CH = { tel: "Téléphone", whatsapp: "WhatsApp", gmail: "Gmail", outlook: "Outlook (notifications)", sms: "SMS", call: "Appels manqués", notification: "Notifications Android", telegram: "Telegram", signal: "Signal" };
   const ST = { connecte: "connecté", deconnecte: "déconnecté", expire: "session expirée", erreur: "erreur" };
   const PRI = ["critique", "important", "normal"];
   const cs = { chatsPage: 1, contactsPage: 1, alertes: "ouvertes", poll: null };
@@ -69,8 +69,9 @@ function commClient(qrMatrix) {
       '<h3>WhatsApp</h3><p class="meta">' + (wa.linked ? "Lié." : "Non lié.") + (wa.pending ? " Un lot attend d'être stocké." : "") + (wa.erreur ? " " + esc(wa.erreur) : "") + "</p>" +
       '<div class="acts"><button type="button" class="p" data-a="walink">' + (wa.linked ? "Relier" : "Lier") + ' (QR code)</button><button type="button" data-a="wasync">Synchroniser maintenant</button>' + (wa.linked ? '<button type="button" class="d" data-a="waunlink">Délier</button>' : "") + "</div><div id=\"waqr\"></div></section>" +
       gmailHtml(j) +
-      '<section class="card"><div class="tb"><h3>Conversations</h3><span class="sp"></span><input id="cq" type="search" placeholder="Rechercher…"><select id="ccanal"><option value="">Tous canaux</option>' + Object.keys(CH).map((k) => '<option value="' + k + '">' + CH[k] + "</option>").join("") + '</select><select id="csuivi"><option value="">Toutes</option><option value="1">Suivies</option><option value="0">Non suivies</option></select></div><div id="clist"></div></section>' +
+      '<section class="card"><div class="tb"><h3>Conversations</h3><span class="sp"></span><input id="cq" type="search" placeholder="Rechercher…"><select id="ccanal"><option value="">Tous canaux</option>' + Object.keys(CH).filter((k) => k !== "tel").map((k) => '<option value="' + k + '">' + CH[k] + "</option>").join("") + '</select><select id="csuivi"><option value="">Toutes</option><option value="1">Suivies</option><option value="0">Non suivies</option></select></div><div id="clist"></div></section>' +
       '<section class="card"><div class="tb"><h3>Contacts</h3><span class="sp"></span><input id="kq" type="search" placeholder="Nom, numéro, adresse…"><select id="ksuivi"><option value="">Tous</option><option value="1">Suivis</option><option value="0">Non suivis</option></select></div><p class="meta">Une personne suivie l\'est partout : ses messages privés et ses messages dans tous les groupes.</p><div id="klist"></div></section>' +
+      '<section class="card"><h3>Appareils (appli Android)</h3><p class="meta">SMS, appels manqués et notifications (dont Outlook) envoyés par le téléphone. Installation : dossier android/ du dépôt.</p><div id="dlist"></div><form id="df" class="row"><div><label>Nouvel appareil</label><input name="nom" placeholder="ex. Téléphone de Nicolas" required></div><div style="align-self:end"><button class="p">Créer une clé</button></div></form><div id="dnew"></div></section>' +
       '<section class="card"><div class="tb"><h3>Alertes</h3><span class="sp"></span><select id="astat"><option value="ouvertes">Ouvertes</option><option value="traitees">Traitées</option><option value="toutes">Toutes</option></select></div><div id="alist"></div></section>' +
       '<section class="card"><h2>Réglages du module</h2><form id="crf"><div class="row">' +
       [["comm_freq_critique", "Analyse Critique (min)", "number"], ["comm_freq_important", "Analyse Important (min)", "number"], ["comm_heure_normal", "Analyse Normal (heure de Paris)", "time"]].map(fld).join("") + '</div><div class="row">' +
@@ -103,7 +104,14 @@ function commClient(qrMatrix) {
     $("#kq").oninput = deb(() => { cs.contactsPage = 1; loadContacts(); });
     $("#ksuivi").onchange = () => { cs.contactsPage = 1; loadContacts(); };
     $("#astat").onchange = () => { cs.alertes = $("#astat").value; loadAlertes(); };
-    loadChats(); loadContacts(); loadAlertes();
+    $("#df").onsubmit = async (e) => {
+      e.preventDefault();
+      const x = await api("POST", "comm-appareils", { nom: e.target.nom.value });
+      e.target.reset();
+      $("#dnew").innerHTML = '<p><b>Clé créée, affichée une seule fois.</b> Dans l\'appli : « Scanner le QR code », ou saisir l\'adresse ' + esc(x.url) + " et la clé :</p><input readonly value=\"" + esc(x.cle) + '" onclick="this.select()">' + qrSvg(x.qr);
+      loadDevices();
+    };
+    loadChats(); loadContacts(); loadAlertes(); loadDevices();
   }
 
   const pager = (j, key, fn) => j.total > j.par_page ? '<div class="acts"><button type="button" data-pg="-1"' + (j.page <= 1 ? " disabled" : "") + '>‹</button><span class="meta">page ' + j.page + " / " + Math.ceil(j.total / j.par_page) + '</span><button type="button" data-pg="1"' + (j.page * j.par_page >= j.total ? " disabled" : "") + ">›</button></div>" : "";
@@ -150,6 +158,11 @@ function commClient(qrMatrix) {
       (a.handled_at ? "" : '<button type="button" data-done="' + a.id + '">Traité</button>') + "</div><div>" + esc(a.summary) + '</div><div class="meta">' + esc(a.reason) + (a.event_date ? " · proposition : " + esc(a.event_title || "") + " le " + esc(a.event_date) + (a.event_time ? " " + esc(a.event_time) : "") : "") + (a.projet ? " · projet " + esc(a.projet) : "") + "</div>" +
       (a.message ? '<div class="meta" style="white-space:pre-wrap">« ' + esc(a.auteur || "") + " : " + esc(a.message) + " »</div>" : "") + "</div>").join("") || '<p class="empty">Aucune alerte.</p>';
     $$("[data-done]", el).forEach((b) => b.onclick = async () => { await api("PUT", "comm-alertes/" + b.dataset.done, { traitee: true }); toast("Traitée"); loadAlertes(); });
+  }
+  async function loadDevices() {
+    const j = await api("GET", "comm-appareils"), el = $("#dlist");
+    el.innerHTML = j.appareils.map((d) => '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid var(--bd);padding:6px 0"><span style="flex:1">' + (d.muet ? "🔴 " : d.revoked_at ? "" : "🟢 ") + esc(d.name) + '</span><span class="meta">' + (d.revoked_at ? "révoquée" : "dernier envoi : " + esc(when(d.last_seen_at))) + "</span>" + (d.revoked_at ? "" : '<button type="button" class="d" data-revoke="' + d.id + '">Révoquer</button>') + "</div>").join("") || '<p class="empty">Aucun appareil.</p>';
+    $$("[data-revoke]", el).forEach((b) => b.onclick = async () => { if (!confirm("Révoquer cette clé ? L'appli recevra un refus (401).")) return; await api("DELETE", "comm-appareils/" + b.dataset.revoke); toast("Clé révoquée"); loadDevices(); });
   }
   // Liaison : QR code rafraîchi toutes les 3 s, abandon après 2 min.
   async function waLink() {
