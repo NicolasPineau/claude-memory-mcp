@@ -15,6 +15,12 @@ describe("page /admin", () => {
     expect(h).toContain('removeEventListener("keydown",kd)');
   });
 
+  it("script Canaux : substitut local de __name, inséré par le bundler de wrangler (keepNames)", () => {
+    const h = adminPage("test@exemple.fr");
+    expect(h).toContain("(()=>{const __name=(f)=>f;(function commClient(");
+    expect(h).toContain("window.canauxPage = canauxPage");
+  });
+
   it("propose la déconnexion de Cloudflare Access", () => {
     expect(adminPage("test@exemple.fr")).toContain('href="/cdn-cgi/access/logout"');
   });

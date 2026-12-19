@@ -237,4 +237,6 @@ function commClient(qrMatrix) {
 
 // Script inséré dans la page /admin.
 // qrMatrix passe en paramètre : le nom ne dépend pas du renommage fait par le bundler.
-export const COMM_SCRIPT = `(${commClient.toString()})(${qrMatrix.toString()});`;
+// Le bundler de wrangler (keepNames) insère des appels à __name() dans le code des fonctions :
+// sérialisées dans la page, elles planteraient au chargement sans ce substitut local.
+export const COMM_SCRIPT = `(()=>{const __name=(f)=>f;(${commClient.toString()})(${qrMatrix.toString()});})();`;
