@@ -4,6 +4,8 @@ import { fileInfos } from "./file.js";
 import { containerBlocked, purgeOnce } from "./guard.js";
 import { gmailConfigured, syncGmail } from "./gmail.js";
 import { syncContacts } from "../google/people.js";
+import { refreshRate } from "./money.js";
+import { commSettings, setSetting } from "./settings.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
@@ -53,6 +55,7 @@ export async function runComm(db, env, { at = new Date(), relay = relayStub(env)
   };
   if (relay) await step("whatsapp", () => whatsapp(db, env, at, relay, send));
   for (const [name, fn] of Object.entries(adapters)) await step(name, () => fn(db, env, { at, fetchFn, send }));
+  await step("taux", async () => refreshRate(db, await commSettings(db), { at, fetchFn, set: setSetting }));
   await step("analyse", () => runAnalysis(db, env, { at, fetchFn, send }));
   await step("rangement", () => fileInfos(db, { at }));
   await step("alertes", () => sendCommAlerts(db, env, { at, send }));

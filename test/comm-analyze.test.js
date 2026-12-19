@@ -86,13 +86,18 @@ describe("coût et budget", () => {
     await addUsage(env.DB, { cost_microusd: 900_000 }, new Date("2026-12-02T10:00:00Z"));
     await addUsage(env.DB, { cost_microusd: 900_000 }, new Date("2026-12-09T10:00:00Z"));
     await addUsage(env.DB, { cost_microusd: 5_000_000 }, new Date("2026-11-30T10:00:00Z"));
-    const b = await budgetState(env.DB, COMM_DEFAULTS, new Date("2026-12-10T10:00:00Z"));
-    expect(b).toMatchObject({ month: "2026-12", spent: 1.8, budget: 3 });
-    expect(b.estimate).toBeCloseTo(1.8 / 10 * 31);
+    // Montants en euros : taux de la BCE s'il date de moins de 7 jours, sinon taux de repli.
+    const b = await budgetState(env.DB, { ...COMM_DEFAULTS, comm_taux_repli: "0.9" }, new Date("2026-12-10T10:00:00Z"));
+    expect(b).toMatchObject({ month: "2026-12", spent_usd: 1.8, budget: 3, rate: 0.9 });
+    expect(b.spent).toBeCloseTo(1.62);
+    expect(b.estimate).toBeCloseTo(1.62 / 10 * 31);
+    const ecb = await budgetState(env.DB, { ...COMM_DEFAULTS, comm_taux_usd_eur: "0.85", comm_taux_date: "2026-12-09T16:00:00Z" }, new Date("2026-12-10T10:00:00Z"));
+    expect(ecb.rate).toBe(0.85);
   });
 
   it("budget atteint : plus aucun appel, une seule alerte dans le mois ; 80 % : une alerte", async () => {
     await followed("critique", 2);
+    await saveCommSettings(env.DB, { comm_taux_repli: "1" });
     await addUsage(env.DB, { cost_microusd: 3_000_000 }, AT);
     const api = fakeApi(() => ok([])), s = sent();
     expect((await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn, send: s.send })).stopped).toBe("budget");
@@ -102,6 +107,7 @@ describe("coût et budget", () => {
 
     await schema();
     await followed("critique", 2);
+    await saveCommSettings(env.DB, { comm_taux_repli: "1" });
     await addUsage(env.DB, { cost_microusd: 2_500_000 }, AT);
     const s2 = sent();
     await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: fakeApi((b) => ok([])).fetchFn, send: s2.send });
@@ -257,7 +263,7 @@ describe("contenu de tiers dans le prompt", () => {
 describe("budget : jamais ouvert par défaut", () => {
   it("budget à 0 : aucun appel, même le premier ; tarif à 0 : le tarif par défaut est compté", async () => {
     await followed("critique", 1);
-    await saveCommSettings(env.DB, { comm_budget_usd: "0" });
+    await saveCommSettings(env.DB, { comm_budget_eur: "0" });
     const api = fakeApi(() => ok([]));
     expect((await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn })).stopped).toBe("budget");
     expect(api.calls).toHaveLength(0);

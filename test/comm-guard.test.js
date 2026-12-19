@@ -78,12 +78,46 @@ describe("rétention", () => {
 describe("/admin : coût et compteurs", () => {
   it("coût du mois, budget, estimation de fin de mois, compteurs du jour", async () => {
     await addUsage(env.DB, { cost_microusd: 450_000, tokens_in: 1000, tokens_out: 200, container_seconds: 600 });
+    await admin("PUT", "comm-reglages", { comm_taux_repli: "0.9" });
     const r = await admin("GET", "comm");
-    expect(r.budget).toMatchObject({ spent: 0.45, budget: 3 });
-    expect(r.budget.estimate).toBeGreaterThanOrEqual(0.45);
+    expect(r.budget).toMatchObject({ spent_usd: 0.45, budget: 3 });
+    expect(r.budget.spent).toBeCloseTo(0.405);
+    expect(r.budget.estimate).toBeGreaterThanOrEqual(0.405);
+    // Plafond de tokens (300 000) entièrement consommé au tarif de Haiku 5.5 : 0,042 $ par jour.
+    expect(r.cout_plafond.jour).toBeCloseTo(0.042 * 0.9);
+    expect(r.cout_plafond.mois).toBeCloseTo(0.042 * 0.9 * 30);
+    expect(r.meta.find((m) => m.key === "comm_modele").choices).toContain("claude-sonnet-5-5");
+    // Choisir un modèle remplit ses tarifs ; un modèle hors liste est refusé.
+    expect((await admin("PUT", "comm-reglages", { comm_modele: "claude-sonnet-5-5" })).ok).toBe(true);
+    expect((await admin("GET", "comm")).reglages).toMatchObject({ comm_modele: "claude-sonnet-5-5", comm_prix_entree: "2", comm_prix_sortie: "10" });
+    expect((await admin("PUT", "comm-reglages", { comm_modele: "gpt" })).status).toBe(400);
     expect(r.compteurs).toMatchObject({ tokens_in: 1000, tokens_out: 200, container_seconds: 600 });
-    expect((await admin("PUT", "comm-reglages", { comm_budget_usd: "1,5" })).ok).toBe(true);
+    expect((await admin("PUT", "comm-reglages", { comm_budget_eur: "1,5" })).ok).toBe(true);
     expect((await admin("GET", "comm")).budget.budget).toBe(1.5);
-    expect((await admin("PUT", "comm-reglages", { comm_budget_usd: -1 })).status).toBe(400);
+    expect((await admin("PUT", "comm-reglages", { comm_budget_eur: -1 })).status).toBe(400);
+  });
+});
+
+describe("taux de change (BCE)", () => {
+  it("lit le taux du jour, une fois par jour ; échec : le taux précédent reste", async () => {
+    const { parseEcb, refreshRate, usdToEur } = await import("../src/comm/money.js");
+    const { setSetting } = await import("../src/comm/settings.js");
+    const xml = "<gesmes:Envelope><Cube><Cube time='2026-12-18'><Cube currency='USD' rate='1.0870'/><Cube currency='JPY' rate='160'/></Cube></Cube></gesmes:Envelope>";
+    expect(parseEcb(xml)).toEqual({ rate: 0.919963, date: "2026-12-18" });
+    expect(parseEcb("<rien/>")).toBeNull();
+    let calls = 0;
+    const fetchFn = async () => { calls++; return new Response(xml); };
+    const at = new Date("2026-12-19T10:00:00Z");
+    const s = { comm_taux_maj: "" };
+    expect(await refreshRate(env.DB, s, { at, fetchFn, set: setSetting })).toMatchObject({ status: "ok", rate: 0.919963 });
+    const { commSettings } = await import("../src/comm/settings.js");
+    const after = await commSettings(env.DB);
+    expect(usdToEur(after, at)).toBe(0.919963);
+    expect(await refreshRate(env.DB, after, { at, fetchFn, set: setSetting })).toEqual({ status: "attente" });
+    expect(calls).toBe(1);
+    expect(await refreshRate(env.DB, { comm_taux_maj: "" }, { at, fetchFn: async () => { throw new Error("hors ligne"); }, set: setSetting })).toMatchObject({ status: "erreur" });
+    expect((await commSettings(env.DB)).comm_taux_usd_eur).toBe("0.919963");
+    // Taux de plus de 7 jours : repli.
+    expect(usdToEur(after, new Date("2027-01-10T00:00:00Z"))).toBe(0.92);
   });
 });
