@@ -35,14 +35,14 @@ go test ./...                       # sans réseau, bibliothèque WhatsApp simul
 docker build -t memory-relay .      # télécharge whatsmeow, compile avec -tags whatsmeow
 ```
 
-Le dépôt ne contient pas de `go.sum` : le Dockerfile résout `whatsmeow@latest` à chaque build. Pour figer les versions,
-lancer une fois en local (avec Go 1.24 ou plus) :
+Les versions sont figées dans `go.mod` et `go.sum` : le build ne télécharge que ces versions, et vérifie leurs sommes.
+Pour mettre à jour whatsmeow (avec Go 1.26 ou plus), sur une branche :
 
 ```sh
-go get go.mau.fi/whatsmeow@latest github.com/mattn/go-sqlite3@latest && go mod tidy
+go get go.mau.fi/whatsmeow@latest && go mod tidy && go test ./...
 ```
 
-puis committer `go.mod` et `go.sum`, et retirer la ligne `go get … && go mod tidy` du Dockerfile.
+puis committer `go.mod` et `go.sum` dans une PR, relue avant fusion.
 
 ## Essai local
 
