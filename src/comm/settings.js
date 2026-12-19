@@ -12,6 +12,15 @@ export const COMM_DEFAULTS = {
   comm_alerte_debut: "07:00", // plage des alertes Important et Normal (Critique : jour et nuit)
   comm_alerte_fin: "22:00",
   comm_outlook_apercu: "0", // 1 : l'aperçu des notifications Outlook part aussi à l'API Claude (sinon expéditeur et objet seuls)
+  // Facturation (décision du 19/12 : coût quasi nul). Budget mensuel de l'API Claude, en dollars ; tarif du modèle en $ par million
+  // de tokens, pour un prompt de 100 000 tokens au plus (×5 au-delà, mais aucun appel ne le dépasse). Défauts : Claude Haiku 5.5.
+  comm_budget_usd: "3",
+  comm_prix_entree: "0.10",
+  comm_prix_sortie: "0.50",
+  comm_prix_cache_lecture: "0.01",
+  comm_prix_cache_ecriture: "0.125",
+  comm_api_echecs: "0", // échecs de suite (429, 5xx, délai) : alerte au troisième
+  comm_api_suspendue: "0", // 1 après un refus 401/403 de l'API : plus aucun appel jusqu'à réactivation dans /admin
 };
 
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -28,6 +37,12 @@ const RULES = {
   comm_alerte_debut: ["hhmm", 0, 0, "Début des alertes"],
   comm_alerte_fin: ["hhmm", 0, 0, "Fin des alertes"],
   comm_outlook_apercu: ["bool", 0, 0, "Aperçu Outlook"],
+  comm_budget_usd: ["num", 0, 1000, "Budget mensuel de l'API ($)"],
+  comm_prix_entree: ["num", 0, 1000, "Tarif entrée ($/M tokens)"],
+  comm_prix_sortie: ["num", 0, 1000, "Tarif sortie ($/M tokens)"],
+  comm_prix_cache_lecture: ["num", 0, 1000, "Tarif lecture de cache ($/M tokens)"],
+  comm_prix_cache_ecriture: ["num", 0, 1000, "Tarif écriture de cache ($/M tokens)"],
+  comm_api_suspendue: ["bool", 0, 0, "API suspendue"],
 };
 
 export async function commSettings(db) {
@@ -36,6 +51,9 @@ export async function commSettings(db) {
 }
 
 export const settingInt = (s, k) => parseInt(s[k], 10) || 0;
+export const settingNum = (s, k) => Number(s[k]) || 0;
+
+export const setSetting = (db, k, v) => db.prepare("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(v)).run();
 
 // Valide un objet { clé: valeur } ; renvoie { values } (chaînes) ou { error }.
 export function validateCommSettings(b) {
@@ -47,6 +65,10 @@ export function validateCommSettings(b) {
     if (type === "int") {
       const n = Number(v);
       if (!Number.isInteger(n) || n < min || n > max) return { error: `${label} : entier entre ${min} et ${max}.` };
+      values[k] = String(n);
+    } else if (type === "num") {
+      const n = Number(String(v).replace(",", "."));
+      if (!Number.isFinite(n) || n < min || n > max) return { error: `${label} : nombre entre ${min} et ${max}.` };
       values[k] = String(n);
     } else if (type === "hhmm") {
       if (!HHMM.test(String(v))) return { error: `${label} : heure HH:MM.` };

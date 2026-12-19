@@ -6,7 +6,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 
 | Fichier | Rôle |
 |---|---|
-| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/<clé>/mcp` ; `scheduled` (Cron : synchro Google puis alertes) |
+| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/<clé>/mcp` ; `scheduled` (Cron : synchro Google, alertes, puis module Communications aux minutes 00 et 30) |
 | `src/config.js` | Constantes (version, tailles, durées) et `INSTRUCTIONS` envoyées à Claude |
 | `src/util.js` | Utilitaires purs : dates, tags, base64, réponses JSON, comparaison à temps constant |
 | `src/db/schema.js` | Schéma SQL et migrations, appliqués à la première requête (`ensureSchema`) |
@@ -21,6 +21,10 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, lot en attente jusqu'à `ack`) |
 | `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et contacts, stockage des seuls éléments suivis (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |
 | `src/comm/collect.js` | Collecte des canaux (WhatsApp via `CommRelay`), état des comptes (`comm_accounts`) |
+| `src/comm/analyze.js` | Analyse par l'IA : tour par priorité, lots (80 messages, 12 000 caractères, < 100 000 tokens), réponse JSON validée, alertes et réponses attendues, échecs |
+| `src/comm/claude.js` | Appel à l'API Claude (sortie JSON, cache de prompt), coût par réponse, budget mensuel et plafond de tokens |
+| `src/comm/notify.js` | Alertes ntfy des canaux (plage horaire, envoi groupé), alertes système une seule fois, liens `/c/<jeton>` |
+| `src/comm/run.js` | Passage du cron (minutes 00 et 30) : collecte, analyse, alertes ; reprises du relais après échec |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |

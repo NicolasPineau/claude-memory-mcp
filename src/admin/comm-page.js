@@ -40,7 +40,8 @@ function commClient(qrMatrix) {
     const chan = (a) => '<tr><td>' + esc(CH[a.channel] || a.channel) + "</td><td>" + esc(ST[a.status] || a.status) + (a.fail_count ? " · " + a.fail_count + " échec(s)" : "") + "</td><td>" + esc(when(a.last_sync)) + "</td><td>" + a.n_suivies + " / " + a.n_conversations + "</td><td>" + a.n_messages + "</td>" +
       '<td><select data-cgroup="' + a.channel + '">' + groupOpts(a.group_id, "— par défaut —") + "</select></td></tr>" +
       (a.last_error ? '<tr><td></td><td colspan="5" style="color:var(--ko)">' + esc(a.last_error) + "</td></tr>" : "");
-    $("#main").innerHTML = '<section class="card"><h2>Canaux</h2><p class="meta">Aujourd\'hui : ' + Math.round((c.container_seconds || 0) / 60) + " min de container, " + ((c.tokens_in || 0) + (c.tokens_out || 0)).toLocaleString("fr-FR") + " tokens, " + (c.messages || 0) + " message(s) stocké(s), " + (c.alerts || 0) + " alerte(s). " + j.alertes_ouvertes + " alerte(s) ouverte(s), " + j.contacts_suivis + " contact(s) suivi(s).</p>" +
+    $("#main").innerHTML = (r.comm_api_suspendue === "1" ? '<section class="card" style="border-color:var(--ko)"><b>Analyse suspendue</b> : l\'API Claude a refusé la clé (401/403). Vérifie le secret ANTHROPIC_API_KEY, puis <button type="button" data-a="apion">Réactiver</button></section>' : "") +
+      '<section class="card"><h2>Canaux</h2><p class="meta">Aujourd\'hui : ' + Math.round((c.container_seconds || 0) / 60) + " min de container, " + ((c.tokens_in || 0) + (c.tokens_out || 0)).toLocaleString("fr-FR") + " tokens, " + (c.messages || 0) + " message(s) stocké(s), " + (c.alerts || 0) + " alerte(s). " + j.alertes_ouvertes + " alerte(s) ouverte(s), " + j.contacts_suivis + " contact(s) suivi(s).</p>" +
       '<table style="width:100%;font-size:.9rem"><tr class="meta"><td>Canal</td><td>État</td><td>Dernière synchro</td><td>Suivies</td><td>Messages</td><td>Groupe des découvertes</td></tr>' + j.canaux.map(chan).join("") + "</table>" +
       '<h3>WhatsApp</h3><p class="meta">' + (wa.linked ? "Lié." : "Non lié.") + (wa.pending ? " Un lot attend d'être stocké." : "") + (wa.erreur ? " " + esc(wa.erreur) : "") + "</p>" +
       '<div class="acts"><button type="button" class="p" data-a="walink">' + (wa.linked ? "Relier" : "Lier") + ' (QR code)</button><button type="button" data-a="wasync">Synchroniser maintenant</button>' + (wa.linked ? '<button type="button" class="d" data-a="waunlink">Délier</button>' : "") + "</div><div id=\"waqr\"></div></section>" +
@@ -63,6 +64,8 @@ function commClient(qrMatrix) {
     };
     $$("[data-cgroup]").forEach((s) => s.onchange = async () => { await api("PUT", "comm-canaux/" + s.dataset.cgroup, { groupe_id: s.value ? Number(s.value) : null }); toast("Enregistré"); });
     $('[data-a="walink"]').onclick = waLink;
+    const on = $('[data-a="apion"]');
+    if (on) on.onclick = async () => { await api("PUT", "comm-reglages", { comm_api_suspendue: false }); toast("Analyse réactivée"); canauxPage(); };
     $('[data-a="wasync"]').onclick = async () => { toast("Synchro en cours (jusqu'à 2 min)…"); const x = await api("POST", "comm-synchro/whatsapp"); toast("WhatsApp : " + x.accepted + " nouveau(x) message(s), " + x.ignored + " hors suivi"); canauxPage(); };
     const un = $('[data-a="waunlink"]');
     if (un) un.onclick = async () => { if (!confirm("Délier WhatsApp ? La session est oubliée ; il faudra scanner un nouveau QR code.")) return; await api("DELETE", "comm-lien/whatsapp"); toast("Délié"); canauxPage(); };

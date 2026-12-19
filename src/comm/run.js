@@ -1,0 +1,39 @@
+import { sendNtfy } from "../alerts/ntfy.js";
+import { runAnalysis } from "./analyze.js";
+import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
+import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
+
+// ------------------------------------------------------------------ passage du module Communications (cron, minutes 00 et 30)
+// Collecte (chaque canal dans son propre try : un canal en panne n'arrête pas les autres), analyse des conversations dont
+// le tour est venu, envoi des alertes. Appelé par scheduled (src/index.js) après la synchro Google et les alertes de tâches,
+// seulement si aucun seuil de quota n'est atteint.
+export const isCommMinute = (at) => new Date(at).getUTCMinutes() % 30 === 0;
+
+// Reprise après échec du relais : 30 min, puis 2 h, puis une fois par jour.
+export function retryDelayMs(failCount) {
+  if (failCount <= 0) return 0;
+  return failCount === 1 ? 30 * 60_000 : failCount === 2 ? 2 * 3600_000 : 24 * 3600_000;
+}
+
+async function whatsapp(db, env, at, relay, send) {
+  const acc = await getAccount(db, "whatsapp");
+  if (!acc || acc.status === "deconnecte" || acc.status === "expire") return { status: "ignore" };
+  if (acc.status === "erreur" && acc.last_attempt && at.getTime() - Date.parse(acc.last_attempt) < retryDelayMs(acc.fail_count) - 60_000) return { status: "attente" };
+  const r = await collectWhatsApp(db, env, { at, relay });
+  if (r.status === "expire") await systemAlert(db, env, "whatsapp-expire", "WhatsApp est délié ou la session a expiré : relie WhatsApp dans /admin › Canaux.", { at, period: "once", send, priority: 5 });
+  if (r.status === "erreur" && r.fail_count === 3) await systemAlert(db, env, "whatsapp-echecs", `Relais WhatsApp en échec 3 fois de suite (${r.error}). Prochain essai dans 24 h.`, { at, send });
+  if (r.status === "ok") await resetSystemAlert(db, "whatsapp-expire");
+  return r;
+}
+
+export async function runComm(db, env, { at = new Date(), relay = relayStub(env), fetchFn = fetch, send = sendNtfy, adapters = {} } = {}) {
+  const out = {};
+  const step = async (name, fn) => {
+    try { out[name] = await fn(); } catch (e) { out[name] = { status: "erreur", error: e.message }; }
+  };
+  if (relay) await step("whatsapp", () => whatsapp(db, env, at, relay, send));
+  for (const [name, fn] of Object.entries(adapters)) await step(name, () => fn(db, env, { at, fetchFn, send }));
+  await step("analyse", () => runAnalysis(db, env, { at, fetchFn, send }));
+  await step("alertes", () => sendCommAlerts(db, env, { at, send }));
+  return out;
+}
