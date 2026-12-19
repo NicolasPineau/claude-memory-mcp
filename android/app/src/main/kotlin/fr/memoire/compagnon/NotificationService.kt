@@ -7,7 +7,7 @@ import fr.memoire.compagnon.core.Convert
 import fr.memoire.compagnon.core.Filters
 
 // Notifications de toutes les applis, sauf les exclusions (ntfy, WhatsApp, Gmail, SMS, téléphone, banques, liste modifiable)
-// et celles qui contiennent un code de validation. Outlook : canal « outlook » (le Worker ne garde que les expéditeurs suivis).
+// et celles qui contiennent un code de validation. V2 : Outlook exclu par défaut (plus de canal pro).
 class NotificationService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val n = sbn.notification ?: return
