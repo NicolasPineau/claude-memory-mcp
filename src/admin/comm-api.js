@@ -11,9 +11,9 @@ import { pendingRepliesSql, replyCutoff } from "../comm/analyze.js";
 import { healthLines } from "../comm/briefing.js";
 import { handleAlerts } from "../comm/notify.js";
 import { generateKey, sha256hex } from "../auth/keys.js";
-import { MODES, mergeContacts, syncChatGroups } from "../comm/fiches.js";
-import { refreshNames } from "../comm/identity.js";
-import { contactsState, syncContacts } from "../google/people.js";
+import { MODES } from "../comm/fiches.js";
+import { addFicheToGoogle, contactsState, linkWithGoogle, splitWithGoogle, syncContacts } from "../google/people.js";
+import { TOP, ficheDetail, listFiches, searchIdentities, updateFiche } from "../comm/fiche-view.js";
 import { activitySince, decidePair, deleteContacts, historyList, inactiveContacts, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../google/cleanup.js";
 import { flooders, unsubscribe } from "../comm/unsubscribe.js";
 
@@ -28,7 +28,6 @@ async function body(request) {
   try { return await request.json(); } catch { return fail(400, "JSON invalide."); }
 }
 
-const like = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
 const PAGE = 50;
 
 // Champs communs d'une conversation ou d'un contact suivi : { suivi, consigne, priorite, projet_id, groupe_id }.
@@ -59,13 +58,6 @@ async function followFields(db, b) {
     f.group_id = g.id;
   }
   return f;
-}
-
-async function update(db, table, id, f) {
-  if (!Object.keys(f).length) return;
-  f.updated_at = now();
-  const r = await db.prepare(`UPDATE ${table} SET ${Object.keys(f).map((c) => c + " = ?").join(", ")} WHERE id = ?`).bind(...Object.values(f), id).run();
-  if (!r.meta.changes) fail(404, "Élément introuvable.");
 }
 
 export async function commApi(request, db, path, url, env, quota = null) {
@@ -105,48 +97,37 @@ export async function commApi(request, db, path, url, env, quota = null) {
     return jsonOk({ ok: true });
   }
 
-  if (res === "comm-chats" && !id && m === "GET") {
-    const where = ["1"], params = [];
-    if (q.get("q")) { where.push("c.name LIKE ? ESCAPE '\\'"); params.push(like(q.get("q"))); }
-    if (q.get("canal")) { where.push("c.channel = ?"); params.push(q.get("canal")); }
-    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push(q.get("suivi") === "1" ? "c.mode = 'toujours'" : "c.mode <> 'toujours'"); }
-    const w = where.join(" AND ");
-    const total = (await db.prepare(`SELECT COUNT(*) n FROM comm_chats c WHERE ${w}`).bind(...params).first()).n;
-    const chats = (await db.prepare(`SELECT c.id, c.channel, c.source_id, c.name, c.kind, c.members, c.mode, (c.mode = 'toujours') AS followed, c.instruction, c.priority, c.project_id, c.group_id, c.last_message_at, c.last_analyzed_at,
-      (SELECT COUNT(*) FROM comm_messages x WHERE x.chat_id = c.id) AS n_messages
-      FROM comm_chats c WHERE ${w} ORDER BY c.mode = 'toujours' DESC, COALESCE(c.last_message_at, '') DESC, c.id DESC LIMIT ? OFFSET ?`).bind(...params, PAGE, (page - 1) * PAGE).all()).results;
-    return jsonOk({ chats, total, page, par_page: PAGE });
+  // Fiches (personnes tous canaux, groupes WhatsApp) : les 30 plus actives sur 30 jours, puis « Voir les N autres ».
+  if (res === "comm-fiches" && !id && m === "GET") {
+    const tout = q.get("tout") === "1";
+    const r = await listFiches(db, { q: q.get("q") || "", canal: q.get("canal") || "", limit: tout ? 500 : TOP, offset: Math.max(0, Number(q.get("offset")) || 0) });
+    if (r.error) fail(400, r.error);
+    return jsonOk({ ...r, autres: Math.max(0, r.total - r.fiches.length) });
   }
-  if (res === "comm-chats" && id && m === "PUT") {
-    await update(db, "comm_chats", Number(id), await followFields(db, await body(request)));
+  if (res === "comm-fiches" && id && m === "GET") {
+    const f = await ficheDetail(db, id);
+    if (!f) fail(404, "Fiche introuvable.");
+    return jsonOk({ fiche: f });
+  }
+  if (res === "comm-fiches" && id && m === "PUT") {
+    const r = await updateFiche(db, id, await body(request));
+    if (r.error) fail(r.status, r.error);
     return jsonOk({ ok: true });
   }
-
-  if (res === "comm-contacts" && !id && m === "GET") {
-    const where = ["1"], params = [];
-    if (q.get("q")) {
-      where.push("(c.name LIKE ?1 ESCAPE '\\' OR EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND (i.address LIKE ?1 ESCAPE '\\' OR i.label LIKE ?1 ESCAPE '\\')))");
-      params.push(like(q.get("q")));
-    }
-    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push(q.get("suivi") === "1" ? "c.mode = 'toujours'" : "c.mode <> 'toujours'"); }
-    const w = where.join(" AND ");
-    const total = (await db.prepare(`SELECT COUNT(*) n FROM comm_contacts c WHERE ${w}`).bind(...params).first()).n;
-    const contacts = (await db.prepare(`SELECT c.*, (c.mode = 'toujours') AS followed, (SELECT MAX(x.sent_at) FROM comm_messages x WHERE x.contact_id = c.id) AS dernier_message
-      FROM comm_contacts c WHERE ${w} ORDER BY c.mode = 'toujours' DESC, c.updated_at DESC, c.id DESC LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`).bind(...params).all()).results;
-    if (contacts.length) {
-      const ids = contacts.map((c) => c.id);
-      const idents = (await db.prepare(`SELECT id, contact_id, channel, address, label FROM comm_identities WHERE contact_id IN (${ids.join(",")}) ORDER BY channel, address`).all()).results;
-      for (const c of contacts) c.identites = idents.filter((i) => i.contact_id === c.id);
-    }
-    return jsonOk({ contacts, total, page, par_page: PAGE });
+  // Lier / séparer une identité (avec le carnet Google), ajouter une fiche à Google, chercher une identité à lier.
+  if (res === "comm-identites" && !id && m === "GET") return jsonOk({ identites: await searchIdentities(db, q.get("q") || "", { exclude: Number(q.get("sauf")) || 0 }) });
+  if (res === "comm-lier" && id && m === "POST") {
+    const r = await linkWithGoogle(db, env, Number(id), Number((await body(request)).identite));
+    if (r.error) fail(404, r.error);
+    return jsonOk({ ok: true, fusion: r.merged, google: r.google || null });
   }
-  if (res === "comm-contacts" && id && m === "PUT") {
-    const b = await body(request), f = await followFields(db, b);
-    if (b.nom != null) f.memory_name = String(b.nom).trim().slice(0, 200); // vide : nom Google, puis nom vu
-    await update(db, "comm_contacts", Number(id), f);
-    await syncChatGroups(db, [Number(id)]);
-    await refreshNames(db, [Number(id)]);
-    return jsonOk({ ok: true });
+  if (res === "comm-separer" && id && m === "POST") {
+    const r = await splitWithGoogle(db, env, Number(id));
+    if (r.error) fail(409, r.error);
+    return jsonOk({ ok: true, fiche: "p" + r.contactId });
+  }
+  if (res === "comm-google-ajout" && id && m === "POST") {
+    try { return jsonOk({ ok: true, ...(await addFicheToGoogle(db, env, Number(id))) }); } catch (e) { fail(502, e.message); }
   }
 
   if (res === "comm-alertes" && !id && m === "GET") {
@@ -232,13 +213,6 @@ export async function commApi(request, db, path, url, env, quota = null) {
   if (res === "comm-appareils" && id && m === "DELETE") {
     const r = await db.prepare("UPDATE comm_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), Number(id)).run();
     if (!r.meta.changes) fail(404, "Appareil introuvable ou déjà révoqué.");
-    return jsonOk({ ok: true });
-  }
-  // Fusion de deux contacts (une même personne vue sur deux canaux) : identités et messages rattachés à `garder`.
-  if (res === "comm-fusion" && !id && m === "POST") {
-    const b = await body(request), keepId = Number(b.garder), dropId = Number(b.absorber);
-    if (!Number.isInteger(keepId) || !Number.isInteger(dropId) || keepId === dropId) fail(400, "Choisis deux contacts différents (garder, absorber).");
-    if (!(await mergeContacts(db, keepId, dropId))) fail(404, "Contact introuvable.");
     return jsonOk({ ok: true });
   }
   // Contacts Google : synchro manuelle (sinon une fois par heure avec le cron).
