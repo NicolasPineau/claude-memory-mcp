@@ -1,0 +1,53 @@
+import { now } from "../util.js";
+import { ingest, validateMessage } from "./store.js";
+import { addUsage } from "./usage.js";
+
+// ------------------------------------------------------------------ collecte des canaux
+export const getAccount = (db, channel) => db.prepare("SELECT * FROM comm_accounts WHERE channel = ?").bind(channel).first();
+
+export async function setAccount(db, channel, fields) {
+  const f = { ...fields, updated_at: now() }, cols = Object.keys(f);
+  await db.prepare("INSERT OR IGNORE INTO comm_accounts(channel, updated_at) VALUES (?, ?)").bind(channel, f.updated_at).run();
+  await db.prepare(`UPDATE comm_accounts SET ${cols.map((c) => c + " = ?").join(", ")} WHERE channel = ?`).bind(...Object.values(f), channel).run();
+}
+
+export const relayStub = (env) => env.COMM_RELAY?.getByName("whatsapp");
+
+// Valide et stocke un lot venu d'un adaptateur ; les messages invalides sont comptés et écartés.
+export async function storeBatch(db, channel, messages, chats = []) {
+  const ok = [];
+  let invalid = 0;
+  for (const m of messages) {
+    const v = validateMessage({ ...m, channel });
+    if (v.error) invalid++; else ok.push(v.msg);
+  }
+  const r = await ingest(db, ok, { chats: chats.filter((c) => c?.source_id).map((c) => ({ ...c, channel })) });
+  if (r.accepted) await addUsage(db, { messages: r.accepted });
+  return { ...r, invalid };
+}
+
+// Synchro WhatsApp : réveille le relais, stocke le lot, confirme (ack), met à jour l'état du compte.
+// Renvoie { status: ok | expire | erreur | ignore, accepted, … }. Ne lève pas d'exception.
+export async function collectWhatsApp(db, env, { at = new Date(), relay = relayStub(env) } = {}) {
+  const acc = await getAccount(db, "whatsapp");
+  if (!relay) return { status: "ignore", reason: "relais non configuré" };
+  if (acc?.status === "expire" || acc?.status === "deconnecte") return { status: "ignore", reason: "WhatsApp non lié" };
+  const ts = new Date(at).toISOString().slice(0, 19) + "Z";
+  let r;
+  try { r = await relay.sync({ since: acc?.cursor || null }); }
+  catch (e) { r = { status: "error", error: e.message, seconds: 0 }; }
+  if (r.seconds) await addUsage(db, { container_seconds: r.seconds }, at);
+  if (r.status === "logged_out") {
+    await setAccount(db, "whatsapp", { status: "expire", last_attempt: ts, last_error: r.error || "session expirée" });
+    return { status: "expire", error: r.error };
+  }
+  if (r.status !== "ok") {
+    await setAccount(db, "whatsapp", { status: "erreur", last_attempt: ts, last_error: String(r.error || "erreur").slice(0, 300), fail_count: (acc?.fail_count || 0) + 1 });
+    return { status: "erreur", error: r.error, fail_count: (acc?.fail_count || 0) + 1 };
+  }
+  const s = await storeBatch(db, "whatsapp", r.messages || [], r.chats || []);
+  await relay.ack();
+  const cursor = s.last && (!acc?.cursor || s.last > acc.cursor) ? s.last : acc?.cursor ?? null;
+  await setAccount(db, "whatsapp", { status: "connecte", cursor, last_sync: ts, last_attempt: ts, last_error: null, fail_count: 0 });
+  return { status: "ok", ...s };
+}

@@ -1,5 +1,6 @@
 import { createProject, findProject, moveProject, parentError, reindexProject, setParent, summary } from "../../db/memories.js";
 import { reminders } from "../../db/tasks.js";
+import { channelsLine } from "../../comm/briefing.js";
 import { readOnlyError } from "../placement.js";
 import { RO, WR, groupeArg, int, str } from "../tool-helpers.js";
 import { day, now } from "../../util.js";
@@ -31,7 +32,8 @@ export const PROJECTS_TOOLS = {
         }
         const lines = acl.tree.ordered().filter((g) => byGroup.has(g.id)).map((g) => `${acl.label(g.id)} : ${byGroup.get(g.id).join(", ")}`);
         const rap = auth?.showReminders === false ? "" : await reminders(db, acl, scope);
-        return (rap ? rap + "\n" : "") + (lines.length ? lines.join("\n") : "Projets : (aucun)") + `\nTags : ${ts.length ? ts.map((r) => r.name).join(", ") : "(aucun)"}`;
+        const canaux = auth?.showReminders === false ? "" : await channelsLine(db, acl, scope);
+        return (rap ? rap + "\n" : "") + (canaux ? canaux + "\n" : "") + (lines.length ? lines.join("\n") : "Projets : (aucun)") + `\nTags : ${ts.length ? ts.map((r) => r.name).join(", ") : "(aucun)"}`;
       }
       let sql = `SELECT p.*, pp.name AS parent, COUNT(m.id) AS n FROM projects p LEFT JOIN projects pp ON pp.id = p.parent_id LEFT JOIN memories m ON m.project_id = p.id WHERE ${acl.sqlIn("p.group_id", scope)} `;
       if (!a.inclure_archives) sql += "AND p.status != 'archive' ";
