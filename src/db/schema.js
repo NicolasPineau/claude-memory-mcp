@@ -2,7 +2,7 @@ import { now } from "../util.js";
 import { seedKinds } from "./kinds.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -36,6 +36,24 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS google_sync (id INTEGER PRIMARY KEY CHECK (id = 1), refresh_token TEXT, calendar_id TEXT, calendar_name TEXT, sync_token TEXT, group_id INTEGER, project_id INTEGER, level_id INTEGER, duration_minutes INTEGER NOT NULL DEFAULT 60, oauth_state TEXT, oauth_state_exp INTEGER, last_sync TEXT, last_error TEXT)`,
   // Événements Google à supprimer (souvenir effacé avant d'avoir été synchronisé).
   `CREATE TABLE IF NOT EXISTS gcal_trash (event_id TEXT PRIMARY KEY, calendar_id TEXT, created_at TEXT NOT NULL)`,
+  // v10 : module Communications (src/comm/). Comptes des canaux : contient les jetons chiffrés, jamais sauvegardée.
+  `CREATE TABLE IF NOT EXISTS comm_accounts (channel TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'deconnecte' CHECK (status IN ('connecte', 'deconnecte', 'expire', 'erreur')), secret_enc TEXT, cursor TEXT, group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL, oauth_state TEXT, oauth_state_exp INTEGER, last_sync TEXT, last_attempt TEXT, last_error TEXT, fail_count INTEGER NOT NULL DEFAULT 0, retry_after TEXT, updated_at TEXT)`,
+  // Une personne = un contact, qui regroupe ses identités (numéro WhatsApp, adresse mail…). Rien n'est suivi par défaut.
+  `CREATE TABLE IF NOT EXISTS comm_contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, followed INTEGER NOT NULL DEFAULT 0, instruction TEXT NOT NULL DEFAULT '', priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('critique', 'important', 'normal')), project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, group_id INTEGER REFERENCES groups(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS comm_identities (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL REFERENCES comm_contacts(id) ON DELETE CASCADE, channel TEXT NOT NULL, address TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', UNIQUE (channel, address))`,
+  `CREATE INDEX IF NOT EXISTS comm_identities_contact ON comm_identities(contact_id)`,
+  `CREATE TABLE IF NOT EXISTS comm_chats (id INTEGER PRIMARY KEY, channel TEXT NOT NULL, source_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'prive' CHECK (kind IN ('prive', 'groupe', 'fil', 'salon')), members INTEGER, followed INTEGER NOT NULL DEFAULT 0, instruction TEXT NOT NULL DEFAULT '', priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('critique', 'important', 'normal')), project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, group_id INTEGER REFERENCES groups(id), last_message_at TEXT, last_analyzed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (channel, source_id))`,
+  // Messages des seuls éléments suivis (jamais sauvegardés). analyzed : 0 non, 1 oui, 2 échec.
+  `CREATE TABLE IF NOT EXISTS comm_messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES comm_chats(id) ON DELETE CASCADE, contact_id INTEGER REFERENCES comm_contacts(id) ON DELETE SET NULL, channel TEXT NOT NULL, source_id TEXT NOT NULL, author_name TEXT NOT NULL DEFAULT '', from_me INTEGER NOT NULL DEFAULT 0, sent_at TEXT NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'texte', reply_to TEXT, analyzed INTEGER NOT NULL DEFAULT 0, needs_reply INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE (channel, source_id))`,
+  `CREATE INDEX IF NOT EXISTS comm_messages_chat ON comm_messages(chat_id, sent_at)`,
+  `CREATE INDEX IF NOT EXISTS comm_messages_todo ON comm_messages(analyzed, chat_id)`,
+  `CREATE VIRTUAL TABLE IF NOT EXISTS comm_messages_fts USING fts5(text, author, chat, tokenize = 'unicode61 remove_diacritics 2')`,
+  // Alertes et rangements produits par l'analyse (sauvegardés, sans les messages : message_id n'est donc pas une clé étrangère,
+  // la purge de rétention le remet à NULL elle-même) ; level « echec » : ligne d'historique (analyse en échec, rangement douteux).
+  `CREATE TABLE IF NOT EXISTS comm_alerts (id INTEGER PRIMARY KEY, message_id INTEGER UNIQUE, chat_id INTEGER REFERENCES comm_chats(id) ON DELETE CASCADE, level TEXT NOT NULL CHECK (level IN ('alerte', 'a_ranger', 'echec')), priority TEXT NOT NULL DEFAULT 'normal', summary TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', event_date TEXT, event_time TEXT, event_title TEXT, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, memory_id INTEGER REFERENCES memories(id) ON DELETE SET NULL, sent_at TEXT, handled_at TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS comm_alerts_open ON comm_alerts(handled_at, chat_id)`,
+  `CREATE TABLE IF NOT EXISTS comm_devices (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_seen_at TEXT, revoked_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS comm_usage (day TEXT NOT NULL, metric TEXT NOT NULL, value INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, metric))`,
 ];
 
 export const DEFAULT_GROUP = "Perso";
@@ -130,6 +148,13 @@ async function migrate(db) {
 
   // v9 : types de souvenir par défaut, plus ceux déjà utilisés.
   if (version < 9) await seedKinds(db);
+
+  // v10 : module Communications. Les tables sont créées par SCHEMA ; une ligne par canal connu, déconnecté.
+  if (version < 10) {
+    const ts = now();
+    await db.batch(["whatsapp", "gmail", "sms", "call", "notification", "outlook"].map((c) =>
+      db.prepare("INSERT OR IGNORE INTO comm_accounts(channel, status, updated_at) VALUES (?, 'deconnecte', ?)").bind(c, ts)));
+  }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

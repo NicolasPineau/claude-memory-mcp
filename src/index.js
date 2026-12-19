@@ -14,6 +14,7 @@
 //   - secret "NTFY_TOPIC" (facultatif) : topic ntfy privé des alertes de tâches ; variable "PUBLIC_URL" : adresse du Worker,
 //     pour les boutons des notifications ; "NTFY_URL" et "NTFY_TOKEN" (facultatifs) pour un autre serveur ntfy.
 //   - variable "GOOGLE_CLIENT_ID" et secret "GOOGLE_CLIENT_SECRET" (facultatifs) : synchro des rendez-vous avec Google Agenda.
+//   - secret "ANTHROPIC_API_KEY" (facultatif) : analyse des messages des canaux (module Communications, src/comm/).
 
 import { handleAdmin } from "./admin/index.js";
 import { ensureSchema } from "./db/schema.js";
@@ -24,6 +25,10 @@ import { handleRpc } from "./mcp/protocol.js";
 import { handleTaskLink } from "./alerts/link.js";
 import { runAlerts } from "./alerts/ntfy.js";
 import { syncGoogle } from "./google/calendar.js";
+export { CommRelay } from "./comm/relay.js";
+import { handleCommLink } from "./comm/notify.js";
+import { isCommMinute, runComm } from "./comm/run.js";
+import { handleIngest } from "./comm/ingest.js";
 
 // ------------------------------------------------------------------ routage
 export default {
@@ -72,6 +77,20 @@ export default {
       return handleTaskLink(request, env, parts);
     }
 
+    // Appli Android compagnon : POST /comm/ingest (clé d'appareil dans l'en-tête Authorization, quota vérifié).
+    if (parts.length === 2 && parts[0] === "comm" && parts[1] === "ingest") {
+      await ensureSchema(db);
+      return handleIngest(request, env);
+    }
+
+    // Liens des alertes des canaux : /c/<jeton signé>[/traite].
+    if (parts[0] === "c" && (parts.length === 2 || parts.length === 3)) {
+      await ensureSchema(db);
+      const refused = await quotaRefusal();
+      if (refused) return refused;
+      return handleCommLink(request, env, parts);
+    }
+
     // Connecteur MCP : /<clé>/mcp, avec une clé de /admin ou la clé maîtresse (MEMORY_SECRET).
     if (parts.length !== 2 || parts[1] !== "mcp") return notFound();
     await ensureSchema(db);
@@ -103,6 +122,8 @@ export default {
       const at = new Date(controller.scheduledTime);
       console.log("synchro Google :", JSON.stringify(await syncGoogle(env.DB, env, { at })));
       console.log(`alertes : ${await runAlerts(env.DB, env, { at })} envoyée(s)`);
+      // Module Communications : aux minutes 00 et 30 (collecte, analyse, alertes). Journal sans texte de message.
+      if (isCommMinute(at)) console.log("canaux :", JSON.stringify(await runComm(env.DB, env, { at })));
     })());
   },
 };
