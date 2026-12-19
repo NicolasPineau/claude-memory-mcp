@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MASTER, admin, call, env, group, schema } from "./helpers.js";
 import { eventBody, eventDue, getSync, setSync, syncGoogle } from "../src/google/calendar.js";
 
@@ -60,6 +60,10 @@ describe("correspondance tâche ↔ événement", () => {
 });
 
 describe("synchro", () => {
+  // Horloge figée avant les échéances codées en dur (décembre 2026) : sinon ces tests échouent une fois la date passée.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-25T12:00:00Z") }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it("ne fait rien tant que Google n'est pas configuré et connecté", async () => {
     expect(await syncGoogle(env.DB, env, { fetchFn: fakeGoogle().fetch })).toEqual({ skipped: "non configuré" });
     expect(await syncGoogle(env.DB, ENV(), { fetchFn: fakeGoogle().fetch })).toEqual({ skipped: "non connecté" });

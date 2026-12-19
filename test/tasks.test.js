@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MASTER, admin, apiKey, call, env, group, groupId, schema } from "./helpers.js";
 import { ensureSchema, resetSchemaCache } from "../src/db/schema.js";
 import { nextDue, parisNow, parseDue, parseRecurrence, shortDate, shortTime } from "../src/db/tasks.js";
@@ -178,6 +178,10 @@ describe("migration v5", () => {
 });
 
 describe("souvenirs de type « tache » hors add_task", () => {
+  // Horloge figée avant les échéances codées en dur (décembre 2026) : sinon ces tests échouent une fois la date passée.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-25T12:00:00Z") }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it("remember et /admin créent la ligne de tâche ; /admin modifie échéance et criticité", async () => {
     const out = await call(MASTER, "remember", { titre: "Via remember", contenu: "Via remember", type: "tache" });
     const id = Number(out.match(/#(\d+)/)[1]);

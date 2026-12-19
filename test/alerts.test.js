@@ -1,5 +1,5 @@
 import { SELF } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MASTER, admin, call, env, schema } from "./helpers.js";
 import { inWindow, runAlerts, signTaskLink, verifyTaskLink } from "../src/alerts/ntfy.js";
 import { parseReports, reportTarget } from "../src/db/tasks.js";
@@ -102,6 +102,10 @@ describe("Cron des alertes", () => {
 });
 
 describe("liens des notifications", () => {
+  // Horloge figée avant les échéances codées en dur (décembre 2026) : sinon ces tests échouent une fois la date passée.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-25T12:00:00Z") }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   const link = async (id) => `https://memory.test/t/${await signTaskLink(env, id)}`;
   const post = (url, body) => SELF.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 
