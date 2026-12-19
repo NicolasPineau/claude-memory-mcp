@@ -49,8 +49,15 @@ object Prefs {
     }
     fun setLastCall(c: Context, ms: Long) = sp(c).edit().putLong("last_call", ms).apply()
 
-    fun exclusionsText(c: Context): String = sp(c).getString("exclusions", null) ?: Filters.DEFAULT_EXCLUDED.sorted().joinToString("\n")
-    fun setExclusions(c: Context, text: String) = sp(c).edit().putString("exclusions", text).apply()
+    fun exclusionsText(c: Context): String {
+        val saved = sp(c).getString("exclusions", null) ?: return Filters.DEFAULT_EXCLUDED.sorted().joinToString("\n")
+        // Liste enregistrée avant la V2 : Outlook y est ajouté une seule fois.
+        if (sp(c).getBoolean("exclusions_v2", false)) return saved
+        val v2 = Filters.withV2Defaults(saved)
+        sp(c).edit().putString("exclusions", v2).putBoolean("exclusions_v2", true).apply()
+        return v2
+    }
+    fun setExclusions(c: Context, text: String) = sp(c).edit().putString("exclusions", text).putBoolean("exclusions_v2", true).apply()
     fun exclusions(c: Context): Set<String> = Filters.parse(exclusionsText(c))
 
     private fun secretKey(): SecretKey {

@@ -1,3 +1,5 @@
+import { MODELS, tariffSettings } from "./money.js";
+
 // ------------------------------------------------------------------ réglages du module Communications (table settings, clés comm_*)
 export const COMM_DEFAULTS = {
   comm_freq_critique: "30", // minutes entre deux analyses d'une conversation Critique
@@ -11,57 +13,82 @@ export const COMM_DEFAULTS = {
   comm_profil: "",
   comm_alerte_debut: "07:00", // plage des alertes Important et Normal (Critique : jour et nuit)
   comm_alerte_fin: "22:00",
-  comm_outlook_apercu: "0", // 1 : l'aperçu des notifications Outlook part aussi à l'API Claude (sinon expéditeur et objet seuls)
-  // Facturation (décision du 19/12 : coût quasi nul). Budget mensuel de l'API Claude, en dollars ; tarif du modèle en $ par million
-  // de tokens, pour un prompt de 100 000 tokens au plus (×5 au-delà, mais aucun appel ne le dépasse). Défauts : Claude Haiku 5.5.
-  comm_budget_usd: "3",
+  // V2 : un interrupteur par canal (WhatsApp, Gmail, Téléphone = SMS, appels et notifications) ; canal actif = suivi automatique.
+  comm_canal_whatsapp: "1",
+  comm_canal_gmail: "1",
+  comm_canal_tel: "1",
+  // Consigne par défaut, ajoutée à toutes les analyses ; la consigne d'une fiche s'y ajoute.
+  comm_consigne_defaut: "Les rendez-vous et leurs changements ; ce qu'on me demande directement ; ce qu'on demande à tout le groupe.",
+  // Facturation (décision du 19/12 : coût quasi nul). Budget mensuel de l'API Claude, en euros (V2 : montants en euros,
+  // convertis depuis le dollar). Tarifs du modèle en $ par million de tokens, remplis d'après le modèle choisi (money.js).
+  comm_budget_eur: "3",
   comm_prix_entree: "0.10",
   comm_prix_sortie: "0.50",
   comm_prix_cache_lecture: "0.01",
   comm_prix_cache_ecriture: "0.125",
+  comm_taux_repli: "0.92", // euros pour un dollar, quand le taux de la BCE n'est pas disponible
+  comm_taux_usd_eur: "", // taux de la BCE (mis à jour chaque jour)
+  comm_taux_date: "",
+  comm_taux_maj: "",
   comm_api_echecs: "0", // échecs de suite (429, 5xx, délai) : alerte au troisième
   comm_api_suspendue: "0", // 1 après un refus 401/403 de l'API : plus aucun appel jusqu'à réactivation dans /admin
 };
 
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const RULES = {
-  comm_freq_critique: ["int", 15, 1440, "Fréquence Critique (minutes)"],
-  comm_freq_important: ["int", 15, 1440, "Fréquence Important (minutes)"],
-  comm_heure_normal: ["hhmm", 0, 0, "Heure de l'analyse Normal"],
-  comm_delai_reponse_h: ["int", 1, 720, "Délai de réponse (heures)"],
-  comm_retention_jours: ["int", 7, 3650, "Rétention (jours)"],
-  comm_modele: ["text", 1, 100, "Modèle"],
-  comm_tokens_jour: ["int", 0, 10_000_000, "Plafond de tokens par jour"],
-  comm_container_min_jour: ["int", 0, 1440, "Plafond de minutes de container par jour"],
-  comm_profil: ["text", 0, 2000, "Profil"],
-  comm_alerte_debut: ["hhmm", 0, 0, "Début des alertes"],
-  comm_alerte_fin: ["hhmm", 0, 0, "Fin des alertes"],
-  comm_outlook_apercu: ["bool", 0, 0, "Aperçu Outlook"],
-  comm_budget_usd: ["num", 0, 1000, "Budget mensuel de l'API ($)"],
-  comm_prix_entree: ["num", 0, 1000, "Tarif entrée ($/M tokens)"],
-  comm_prix_sortie: ["num", 0, 1000, "Tarif sortie ($/M tokens)"],
-  comm_prix_cache_lecture: ["num", 0, 1000, "Tarif lecture de cache ($/M tokens)"],
-  comm_prix_cache_ecriture: ["num", 0, 1000, "Tarif écriture de cache ($/M tokens)"],
-  comm_api_suspendue: ["bool", 0, 0, "API suspendue"],
-};
+const hours = (step) => Array.from({ length: 24 * 60 / step }, (_, i) => `${String(Math.floor((i * step) / 60)).padStart(2, "0")}:${String((i * step) % 60).padStart(2, "0")}`);
+
+// Réglages modifiables, dans l'ordre d'affichage (tableau de /admin et outil comm_settings) : libellé détaillé, type,
+// bornes, choix possibles (liste déroulante), section. Types : int, num, hhmm, bool, text, select.
+export const SETTINGS_META = [
+  { key: "comm_canal_whatsapp", type: "bool", section: "Canaux", label: "WhatsApp : suivi automatique des conversations privées et des groupes actifs" },
+  { key: "comm_canal_gmail", type: "bool", section: "Canaux", label: "Gmail : suivi automatique de l'onglet Principale" },
+  { key: "comm_canal_tel", type: "bool", section: "Canaux", label: "Téléphone : SMS, appels manqués et notifications de l'appli Android" },
+  { key: "comm_consigne_defaut", type: "text", min: 0, max: 2000, section: "Analyse", label: "Consigne par défaut, pour toutes les fiches (la consigne d'une fiche s'y ajoute)" },
+  { key: "comm_profil", type: "text", min: 0, max: 2000, section: "Analyse", label: "Profil : qui tu es, tes rôles, ce qui compte pour toi (envoyé à l'IA qui trie)" },
+  { key: "comm_freq_critique", type: "int", min: 15, max: 1440, choices: ["15", "30", "60", "120"], unit: "min", section: "Priorités", label: "Critique (pastille rouge) : analyse toutes les… ; alerte tout de suite, jour et nuit" },
+  { key: "comm_freq_important", type: "int", min: 15, max: 1440, choices: ["30", "60", "120", "240", "480"], unit: "min", section: "Priorités", label: "Important (pastille violette) : analyse toutes les… ; alertes dans la plage horaire" },
+  { key: "comm_heure_normal", type: "hhmm", choices: hours(60), section: "Priorités", label: "Normal (pastille bleue) : analyse une fois par jour, à… (heure de Paris)" },
+  { key: "comm_alerte_debut", type: "hhmm", choices: hours(30), section: "Alertes", label: "Alertes Important et Normal à partir de…" },
+  { key: "comm_alerte_fin", type: "hhmm", choices: hours(30), section: "Alertes", label: "…et jusqu'à" },
+  { key: "comm_delai_reponse_h", type: "int", min: 1, max: 720, choices: ["4", "8", "12", "24", "48", "72"], unit: "h", section: "Alertes", label: "Réponse en attente signalée après…" },
+  { key: "comm_modele", type: "select", choices: Object.keys(MODELS), section: "Coût", label: "Modèle d'analyse (ses tarifs sont remplis automatiquement)" },
+  { key: "comm_budget_eur", type: "num", min: 0, max: 1000, unit: "€", section: "Coût", label: "Budget mensuel de l'API Claude (à 80 % une alerte, à 100 % plus aucune analyse jusqu'au mois suivant)" },
+  { key: "comm_tokens_jour", type: "int", min: 0, max: 10_000_000, choices: ["100000", "200000", "300000", "500000", "1000000"], unit: "tokens", section: "Coût", label: "Plafond de tokens par jour (coupure jusqu'à minuit UTC)" },
+  { key: "comm_taux_repli", type: "num", min: 0.1, max: 10, unit: "€ pour 1 $", section: "Coût", label: "Taux de conversion de repli, si celui de la BCE n'est pas disponible" },
+  { key: "comm_container_min_jour", type: "int", min: 0, max: 1440, choices: ["60", "100", "150", "200", "300"], unit: "min", section: "Limites", label: "Plafond de minutes de container (relais WhatsApp) par jour" },
+  { key: "comm_retention_jours", type: "int", min: 7, max: 3650, choices: ["30", "60", "90", "180", "365"], unit: "jours", section: "Limites", label: "Durée de conservation des messages (les infos rangées dans Memory restent)" },
+  { key: "comm_prix_entree", type: "num", min: 0, max: 1000, unit: "$/M", section: "Tarifs", label: "Tarif entrée", hidden: true },
+  { key: "comm_prix_sortie", type: "num", min: 0, max: 1000, unit: "$/M", section: "Tarifs", label: "Tarif sortie", hidden: true },
+  { key: "comm_prix_cache_lecture", type: "num", min: 0, max: 1000, unit: "$/M", section: "Tarifs", label: "Tarif lecture de cache", hidden: true },
+  { key: "comm_prix_cache_ecriture", type: "num", min: 0, max: 1000, unit: "$/M", section: "Tarifs", label: "Tarif écriture de cache", hidden: true },
+  { key: "comm_api_suspendue", type: "bool", section: "Analyse", label: "Analyse suspendue après un refus de la clé API", hidden: true },
+];
+const META = Object.fromEntries(SETTINGS_META.map((m) => [m.key, m]));
 
 export async function commSettings(db) {
   const rows = (await db.prepare("SELECT key, value FROM settings WHERE key LIKE 'comm\\_%' ESCAPE '\\'").all()).results;
-  return { ...COMM_DEFAULTS, ...Object.fromEntries(rows.filter((r) => r.key in COMM_DEFAULTS).map((r) => [r.key, r.value])) };
+  const out = { ...COMM_DEFAULTS, ...Object.fromEntries(rows.filter((r) => r.key in COMM_DEFAULTS).map((r) => [r.key, r.value])) };
+  // Budget réglé en dollars avant la V2 : repris tel quel en euros (même ordre de grandeur), jusqu'au prochain réglage.
+  const old = rows.find((r) => r.key === "comm_budget_usd");
+  if (old && !rows.some((r) => r.key === "comm_budget_eur")) out.comm_budget_eur = old.value;
+  return out;
 }
+
+// Canal actif ? `sw` : whatsapp, gmail ou tel (voir switchOf dans fiches.js).
+export const channelOn = (s, sw) => s["comm_canal_" + sw] !== "0";
 
 export const settingInt = (s, k) => parseInt(s[k], 10) || 0;
 export const settingNum = (s, k) => Number(s[k]) || 0;
 
 export const setSetting = (db, k, v) => db.prepare("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(v)).run();
 
-// Valide un objet { clé: valeur } ; renvoie { values } (chaînes) ou { error }.
+// Valide un objet { clé: valeur } ; renvoie { values } (chaînes) ou { error }. Choisir un modèle remplit ses tarifs.
 export function validateCommSettings(b) {
   const values = {};
   for (const [k, v] of Object.entries(b || {})) {
-    const r = RULES[k];
+    const r = META[k];
     if (!r) return { error: `Réglage inconnu : ${k}.` };
-    const [type, min, max, label] = r;
+    const { type, min, max } = r, label = r.label.replace(/ \(.*$|….*$/, "");
     if (type === "int") {
       const n = Number(v);
       if (!Number.isInteger(n) || n < min || n > max) return { error: `${label} : entier entre ${min} et ${max}.` };
@@ -73,8 +100,12 @@ export function validateCommSettings(b) {
     } else if (type === "hhmm") {
       if (!HHMM.test(String(v))) return { error: `${label} : heure HH:MM.` };
       values[k] = String(v);
-    } else if (type === "bool") values[k] = v === true || v === "1" || v === 1 ? "1" : "0";
-    else {
+    } else if (type === "bool") values[k] = v === true || v === "1" || v === 1 || v === "true" || v === "oui" ? "1" : "0";
+    else if (type === "select") {
+      if (!r.choices.includes(String(v))) return { error: `${label} : ${r.choices.join(", ")}.` };
+      values[k] = String(v);
+      if (k === "comm_modele") Object.assign(values, tariffSettings(values[k]));
+    } else {
       const s = String(v ?? "").trim();
       if (s.length < min || s.length > max) return { error: `${label} : ${min} à ${max} caractères.` };
       values[k] = s;

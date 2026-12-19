@@ -40,6 +40,13 @@ export async function healthLines(db, env = {}, at = new Date()) {
   const out = [];
   const accs = (await db.prepare("SELECT channel, status FROM comm_accounts WHERE status = 'expire' OR (status = 'erreur' AND fail_count >= 3) ORDER BY channel").all()).results;
   for (const a of accs) out.push(`${CHANNEL_LABEL[a.channel] || a.channel} : ${a.status === "expire" ? "session expirée, à reconnecter" : "en échec répété"} (/admin › Canaux)`);
+  // Contacts Google : connexion antérieure à la V2 (droit manquant) ou erreur de l'API People (API à activer…).
+  const gmail = await db.prepare("SELECT status FROM comm_accounts WHERE channel = 'gmail' AND secret_enc IS NOT NULL").first();
+  if (gmail && gmail.status !== "deconnecte" && gmail.status !== "expire") {
+    const gc = Object.fromEntries((await db.prepare("SELECT key, value FROM settings WHERE key IN ('gc_scope', 'gc_error')").all()).results.map((r) => [r.key, r.value]));
+    if (gc.gc_scope !== "1") out.push("Contacts Google : reconnecte Google pour donner le droit sur les contacts (/admin › Canaux)");
+    else if (gc.gc_error) out.push(`Contacts Google : ${gc.gc_error}`);
+  }
   const limit = new Date(at.getTime() - 86400_000).toISOString().slice(0, 19) + "Z";
   const silent = (await db.prepare("SELECT name FROM comm_devices WHERE revoked_at IS NULL AND COALESCE(last_seen_at, created_at) < ? ORDER BY name").bind(limit).all()).results;
   for (const d of silent) out.push(`Appli Android « ${d.name} » muette depuis plus de 24 h`);

@@ -15,14 +15,14 @@ export async function setAccount(db, channel, fields) {
 export const relayStub = (env) => env.COMM_RELAY?.getByName("whatsapp");
 
 // Valide et stocke un lot venu d'un adaptateur ; les messages invalides sont comptés et écartés.
-export async function storeBatch(db, channel, messages, chats = []) {
+export async function storeBatch(db, channel, messages, chats = [], at = new Date()) {
   const ok = [];
   let invalid = 0;
   for (const m of messages) {
     const v = validateMessage({ ...m, channel });
     if (v.error) invalid++; else ok.push(v.msg);
   }
-  const r = await ingest(db, ok, { chats: chats.filter((c) => c?.source_id).map((c) => ({ ...c, channel })) });
+  const r = await ingest(db, ok, { chats: chats.filter((c) => c?.source_id).map((c) => ({ ...c, channel })), at });
   if (r.accepted) await addUsage(db, { messages: r.accepted });
   return { ...r, invalid };
 }
@@ -48,7 +48,7 @@ export async function collectWhatsApp(db, env, { at = new Date(), relay = relayS
     await setAccount(db, "whatsapp", { status: "erreur", last_attempt: ts, last_error: String(r.error || "erreur").slice(0, 300), fail_count: (acc?.fail_count || 0) + 1 });
     return { status: "erreur", error: r.error, fail_count: (acc?.fail_count || 0) + 1 };
   }
-  const s = await storeBatch(db, "whatsapp", r.messages || [], r.chats || []);
+  const s = await storeBatch(db, "whatsapp", r.messages || [], r.chats || [], at);
   await relay.ack(r.batch_id ?? null);
   const cursor = s.last && (!acc?.cursor || s.last > acc.cursor) ? s.last : acc?.cursor ?? null;
   await setAccount(db, "whatsapp", { status: "connecte", cursor, last_sync: ts, last_attempt: ts, last_error: null, fail_count: 0 });

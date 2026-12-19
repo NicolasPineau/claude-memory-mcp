@@ -25,12 +25,14 @@ export async function call(key, name, args = {}) {
 export async function schema() {
   resetSchemaCache();
   await ensureSchema(env.DB);
-  for (const t of ["comm_usage", "comm_devices", "comm_alerts", "comm_messages_fts", "comm_messages", "comm_identities", "comm_chats", "comm_contacts", "comm_accounts", "gcal_trash", "google_sync", "tasks", "task_types", "task_levels", "settings", "file_chunks", "jetons", "memory_tags", "memories_fts", "files", "memories", "projects", "tags", "api_key_rules", "api_keys", "schema_meta", "usage_cache"])
+  for (const t of ["google_history", "google_pairs", "google_contact_keys", "google_contacts", "comm_senders", "comm_activity", "comm_usage", "comm_devices", "comm_alerts", "comm_messages_fts", "comm_messages", "comm_identities", "comm_chats", "comm_contacts", "comm_accounts", "gcal_trash", "google_sync", "tasks", "task_types", "task_levels", "settings", "file_chunks", "jetons", "memory_tags", "memories_fts", "files", "memories", "projects", "tags", "api_key_rules", "api_keys", "schema_meta", "usage_cache"])
     await env.DB.prepare(`DELETE FROM ${t}`).run();
   // Groupes : des feuilles vers la racine, à cause de la clé étrangère parent_id.
   while ((await env.DB.prepare("DELETE FROM groups WHERE id NOT IN (SELECT parent_id FROM groups WHERE parent_id IS NOT NULL)").run()).meta.changes);
   resetSchemaCache();
   await ensureSchema(env.DB);
+  // Taux de change marqué comme déjà relu (date lointaine) : les tests n'appellent jamais la BCE.
+  await env.DB.prepare("INSERT INTO settings(key, value) VALUES ('comm_taux_maj', '9999-12-31')").run();
   await usage({});
 }
 

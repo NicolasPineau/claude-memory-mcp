@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -222,5 +223,22 @@ func TestHistoryWindowWithoutCursor(t *testing.T) {
 	}
 	if len(chats) != 2 {
 		t.Fatal(chats)
+	}
+}
+
+// V2 : mention de Nicolas et réponse à son message transmises au Worker (suivi de base des groupes).
+func TestNormalizeMentions(t *testing.T) {
+	raw := []RawMessage{
+		{ID: "M", ChatJID: "123-456@g.us", SenderJID: "33600000001@s.whatsapp.net", Timestamp: t0, Text: "@Nicolas tu viens ?", MentionsMe: true},
+		{ID: "R", ChatJID: "123-456@g.us", SenderJID: "33600000001@s.whatsapp.net", Timestamp: t0, Text: "oui", ReplyTo: "X", ReplyToMe: true},
+		{ID: "N", ChatJID: "123-456@g.us", SenderJID: "33600000001@s.whatsapp.net", Timestamp: t0, Text: "bonjour"},
+	}
+	out, _ := normalize(raw, nil, time.Time{})
+	if len(out) != 3 || !out[0].MentionsMe || out[0].ReplyToMe || !out[1].ReplyToMe || out[2].MentionsMe || out[2].ReplyToMe {
+		t.Fatal(out)
+	}
+	b, _ := json.Marshal(out[2])
+	if strings.Contains(string(b), "mentions_me") || strings.Contains(string(b), "reply_to_me") {
+		t.Fatal(string(b))
 	}
 }

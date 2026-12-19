@@ -9,8 +9,9 @@ const q = (sql, ...p) => env.DB.prepare(sql).bind(...p).all().then((r) => r.resu
 const post = (key, body, raw) => SELF.fetch("https://memory.test/comm/ingest", {
   method: "POST", headers: { "content-type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: raw ?? JSON.stringify(body),
 });
-const sms = (o = {}) => ({ channel: "sms", source_id: "sms:" + Math.random(), chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" }, from_me: false, sent_at: "2026-12-18T10:00:00Z", text: "Tu peux me rappeler ?", ...o });
-const call = () => ({ channel: "call", source_id: "call:+33600000001:1", chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" }, from_me: false, sent_at: "2026-12-18T10:05:00Z", text: "[appel manqué]", kind: "appel_manque" });
+const recent = () => new Date(Date.now() - 3600_000).toISOString().slice(0, 19) + "Z";
+const sms = (o = {}) => ({ channel: "sms", source_id: "sms:" + Math.random(), chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" }, from_me: false, sent_at: recent(), text: "Tu peux me rappeler ?", ...o });
+const call = (o = {}) => ({ channel: "call", source_id: "call:+33600000001:1", chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" }, from_me: false, sent_at: recent(), text: "[appel manqué]", kind: "appel_manque", ...o });
 
 async function device() {
   const r = await admin("POST", "comm-appareils", { nom: "Téléphone" });
@@ -37,31 +38,30 @@ describe("POST /comm/ingest", () => {
     expect((await post(cle, { messages: [sms()] })).status).toBe(429);
   });
 
-  it("lot valide, renvoyé deux fois : stocké une fois ; hors suivi : aucun texte ; canal interdit : rejeté", async () => {
+  it("lot valide, renvoyé deux fois : stocké une fois ; fiche « jamais » : aucun texte ; canal interdit (Outlook retiré) : rejeté", async () => {
     const { cle } = await device();
     let r = await (await post(cle, { messages: [sms({ source_id: "s1" }), call()] })).json();
-    expect(r).toMatchObject({ ok: true, accepted: 0, ignored: 2, rejected: 0 });
-    expect(await q("SELECT * FROM comm_messages")).toEqual([]);
-    expect(await q("SELECT name FROM comm_contacts")).toEqual([{ name: "Paul" }]);
-    await env.DB.prepare("UPDATE comm_contacts SET followed = 1").run();
-    const batch = { messages: [sms({ source_id: "s2" }), call(), sms({ channel: "whatsapp", source_id: "w1" }), { channel: "sms" }] };
+    expect(r).toMatchObject({ ok: true, accepted: 2, ignored: 0, rejected: 0 });
+    expect(await q("SELECT name FROM comm_contacts")).toEqual([{ name: "+33600000001" }]);
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'jamais'").run();
+    r = await (await post(cle, { messages: [sms({ source_id: "s0" })] })).json();
+    expect(r).toMatchObject({ accepted: 0, ignored: 1 });
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'auto'").run();
+    const outlook = { channel: "outlook", source_id: "o1", chat: { source_id: "jean", name: "Jean", kind: "prive" }, author: { address: "jean", name: "Jean" }, from_me: false, sent_at: recent(), text: "Devis" };
+    const batch = { messages: [sms({ source_id: "s2" }), call({ source_id: "call:2" }), sms({ channel: "whatsapp", source_id: "w1" }), { channel: "sms" }, outlook] };
     r = await (await post(cle, batch)).json();
-    expect(r).toMatchObject({ accepted: 2, duplicates: 0, rejected: 2 });
+    expect(r).toMatchObject({ accepted: 2, duplicates: 0, rejected: 3 });
     r = await (await post(cle, batch)).json();
     expect(r).toMatchObject({ accepted: 0, duplicates: 2 });
-    expect((await q("SELECT channel, kind FROM comm_messages ORDER BY id"))).toEqual([{ channel: "sms", kind: "texte" }, { channel: "call", kind: "appel_manque" }]);
+    expect((await q("SELECT channel, kind FROM comm_messages ORDER BY id"))).toEqual([{ channel: "sms", kind: "texte" }, { channel: "call", kind: "appel_manque" }, { channel: "sms", kind: "texte" }, { channel: "call", kind: "appel_manque" }]);
     expect((await q("SELECT last_seen_at FROM comm_devices"))[0].last_seen_at).toBeTruthy();
     expect((await q("SELECT status FROM comm_accounts WHERE channel = 'sms'"))[0].status).toBe("connecte");
   });
 
-  it("notifications Outlook : seuls les expéditeurs suivis sont gardés", async () => {
+  it("canal Téléphone coupé : rien n'est gardé", async () => {
     const { cle } = await device();
-    const outlook = (sender, id) => ({ channel: "outlook", source_id: id, chat: { source_id: sender.toLowerCase(), name: sender, kind: "prive" }, author: { address: sender, name: sender }, from_me: false, sent_at: "2026-12-18T10:00:00Z", text: "Devis\n\nAperçu" });
-    await admin("PUT", "comm-reglages", {});
-    const { call: c } = await import("./helpers.js");
-    await c((await import("./helpers.js")).MASTER, "comm_follow", { action: "suivre", cible: "Jean Dupont", canal: "outlook" });
-    const r = await (await post(cle, { messages: [outlook("Jean Dupont", "o1"), outlook("Autre Personne", "o2")] })).json();
-    expect(r).toMatchObject({ accepted: 1, ignored: 1 });
+    expect((await admin("PUT", "comm-reglages", { comm_canal_tel: false })).ok).toBe(true);
+    expect(await (await post(cle, { messages: [sms(), call()] })).json()).toMatchObject({ accepted: 0, ignored: 2 });
   });
 });
 

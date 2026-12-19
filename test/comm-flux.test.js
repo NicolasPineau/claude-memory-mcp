@@ -23,7 +23,8 @@ const wa = (o = {}) => validateMessage({
 // Paul (SMS, privé) : deux messages qui attendent une réponse, alerte sur le second. Groupe « Chefs » : deux questions.
 async function setup() {
   await ingest(env.DB, [sms(), wa()]);
-  await env.DB.prepare("UPDATE comm_chats SET followed = 1, group_id = ?").bind(await groupId("Perso")).run();
+  await env.DB.prepare("UPDATE comm_chats SET group_id = ?").bind(await groupId("Perso")).run();
+  await env.DB.prepare("DELETE FROM comm_messages").run();
   await ingest(env.DB, [sms({ sent_at: old(4), text: "Tu as reçu le devis ?" }), sms(), wa(), wa({ text: "Et les piquets ?", sent_at: old(2) })]);
   await env.DB.prepare("UPDATE comm_messages SET needs_reply = 1, analyzed = 1").run();
   const ids = (await q("SELECT x.id, ch.kind FROM comm_messages x JOIN comm_chats ch ON ch.id = x.chat_id ORDER BY x.sent_at, x.id"));
@@ -62,7 +63,7 @@ describe("parcours des alertes et des réponses en attente", () => {
     await setup();
     let r = await admin("GET", "comm-attentes");
     expect(r.attentes).toHaveLength(4);
-    expect(r.attentes[0]).toMatchObject({ channel: "sms", conversation: "Paul", auteur: "Paul", message: "Tu as reçu le devis ?" });
+    expect(r.attentes[0]).toMatchObject({ channel: "sms", conversation: "Paul", auteur: "+33600000001", message: "Tu as reçu le devis ?" }); // nom du carnet du téléphone jamais repris
     expect((await admin("PUT", `comm-attentes/${r.attentes[0].id}`, { repondu: true })).ok).toBe(true);
     expect((await admin("GET", "comm-attentes")).attentes).toHaveLength(3);
     r = await admin("PUT", "comm-alertes", { toutes: true });
@@ -83,8 +84,6 @@ describe("pannes : briefing, ligne « Canaux », /admin", () => {
     expect(out).toBe("Pannes :\nWhatsApp : session expirée, à reconnecter (/admin › Canaux)\nAppli Android « Téléphone » muette depuis plus de 24 h");
     expect(await call(MASTER, "list_projects", { noms_seulement: true })).toMatch(/^Canaux : 2 pannes \(comm_briefing\)\n/);
     // Messages en attente d'analyse sans clé API : aucune alerte possible, il faut le dire.
-    await ingest(env.DB, [sms()]);
-    await env.DB.prepare("UPDATE comm_chats SET followed = 1").run();
     await ingest(env.DB, [sms()]);
     out = await call(MASTER, "comm_briefing");
     expect(out).toMatch(/\nAnalyse inactive : secret ANTHROPIC_API_KEY absent \(aucune alerte\)/);

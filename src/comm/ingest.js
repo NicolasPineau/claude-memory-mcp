@@ -7,11 +7,11 @@ import { addUsage } from "./usage.js";
 
 // ------------------------------------------------------------------ POST /comm/ingest : envoi de l'appli Android compagnon
 // En-tête Authorization: Bearer <clé d'appareil> (jamais dans l'URL). La clé ne donne qu'un droit : écrire des messages des
-// canaux sms, call, notification et outlook (notifications de l'appli Outlook, décision du 19/12). Aucune lecture.
+// canaux sms, call et notification (Outlook est retiré en V2). Aucune lecture.
 // Réponses : 200 { ok, accepted, duplicates, rejected } ; 400 JSON invalide ; 401 clé inconnue ou révoquée ; 413 corps trop
 // gros (256 Ko, 100 messages) ; 429 seuil de quota atteint. Un message invalide ou d'un canal interdit est compté dans
 // `rejected` (l'appli le retire de sa file : il ne passerait jamais).
-export const DEVICE_CHANNELS = ["sms", "call", "notification", "outlook"];
+export const DEVICE_CHANNELS = ["sms", "call", "notification"];
 export const MAX_BODY = 256 * 1024;
 export const MAX_MESSAGES = 100;
 const json = (status, body) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });

@@ -14,7 +14,7 @@ const MAX_PER_RUN = 20;
 const MAX_MSG = 3500; // ntfy refuse au-delà de 4 096 octets
 const PRIO = { critique: 5, important: 4, normal: 3 };
 const RANK = { critique: 0, important: 1, normal: 2 };
-export const CHANNEL_LABEL = { whatsapp: "WhatsApp", gmail: "Gmail", outlook: "Outlook", sms: "SMS", call: "Appel", notification: "Notification", telegram: "Telegram", signal: "Signal", tel: "Téléphone" };
+export const CHANNEL_LABEL = { whatsapp: "WhatsApp", gmail: "Gmail", sms: "SMS", call: "Appel", notification: "Notification", telegram: "Telegram", signal: "Signal", tel: "Téléphone" };
 
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const fr = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
@@ -79,7 +79,7 @@ export async function sendCommAlerts(db, env, { at = new Date(), send = sendNtfy
 }
 
 // Marque des alertes traitées. Leur message ne compte plus comme « réponse en attente » (le canal ne voit pas toujours la
-// réponse : SMS envoyés, Outlook, appels rappelés) ; dans une conversation privée, les messages plus anciens non plus.
+// réponse : SMS envoyés, appels rappelés) ; dans une conversation privée, les messages plus anciens non plus.
 export async function handleAlerts(db, ids, ts = now()) {
   const list = ids.map(Number).filter(Number.isInteger);
   if (!list.length) return;

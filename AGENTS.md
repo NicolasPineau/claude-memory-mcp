@@ -17,9 +17,15 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/alerts/ntfy.js` | Alertes ntfy des tâches (Cron toutes les 15 min) : plages, relances, liens signés (HMAC, 7 jours) |
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
+| `src/google/people.js` | Contacts Google du compte perso (API People, même connexion que Gmail, scope `contacts`) : copie locale (`google_contacts`, `google_contact_keys`), synchro incrémentale, noms et fusion des fiches, lier / séparer / ajouter côté Google |
+| `src/google/cleanup.js` | Ménage du carnet Google : indicateurs, doublons sûrs (fusion d'un bouton) et douteux (un par un), contacts sans activité depuis 2 ans, sans nom ; historique `google_history` pour annuler |
+| `src/comm/unsubscribe.js` | Expéditeurs Gmail (`comm_senders`, volume), ceux qui inondent la boîte, désinscription en un clic (RFC 8058) ou lien rendu |
 | `src/comm/crypto.js` | Chiffrement des secrets des canaux (AES-GCM, clé dérivée de `MEMORY_SECRET` par HKDF) |
 | `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, session et lot écrits dans une même transaction, lot en attente jusqu'à `ack(batch_id)`, alarme qui arrête un container resté allumé) |
-| `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et contacts, stockage des seuls éléments suivis (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |
+| `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et des fiches, volumes par fiche (`comm_activity`), stockage des messages retenus par le suivi (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |
+| `src/comm/policy.js` | Suivi automatique (V2) : quels messages sont gardés (interrupteurs des canaux, 30 jours, modes auto / toujours / jamais, onglet Principale de Gmail) |
+| `src/comm/identity.js` | Numéros E.164, clés d'identité (rapprochement WhatsApp / SMS / mail), nom affiché d'une fiche (Memory > Google > nom vu > adresse) |
+| `src/comm/fiches.js` | Fiches (personne tous canaux, groupe WhatsApp) : modes, interrupteurs, fusion, lier / séparer une identité |
 | `src/comm/collect.js` | Collecte des canaux (WhatsApp via `CommRelay`), état des comptes (`comm_accounts`) |
 | `src/comm/analyze.js` | Analyse par l'IA : tour par priorité, lots (80 messages, 12 000 caractères, < 100 000 tokens), réponse JSON validée, alertes et réponses attendues, échecs |
 | `src/comm/claude.js` | Appel à l'API Claude (sortie JSON, cache de prompt), coût par réponse, budget mensuel et plafond de tokens |
@@ -28,11 +34,13 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, pannes `healthLines`, ligne « Canaux » de `list_projects`) |
 | `src/comm/file.js` | Rangement des infos « à ranger » : un souvenir par conversation et par projet (tag `canaux`), une ligne par info |
 | `src/comm/guard.js` | Plafond de minutes de container (coupure dure), purge de rétention quotidienne |
-| `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly`), découverte, `history.list`, filtre amont (promotions, newsletters), corps lu seulement pour les suivis |
-| `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification, outlook) |
-| `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
+| `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly` + `contacts`), découverte, `history.list`, onglet Principale seul en suivi auto, corps lu seulement pour les mails gardés |
+| `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification) |
+| `src/comm/settings.js` | Réglages `comm_*` (défauts, `SETTINGS_META` : libellés détaillés, listes de choix, sections ; validation) |
+| `src/comm/money.js` | Montants en euros : taux de la BCE (une fois par jour, repli réglable), modèles d'analyse et leurs tarifs, coût du plafond de tokens |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
-| `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |
+| `src/comm/fiche-view.js` | Fiches vues par /admin et les outils MCP : liste des plus actives (30 jours), détail (blocs de l'écran), réglages, recherche d'identités à lier |
+| `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » à onglets : Fiches, Alertes, Ménage, Réglages (tableau), Connexions (code client sérialisé dans la page ; vérifier sa syntaxe avec `node` après modification) |
 | `src/admin/qr.js` | Générateur de QR code sans dépendance (liaison WhatsApp, clés d'appareil) |
 | `android/` | Appli Android compagnon (Kotlin, hors déploiement) : `core/` testable sur la JVM, `app/` ; voir `android/README.md` |
 | `relay/` | Relais WhatsApp en Go (whatsmeow), image du Cloudflare Container ; tests `go test ./...` |

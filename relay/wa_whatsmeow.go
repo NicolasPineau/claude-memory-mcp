@@ -47,26 +47,25 @@ func (w *waClient) Open(ctx context.Context, path string) error {
 
 func (w *waClient) LoggedIn() bool { return w.client != nil && w.client.Store.ID != nil }
 
-// content extrait le texte, le type de média et le message cité.
-func content(m *waE2E.Message) (text, media, reply string) {
+// content extrait le texte, le type de média et le contexte (message cité, mentions).
+func content(m *waE2E.Message) (text, media string, ci *waE2E.ContextInfo) {
 	if m == nil {
 		return
 	}
-	ctxReply := func(ci *waE2E.ContextInfo) string { return ci.GetStanzaID() }
 	switch {
 	case m.GetConversation() != "":
 		text = m.GetConversation()
 	case m.GetExtendedTextMessage() != nil:
-		text, reply = m.GetExtendedTextMessage().GetText(), ctxReply(m.GetExtendedTextMessage().GetContextInfo())
+		text, ci = m.GetExtendedTextMessage().GetText(), m.GetExtendedTextMessage().GetContextInfo()
 	case m.GetImageMessage() != nil:
-		text, media, reply = m.GetImageMessage().GetCaption(), "photo", ctxReply(m.GetImageMessage().GetContextInfo())
+		text, media, ci = m.GetImageMessage().GetCaption(), "photo", m.GetImageMessage().GetContextInfo()
 	case m.GetVideoMessage() != nil:
-		text, media, reply = m.GetVideoMessage().GetCaption(), "video", ctxReply(m.GetVideoMessage().GetContextInfo())
+		text, media, ci = m.GetVideoMessage().GetCaption(), "video", m.GetVideoMessage().GetContextInfo()
 	case m.GetAudioMessage() != nil:
-		media, reply = "vocal", ctxReply(m.GetAudioMessage().GetContextInfo())
+		media, ci = "vocal", m.GetAudioMessage().GetContextInfo()
 	case m.GetDocumentMessage() != nil:
 		d := m.GetDocumentMessage()
-		text, media = d.GetCaption(), "document"
+		text, media, ci = d.GetCaption(), "document", d.GetContextInfo()
 		if text == "" {
 			text = d.GetFileName()
 		}
@@ -94,8 +93,25 @@ func (w *waClient) pn(j, alt types.JID) types.JID {
 	return j
 }
 
+// isMe : l'adresse (numéro ou @lid, avec ou sans appareil) est-elle celle du compte lié ?
+func (w *waClient) isMe(addr string) bool {
+	j, err := types.ParseJID(addr)
+	if err != nil || j.User == "" {
+		return false
+	}
+	st := w.client.Store
+	return (st.ID != nil && j.User == st.ID.User) || (!st.LID.IsEmpty() && j.User == st.LID.User)
+}
+
 func (w *waClient) raw(e *events.Message) RawMessage {
-	text, media, reply := content(e.Message)
+	text, media, ci := content(e.Message)
+	reply, mentionsMe := ci.GetStanzaID(), false
+	for _, j := range ci.GetMentionedJID() {
+		if w.isMe(j) {
+			mentionsMe = true
+		}
+	}
+	replyToMe := reply != "" && w.isMe(ci.GetParticipant())
 	chat, sender := e.Info.Chat, w.pn(e.Info.Sender, e.Info.SenderAlt)
 	if !e.Info.IsGroup {
 		alt := e.Info.SenderAlt
@@ -107,6 +123,7 @@ func (w *waClient) raw(e *events.Message) RawMessage {
 	return RawMessage{
 		ID: e.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(), SenderName: e.Info.PushName,
 		FromMe: e.Info.IsFromMe, Timestamp: e.Info.Timestamp, Text: text, Media: media, ReplyTo: reply,
+		MentionsMe: mentionsMe && !e.Info.IsFromMe, ReplyToMe: replyToMe && !e.Info.IsFromMe,
 	}
 }
 
@@ -130,7 +147,9 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessag
 				if err != nil {
 					continue
 				}
-				if conv.GetName() != "" {
+				// Nom d'une conversation privée : celui du carnet du téléphone, qui peut venir d'un autre compte (V2 : jamais
+				// repris). Seuls les noms de groupe sont gardés ; une personne est nommée par son nom WhatsApp (PushName).
+				if conv.GetName() != "" && jid.Server == types.GroupServer {
 					cj := w.pn(jid, types.EmptyJID)
 					chats[cj.String()] = RawChat{JID: cj.String(), Name: conv.GetName()}
 				}
@@ -182,10 +201,7 @@ wait:
 	if contacts, err := w.client.Store.Contacts.GetAllContacts(gctx); err == nil {
 		for jid, c := range contacts {
 			jid = w.pn(jid, types.EmptyJID)
-			name := c.FullName
-			if name == "" {
-				name = c.PushName
-			}
+			name := c.PushName // jamais FullName (carnet du téléphone, tous comptes mêlés)
 			if _, ok := chats[jid.String()]; !ok && name != "" {
 				chats[jid.String()] = RawChat{JID: jid.String(), Name: name}
 			}
