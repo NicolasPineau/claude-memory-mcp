@@ -40,6 +40,9 @@ export async function listFiches(db, { q = "", canal = "", offset = 0, limit = T
         (SELECT GROUP_CONCAT(i.address || ' ' || COALESCE(i.key, '') || ' ' || i.label, ' ') FROM comm_identities i WHERE i.contact_id = c.id) || ' ' || c.memory_name || ' ' || c.google_name || ' ' || c.seen_name AS search,
         (SELECT COALESCE(SUM(a.n), 0) FROM comm_activity a WHERE a.kind = 'contact' AND a.ref_id = c.id AND a.day >= ?) AS volume
       FROM comm_contacts c
+      -- Une fiche qui ne vient que de notifications est une appli (com.google…), pas une personne : hors de la liste,
+      -- sauf si Nicolas l'a réglée (toujours / jamais).
+      WHERE c.mode <> 'auto' OR EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND i.channel <> 'notification')
       UNION ALL
       SELECT 'g', ch.id, ch.name, ch.mode, ch.priority, '', ch.group_id, NULL, ch.last_message_at, ch.channel, ch.source_id,
         (SELECT COALESCE(SUM(a.n), 0) FROM comm_activity a WHERE a.kind = 'chat' AND a.ref_id = ch.id AND a.day >= ?)
