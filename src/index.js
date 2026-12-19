@@ -24,6 +24,7 @@ import { handleRpc } from "./mcp/protocol.js";
 import { handleTaskLink } from "./alerts/link.js";
 import { runAlerts } from "./alerts/ntfy.js";
 import { syncGoogle } from "./google/calendar.js";
+export { CommRelay } from "./comm/relay.js";
 
 // ------------------------------------------------------------------ routage
 export default {

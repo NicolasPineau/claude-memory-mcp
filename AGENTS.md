@@ -17,6 +17,9 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/alerts/ntfy.js` | Alertes ntfy des tâches (Cron toutes les 15 min) : plages, relances, liens signés (HMAC, 7 jours) |
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
+| `src/comm/crypto.js` | Chiffrement des secrets des canaux (AES-GCM, clé dérivée de `MEMORY_SECRET` par HKDF) |
+| `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, lot en attente jusqu'à `ack`) |
+| `relay/` | Relais WhatsApp en Go (whatsmeow), image du Cloudflare Container ; tests `go test ./...` |
 | `src/files/storage.js` | Contenu des fichiers dans R2 (`FILES`, objets `f/<id>`) ; lecture des anciens fichiers restés dans D1 (`storage = 'd1'`) ; jetons de téléchargement et d'envoi |
 | `src/mcp/protocol.js` | JSON-RPC MCP (Streamable HTTP sans état) : `initialize`, `tools/list`, `tools/call` |
 | `src/mcp/tool-helpers.js` | Annotations (`RO`, `WR`, `DE`) et aides pour les schémas d'entrée |
@@ -50,6 +53,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 
 ## Commandes
 
-- `npm test` : lance les tests.
+- `npm test` : lance les tests (le relais n'est pas construit : `[dev] enable_containers = false`).
+- `cd relay && go test ./...` : tests du relais WhatsApp.
 - `npm run dev` : lance le Worker en local.
 - Déploiement : un push sur `main` déclenche Workers Builds (`wrangler deploy`).

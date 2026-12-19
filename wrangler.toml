@@ -53,3 +53,26 @@ MEMORY_R2_BUCKETS = "memoire-fichiers,memoire-sauvegardes"
 #   CF_ACCOUNT_ID  (variable)  identifiant du compte Cloudflare
 #   CF_API_TOKEN   (secret)    jeton « Account Analytics : Read »
 #   QUOTA_*        (variables, facultatives) seuils, voir src/quota/limits.js
+
+# Module Communications : relais WhatsApp (relay/) dans un Cloudflare Container, piloté par le Durable Object CommRelay
+# (src/comm/relay.js). Politique « durable_object » (bêta, choisie le 19/12/2026 ; ne se change plus après création) :
+# l'image et la taille d'instance (lite) sont données par le code au démarrage. Construit par Workers Builds au push sur main.
+[[containers]]
+class_name = "CommRelay"
+scheduling_policy = "durable_object"
+
+[containers.images.relay]
+dockerfile = "./relay/Dockerfile"
+
+[[durable_objects.bindings]]
+name = "COMM_RELAY"
+class_name = "CommRelay"
+
+[exports.CommRelay]
+type = "durable-object"
+storage = "sqlite"
+
+# Tests (Vitest) et `npm run dev` sans Docker : le relais n'est pas construit en local (ctx.container absent).
+# Pour essayer le relais avec wrangler dev, passer à true (Docker requis).
+[dev]
+enable_containers = false

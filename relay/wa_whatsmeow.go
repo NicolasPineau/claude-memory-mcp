@@ -1,0 +1,226 @@
+//go:build whatsmeow
+
+package main
+
+// Implémentation de WA avec whatsmeow (go.mau.fi/whatsmeow), compilée par le Dockerfile (-tags whatsmeow).
+// Lecture seule : aucun envoi de message, aucune modification du compte.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+)
+
+func init() { newWA = func() WA { return &waClient{} } }
+
+type waClient struct {
+	store  *sqlstore.Container
+	client *whatsmeow.Client
+}
+
+func (w *waClient) Open(ctx context.Context, path string) error {
+	// Journal en mode DELETE : tout est dans un seul fichier, rendu tel quel au Durable Object.
+	c, err := sqlstore.New(ctx, "sqlite3", "file:"+path+"?_foreign_keys=on&_journal_mode=DELETE", waLog.Noop)
+	if err != nil {
+		return err
+	}
+	dev, err := c.GetFirstDevice(ctx)
+	if err != nil {
+		c.Close()
+		return err
+	}
+	w.store = c
+	w.client = whatsmeow.NewClient(dev, waLog.Noop)
+	w.client.EnableAutoReconnect = false
+	return nil
+}
+
+func (w *waClient) LoggedIn() bool { return w.client != nil && w.client.Store.ID != nil }
+
+// content extrait le texte, le type de média et le message cité.
+func content(m *waE2E.Message) (text, media, reply string) {
+	if m == nil {
+		return
+	}
+	ctxReply := func(ci *waE2E.ContextInfo) string { return ci.GetStanzaID() }
+	switch {
+	case m.GetConversation() != "":
+		text = m.GetConversation()
+	case m.GetExtendedTextMessage() != nil:
+		text, reply = m.GetExtendedTextMessage().GetText(), ctxReply(m.GetExtendedTextMessage().GetContextInfo())
+	case m.GetImageMessage() != nil:
+		text, media, reply = m.GetImageMessage().GetCaption(), "photo", ctxReply(m.GetImageMessage().GetContextInfo())
+	case m.GetVideoMessage() != nil:
+		text, media, reply = m.GetVideoMessage().GetCaption(), "video", ctxReply(m.GetVideoMessage().GetContextInfo())
+	case m.GetAudioMessage() != nil:
+		media, reply = "vocal", ctxReply(m.GetAudioMessage().GetContextInfo())
+	case m.GetDocumentMessage() != nil:
+		d := m.GetDocumentMessage()
+		text, media = d.GetCaption(), "document"
+		if text == "" {
+			text = d.GetFileName()
+		}
+	case m.GetStickerMessage() != nil, m.GetLocationMessage() != nil, m.GetContactMessage() != nil:
+		media = "autre"
+	}
+	return
+}
+
+func raw(e *events.Message) RawMessage {
+	text, media, reply := content(e.Message)
+	return RawMessage{
+		ID: e.Info.ID, ChatJID: e.Info.Chat.String(), SenderJID: e.Info.Sender.String(), SenderName: e.Info.PushName,
+		FromMe: e.Info.IsFromMe, Timestamp: e.Info.Timestamp, Text: text, Media: media, ReplyTo: reply,
+	}
+}
+
+func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessage, []RawChat, error) {
+	var mu sync.Mutex
+	msgs := []RawMessage{}
+	chats := map[string]RawChat{}
+	last := time.Now()
+	loggedOut, offline := false, false
+	touch := func() { last = time.Now() }
+	w.client.AddEventHandler(func(evt any) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch v := evt.(type) {
+		case *events.Message:
+			msgs = append(msgs, raw(v))
+			touch()
+		case *events.HistorySync:
+			for _, conv := range v.Data.GetConversations() {
+				jid, err := types.ParseJID(conv.GetID())
+				if err != nil {
+					continue
+				}
+				if conv.GetName() != "" {
+					chats[jid.String()] = RawChat{JID: jid.String(), Name: conv.GetName()}
+				}
+				for _, hm := range conv.GetMessages() {
+					if e, err := w.client.ParseWebMessage(jid, hm.GetMessage()); err == nil {
+						msgs = append(msgs, raw(e))
+					}
+				}
+			}
+			touch()
+		case *events.LoggedOut:
+			loggedOut = true
+		case *events.OfflineSyncCompleted:
+			offline = true
+			touch()
+		}
+	})
+	if err := w.client.Connect(); err != nil {
+		return nil, nil, err
+	}
+wait:
+	for {
+		mu.Lock()
+		quiet, lo, off := time.Since(last), loggedOut, offline
+		mu.Unlock()
+		if lo {
+			return nil, nil, ErrLoggedOut
+		}
+		// Fin : file hors ligne reçue et 3 s de calme, ou `idle` sans rien de neuf.
+		if (off && quiet > 3*time.Second) || quiet > idle {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			break wait
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	// Noms des groupes et des contacts (découverte) ; échecs sans gravité.
+	gctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if groups, err := w.client.GetJoinedGroups(gctx); err == nil {
+		for _, g := range groups {
+			chats[g.JID.String()] = RawChat{JID: g.JID.String(), Name: g.GroupName.Name, Members: len(g.Participants)}
+		}
+	}
+	if contacts, err := w.client.Store.Contacts.GetAllContacts(gctx); err == nil {
+		for jid, c := range contacts {
+			name := c.FullName
+			if name == "" {
+				name = c.PushName
+			}
+			if _, ok := chats[jid.String()]; !ok && name != "" {
+				chats[jid.String()] = RawChat{JID: jid.String(), Name: name}
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	list := make([]RawChat, 0, len(chats))
+	for _, c := range chats {
+		list = append(list, c)
+	}
+	return msgs, list, nil
+}
+
+func (w *waClient) StartPairing(ctx context.Context) (<-chan PairEvent, error) {
+	if w.LoggedIn() {
+		return nil, errors.New("appareil déjà lié")
+	}
+	qr, err := w.client.GetQRChannel(ctx)
+	if err != nil {
+		return nil, err
+	}
+	connected := make(chan struct{}, 1)
+	w.client.AddEventHandler(func(evt any) {
+		if _, ok := evt.(*events.Connected); ok {
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+		}
+	})
+	if err := w.client.Connect(); err != nil {
+		return nil, err
+	}
+	out := make(chan PairEvent, 4)
+	go func() {
+		defer close(out)
+		for e := range qr {
+			switch e.Event {
+			case "code":
+				out <- PairEvent{Code: e.Code, Timeout: e.Timeout}
+			case "success":
+				// Laisse whatsmeow finir l'appairage (clés enregistrées) avant de rendre la session.
+				select {
+				case <-connected:
+				case <-time.After(15 * time.Second):
+				}
+				time.Sleep(2 * time.Second)
+				out <- PairEvent{Done: true}
+				return
+			default:
+				out <- PairEvent{Err: fmt.Errorf("liaison : %s", e.Event)}
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+func (w *waClient) Close() error {
+	if w.client != nil {
+		w.client.Disconnect()
+	}
+	if w.store != nil {
+		return w.store.Close()
+	}
+	return nil
+}
