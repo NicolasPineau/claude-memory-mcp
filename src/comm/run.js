@@ -1,6 +1,8 @@
 import { sendNtfy } from "../alerts/ntfy.js";
 import { runAnalysis } from "./analyze.js";
 import { fileInfos } from "./file.js";
+import { containerBlocked, purgeOnce } from "./guard.js";
+import { gmailConfigured, syncGmail } from "./gmail.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
@@ -19,6 +21,10 @@ export function retryDelayMs(failCount) {
 async function whatsapp(db, env, at, relay, send) {
   const acc = await getAccount(db, "whatsapp");
   if (!acc || acc.status === "deconnecte" || acc.status === "expire") return { status: "ignore" };
+  if (await containerBlocked(db, at)) {
+    await systemAlert(db, env, "container", "Plafond de minutes de container atteint aujourd'hui : synchro WhatsApp arrêtée jusqu'à minuit UTC.", { at, send });
+    return { status: "plafond" };
+  }
   if (acc.status === "erreur" && acc.last_attempt && at.getTime() - Date.parse(acc.last_attempt) < retryDelayMs(acc.fail_count) - 60_000) return { status: "attente" };
   const r = await collectWhatsApp(db, env, { at, relay });
   if (r.status === "expire") await systemAlert(db, env, "whatsapp-expire", "WhatsApp est délié ou la session a expiré : relie WhatsApp dans /admin › Canaux.", { at, period: "once", send, priority: 5 });
@@ -27,7 +33,18 @@ async function whatsapp(db, env, at, relay, send) {
   return r;
 }
 
-export async function runComm(db, env, { at = new Date(), relay = relayStub(env), fetchFn = fetch, send = sendNtfy, adapters = {} } = {}) {
+// Appli Android muette depuis plus de 24 h : une alerte par jour au plus et par appareil (pastille dans /admin).
+async function silentDevices(db, env, at, send) {
+  const limit = new Date(at.getTime() - 86400_000).toISOString().slice(0, 19) + "Z";
+  const rows = (await db.prepare("SELECT id, name FROM comm_devices WHERE revoked_at IS NULL AND COALESCE(last_seen_at, created_at) < ?").bind(limit).all()).results;
+  for (const d of rows) await systemAlert(db, env, `appareil-${d.id}`, `L'appli Android « ${d.name} » n'a rien envoyé depuis plus de 24 h (téléphone éteint, appli arrêtée ou optimisation de batterie ?).`, { at, send });
+  return rows.length;
+}
+
+// Adaptateurs HTTP lus par le Worker (le relais WhatsApp et l'appli Android sont à part).
+export const defaultAdapters = (env) => (gmailConfigured(env) ? { gmail: syncGmail } : {});
+
+export async function runComm(db, env, { at = new Date(), relay = relayStub(env), fetchFn = fetch, send = sendNtfy, adapters = defaultAdapters(env) } = {}) {
   const out = {};
   const step = async (name, fn) => {
     try { out[name] = await fn(); } catch (e) { out[name] = { status: "erreur", error: e.message }; }
@@ -37,5 +54,7 @@ export async function runComm(db, env, { at = new Date(), relay = relayStub(env)
   await step("analyse", () => runAnalysis(db, env, { at, fetchFn, send }));
   await step("rangement", () => fileInfos(db, { at }));
   await step("alertes", () => sendCommAlerts(db, env, { at, send }));
+  await step("appareils", () => silentDevices(db, env, at, send));
+  await step("purge", () => purgeOnce(db, at));
   return out;
 }
