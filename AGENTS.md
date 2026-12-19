@@ -17,6 +17,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/alerts/ntfy.js` | Alertes ntfy des tâches (Cron toutes les 15 min) : plages, relances, liens signés (HMAC, 7 jours) |
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
+| `src/google/people.js` | Contacts Google du compte perso (API People, même connexion que Gmail, scope `contacts`) : copie locale (`google_contacts`, `google_contact_keys`), synchro incrémentale, noms et fusion des fiches, lier / séparer / ajouter côté Google |
 | `src/comm/crypto.js` | Chiffrement des secrets des canaux (AES-GCM, clé dérivée de `MEMORY_SECRET` par HKDF) |
 | `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, session et lot écrits dans une même transaction, lot en attente jusqu'à `ack(batch_id)`, alarme qui arrête un container resté allumé) |
 | `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et des fiches, volumes par fiche (`comm_activity`), stockage des messages retenus par le suivi (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |
@@ -31,8 +32,8 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, pannes `healthLines`, ligne « Canaux » de `list_projects`) |
 | `src/comm/file.js` | Rangement des infos « à ranger » : un souvenir par conversation et par projet (tag `canaux`), une ligne par info |
 | `src/comm/guard.js` | Plafond de minutes de container (coupure dure), purge de rétention quotidienne |
-| `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly`), découverte, `history.list`, filtre amont (promotions, newsletters), corps lu seulement pour les suivis |
-| `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification, outlook) |
+| `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly` + `contacts`), découverte, `history.list`, onglet Principale seul en suivi auto, corps lu seulement pour les mails gardés |
+| `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification) |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |

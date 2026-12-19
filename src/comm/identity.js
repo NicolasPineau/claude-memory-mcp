@@ -47,6 +47,6 @@ export const NAME_SQL = `COALESCE(NULLIF(memory_name, ''), NULLIF(google_name, '
 // Recalcule le nom affiché (colonne name) de fiches données, ou de toutes.
 export async function refreshNames(db, ids = null) {
   if (ids && !ids.length) return;
-  const where = ids ? `WHERE id IN (${ids.map(Number).filter(Number.isInteger).join(",") || 0})` : "";
-  await db.prepare(`UPDATE comm_contacts SET name = ${NAME_SQL} ${where}`).run();
+  const where = ids ? `AND id IN (${ids.map(Number).filter(Number.isInteger).join(",") || 0})` : "";
+  await db.prepare(`UPDATE comm_contacts SET name = ${NAME_SQL} WHERE name IS NOT ${NAME_SQL} ${where}`).run();
 }

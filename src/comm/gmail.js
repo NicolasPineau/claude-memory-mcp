@@ -4,7 +4,7 @@ import { getAccount, setAccount, storeBatch } from "./collect.js";
 import { systemAlert } from "./notify.js";
 import { selectIn } from "./store.js";
 import { keepMessage } from "./policy.js";
-import { commSettings } from "./settings.js";
+import { commSettings, setSetting } from "./settings.js";
 
 // ------------------------------------------------------------------ adaptateur Gmail (perso), lecture seule
 // Même client OAuth que Google Agenda (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET), scope gmail.readonly, retour sur
@@ -15,6 +15,10 @@ import { commSettings } from "./settings.js";
 // rappels de Google Agenda (déjà synchronisé) sont toujours écartés. Le corps n'est demandé que pour un mail gardé ; le
 // reste sert à la découverte (expéditeur, volume), sans texte.
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+// V2 : contacts Google du même compte (lecture et écriture, API People), demandés avec Gmail. Une connexion faite avant la
+// V2 ne les a pas : reconnexion nécessaire (signalée dans /admin).
+export const CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts";
+export const hasContactsScope = (scopes) => String(scopes || "").split(/\s+/).includes(CONTACTS_SCOPE);
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -28,7 +32,7 @@ export const gmailConfigured = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CL
 export const gmailRedirect = (origin) => `${origin}/admin/gmail/callback`;
 
 export function gmailAuthUrl(env, origin, state) {
-  const q = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: gmailRedirect(origin), response_type: "code", scope: GMAIL_SCOPE, access_type: "offline", prompt: "consent", state });
+  const q = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: gmailRedirect(origin), response_type: "code", scope: `${GMAIL_SCOPE} ${CONTACTS_SCOPE}`, access_type: "offline", prompt: "consent", state });
   return `${AUTH_URL}?${q}`;
 }
 
@@ -60,9 +64,21 @@ export async function connectGmail(db, env, origin, code, fetchFn = fetch) {
   const t = await token(env, { code, grant_type: "authorization_code", redirect_uri: gmailRedirect(origin) }, fetchFn);
   if (!t.refresh_token) throw new Error("Google n'a pas renvoyé de jeton de rafraîchissement : retire l'accès de l'app dans ton compte Google, puis reconnecte.");
   const profile = await api(fetchFn, t.access_token, "/profile");
-  const secret = await encryptText(env.MEMORY_SECRET, JSON.stringify({ refresh_token: t.refresh_token, email: String(profile.emailAddress || "").toLowerCase() }));
+  const secret = await encryptText(env.MEMORY_SECRET, JSON.stringify({ refresh_token: t.refresh_token, email: String(profile.emailAddress || "").toLowerCase(), scopes: t.scope || GMAIL_SCOPE }));
+  // Droit sur les contacts (non secret, lu par /admin sans déchiffrer le jeton) ; nouvelle synchro complète des contacts.
+  await setSetting(db, "gc_scope", hasContactsScope(t.scope) ? "1" : "0");
+  await setSetting(db, "gc_sync_token", "");
   // cursor « discover:<historyId> » : la première synchro fait la découverte des 30 derniers jours, puis repart de ce historyId.
   await setAccount(db, "gmail", { status: "connecte", secret_enc: secret, cursor: `discover:${profile.historyId}`, last_error: null, fail_count: 0, retry_after: null });
+}
+
+// Jeton d'accès du compte Google connecté (Gmail, et contacts si le droit a été donné). null si non connecté.
+export async function googleAccess(db, env, fetchFn = fetch) {
+  const acc = await getAccount(db, "gmail");
+  if (!gmailConfigured(env) || !acc?.secret_enc || acc.status === "deconnecte" || acc.status === "expire") return null;
+  const sec = JSON.parse(await decryptText(env.MEMORY_SECRET, acc.secret_enc));
+  const t = await token(env, { refresh_token: sec.refresh_token, grant_type: "refresh_token" }, fetchFn);
+  return { access: t.access_token, email: sec.email, scopes: sec.scopes || GMAIL_SCOPE };
 }
 
 const header = (msg, name) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";

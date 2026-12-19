@@ -12,6 +12,7 @@ import { handleAlerts } from "../comm/notify.js";
 import { generateKey, sha256hex } from "../auth/keys.js";
 import { MODES, mergeContacts, syncChatGroups } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
+import { contactsState, syncContacts } from "../google/people.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
 // Appelé par adminApi (src/admin/api.js) ; les écritures sont déjà filtrées (origine, quota) par src/admin/index.js.
@@ -81,6 +82,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const d1 = Object.fromEntries((quota?.rows || []).filter((r) => r.metric.startsWith("d1_")).map((r) => [r.metric, { valeur: r.value, limite: r.limit }]));
     return jsonOk({ canaux, whatsapp, gmail_configure: gmailConfigured(env), relais_configure: !!relay, cle_api: !!env.ANTHROPIC_API_KEY, ntfy: !!env.NTFY_TOPIC,
       pannes: await healthLines(db, env), appareils_actifs: (await db.prepare("SELECT COUNT(*) n FROM comm_devices WHERE revoked_at IS NULL").first()).n, compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
+      contacts_google: await contactsState(db),
       contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE mode = 'toujours'").first()).n,
       alertes_ouvertes: (await db.prepare("SELECT COUNT(*) n FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").first()).n });
   }
@@ -234,6 +236,12 @@ export async function commApi(request, db, path, url, env, quota = null) {
     if (!Number.isInteger(keepId) || !Number.isInteger(dropId) || keepId === dropId) fail(400, "Choisis deux contacts différents (garder, absorber).");
     if (!(await mergeContacts(db, keepId, dropId))) fail(404, "Contact introuvable.");
     return jsonOk({ ok: true });
+  }
+  // Contacts Google : synchro manuelle (sinon une fois par heure avec le cron).
+  if (res === "comm-synchro" && id === "contacts" && m === "POST") {
+    const r = await syncContacts(db, env, { force: true });
+    if (r.status !== "ok" && r.status !== "resynchro") fail(r.status === "ignore" ? 409 : 502, `Synchro impossible : ${r.error || r.reason}.`);
+    return jsonOk({ ok: true, ...r });
   }
   if (res === "comm-synchro" && id === "whatsapp" && m === "POST") {
     if (await containerBlocked(db)) fail(429, "Plafond de minutes de container atteint aujourd'hui (réglable).");

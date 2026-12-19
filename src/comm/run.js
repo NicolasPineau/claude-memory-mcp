@@ -3,6 +3,7 @@ import { runAnalysis } from "./analyze.js";
 import { fileInfos } from "./file.js";
 import { containerBlocked, purgeOnce } from "./guard.js";
 import { gmailConfigured, syncGmail } from "./gmail.js";
+import { syncContacts } from "../google/people.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
@@ -42,7 +43,8 @@ async function silentDevices(db, env, at, send) {
 }
 
 // Adaptateurs HTTP lus par le Worker (le relais WhatsApp et l'appli Android sont à part).
-export const defaultAdapters = (env) => (gmailConfigured(env) ? { gmail: syncGmail } : {});
+// Contacts Google (même connexion que Gmail) : noms des fiches et liens entre numéros et adresses, une fois par heure.
+export const defaultAdapters = (env) => (gmailConfigured(env) ? { gmail: syncGmail, contacts: syncContacts } : {});
 
 export async function runComm(db, env, { at = new Date(), relay = relayStub(env), fetchFn = fetch, send = sendNtfy, adapters = defaultAdapters(env) } = {}) {
   const out = {};
