@@ -3,7 +3,7 @@ import { OPEN_STATUSES, parisNow, shortDate, shortTime } from "../../db/tasks.js
 import { now } from "../../util.js";
 import { CHANNEL_LABEL } from "../../comm/notify.js";
 import { ALERT_FROM, age, excerpt, pendingReplies, when } from "../../comm/briefing.js";
-import { CHANNELS, MSG_GROUP, PRIORITIES } from "../../comm/store.js";
+import { CHANNELS, MSG_GROUP, PRIORITIES, idChannel } from "../../comm/store.js";
 import { readOnlyError } from "../placement.js";
 import { RO, WR, groupeArg, int, str } from "../tool-helpers.js";
 
@@ -212,11 +212,11 @@ export const COMM_TOOLS = {
       let targets = [];
       if (isAddress || a.canal) {
         const addr = cible.includes("@") || a.canal === "outlook" ? cible.toLowerCase() : cible;
-        const id = await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.group_id, c.followed FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.address = ? ${a.canal ? "AND i.channel = ?" : ""} AND ${acl.sqlIn("c.group_id")} LIMIT 2`).bind(addr, ...(a.canal ? [a.canal] : [])).all();
+        const id = await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.group_id, c.followed FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.address = ? ${a.canal ? "AND i.channel = ?" : ""} AND ${acl.sqlIn("c.group_id")} LIMIT 2`).bind(addr, ...(a.canal ? [idChannel(a.canal)] : [])).all();
         targets = id.results;
         if (!targets.length && a.action === "suivre" && (isAddress || a.canal === "outlook")) {
           // Adresse inconnue : contact et identité créés, suivis (chemin normal pour un expéditeur Outlook).
-          const channel = a.canal || (cible.includes("@") ? "gmail" : "sms");
+          const channel = idChannel(a.canal || (cible.includes("@") ? "gmail" : "sms"));
           const gid = groupId ?? acl.defaultGroupId;
           if (!gid || !acl.canRead(gid)) return "Erreur : précise `groupe` (voir list_groups).";
           if (!acl.canWrite(gid)) return readOnlyError(acl, gid);
