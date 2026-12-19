@@ -28,6 +28,7 @@ import { syncGoogle } from "./google/calendar.js";
 export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
 import { isCommMinute, runComm } from "./comm/run.js";
+import { handleIngest } from "./comm/ingest.js";
 
 // ------------------------------------------------------------------ routage
 export default {
@@ -74,6 +75,12 @@ export default {
       const refused = await quotaRefusal();
       if (refused) return refused;
       return handleTaskLink(request, env, parts);
+    }
+
+    // Appli Android compagnon : POST /comm/ingest (clé d'appareil dans l'en-tête Authorization, quota vérifié).
+    if (parts.length === 2 && parts[0] === "comm" && parts[1] === "ingest") {
+      await ensureSchema(db);
+      return handleIngest(request, env);
     }
 
     // Liens des alertes des canaux : /c/<jeton signé>[/traite].

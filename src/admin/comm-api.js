@@ -5,6 +5,8 @@ import { addUsage, usageOf } from "../comm/usage.js";
 import { collectWhatsApp, getAccount, relayStub, setAccount } from "../comm/collect.js";
 import { budgetState } from "../comm/claude.js";
 import { containerBlocked } from "../comm/guard.js";
+import { gmailConfigured, syncGmail } from "../comm/gmail.js";
+import { generateKey, sha256hex } from "../auth/keys.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
 // Appelé par adminApi (src/admin/api.js) ; les écritures sont déjà filtrées (origine, quota) par src/admin/index.js.
@@ -68,7 +70,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
     if (relay) { try { whatsapp = await relay.state(); } catch (e) { whatsapp = { erreur: e.message }; } }
     const reglages = await commSettings(db);
     const d1 = Object.fromEntries((quota?.rows || []).filter((r) => r.metric.startsWith("d1_")).map((r) => [r.metric, { valeur: r.value, limite: r.limit }]));
-    return jsonOk({ canaux, whatsapp, compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
+    return jsonOk({ canaux, whatsapp, gmail_configure: gmailConfigured(env), compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
       contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE followed = 1").first()).n,
       alertes_ouvertes: (await db.prepare("SELECT COUNT(*) n FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").first()).n });
   }
@@ -163,6 +165,55 @@ export async function commApi(request, db, path, url, env, quota = null) {
     if (r.seconds) await addUsage(db, { container_seconds: r.seconds });
     if (r.status === "linked") await setAccount(db, "whatsapp", { status: "connecte", last_error: null, fail_count: 0 });
     return jsonOk({ ok: true, ...r });
+  }
+  // Gmail : déconnexion (jeton oublié) et synchro manuelle. La connexion passe par /admin/gmail/connect (OAuth).
+  if (res === "comm-lien" && id === "gmail" && m === "DELETE") {
+    await setAccount(db, "gmail", { status: "deconnecte", secret_enc: null, cursor: null, last_error: null, fail_count: 0, retry_after: null });
+    return jsonOk({ ok: true });
+  }
+  if (res === "comm-synchro" && id === "gmail" && m === "POST") {
+    if (!gmailConfigured(env)) fail(503, "Gmail non configuré (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET).");
+    await setAccount(db, "gmail", { retry_after: null });
+    const r = await syncGmail(db, env);
+    if (r.status !== "ok") fail(r.status === "ignore" ? 409 : 502, `Synchro impossible : ${r.error || r.reason}.`);
+    return jsonOk({ ok: true, ...r });
+  }
+  // Appareils (appli Android) : la clé n'est affichée qu'une fois, en texte et en QR code ; seul son hash est stocké.
+  if (res === "comm-appareils" && !id && m === "GET") {
+    const appareils = (await db.prepare("SELECT id, name, created_at, last_seen_at, revoked_at FROM comm_devices ORDER BY revoked_at IS NOT NULL, created_at DESC").all()).results;
+    const limit = new Date(Date.now() - 86400_000).toISOString();
+    for (const a of appareils) a.muet = !a.revoked_at && (!a.last_seen_at || a.last_seen_at < limit);
+    return jsonOk({ appareils });
+  }
+  if (res === "comm-appareils" && !id && m === "POST") {
+    const nom = String((await body(request)).nom || "").trim().slice(0, 100);
+    if (!nom) fail(400, "Le nom est obligatoire.");
+    const key = generateKey();
+    const r = await db.prepare("INSERT INTO comm_devices(name, key_hash, created_at) VALUES (?, ?, ?)").bind(nom, await sha256hex(key), now()).run();
+    return jsonOk({ ok: true, id: r.meta.last_row_id, cle: key, url: url.origin, qr: JSON.stringify({ url: url.origin, key }) });
+  }
+  if (res === "comm-appareils" && id && m === "DELETE") {
+    const r = await db.prepare("UPDATE comm_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), Number(id)).run();
+    if (!r.meta.changes) fail(404, "Appareil introuvable ou déjà révoqué.");
+    return jsonOk({ ok: true });
+  }
+  // Fusion de deux contacts (une même personne vue sur deux canaux) : identités et messages rattachés à `garder`.
+  if (res === "comm-fusion" && !id && m === "POST") {
+    const b = await body(request), keepId = Number(b.garder), dropId = Number(b.absorber);
+    if (!Number.isInteger(keepId) || !Number.isInteger(dropId) || keepId === dropId) fail(400, "Choisis deux contacts différents (garder, absorber).");
+    const keep = await db.prepare("SELECT * FROM comm_contacts WHERE id = ?").bind(keepId).first();
+    const drop = await db.prepare("SELECT * FROM comm_contacts WHERE id = ?").bind(dropId).first();
+    if (!keep || !drop) fail(404, "Contact introuvable.");
+    const rank = { critique: 0, important: 1, normal: 2 };
+    const priority = rank[drop.priority] < rank[keep.priority] && drop.followed ? drop.priority : keep.priority;
+    await db.batch([
+      db.prepare("UPDATE comm_identities SET contact_id = ? WHERE contact_id = ?").bind(keepId, dropId),
+      db.prepare("UPDATE comm_messages SET contact_id = ? WHERE contact_id = ?").bind(keepId, dropId),
+      db.prepare("UPDATE comm_contacts SET followed = ?, instruction = ?, priority = ?, project_id = ?, updated_at = ? WHERE id = ?")
+        .bind(keep.followed || drop.followed ? 1 : 0, keep.instruction || drop.instruction, priority, keep.project_id ?? drop.project_id, now(), keepId),
+      db.prepare("DELETE FROM comm_contacts WHERE id = ?").bind(dropId),
+    ]);
+    return jsonOk({ ok: true });
   }
   if (res === "comm-synchro" && id === "whatsapp" && m === "POST") {
     if (await containerBlocked(db)) fail(429, "Plafond de minutes de container atteint aujourd'hui (réglable).");
