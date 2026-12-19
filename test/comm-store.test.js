@@ -4,7 +4,7 @@ import { ensureSchema, resetSchemaCache } from "../src/db/schema.js";
 import { ingest, validateMessage } from "../src/comm/store.js";
 import { collectWhatsApp, storeBatch } from "../src/comm/collect.js";
 import { linkIdentity, splitIdentity } from "../src/comm/fiches.js";
-import { listFiches } from "../src/comm/fiche-view.js";
+import { listFiches, volumesSince } from "../src/comm/fiche-view.js";
 import { qrMatrix } from "../src/admin/qr.js";
 import { adminPage } from "../src/admin/page.js";
 
@@ -29,7 +29,7 @@ describe("migration v9 → v10", () => {
       await ensureSchema(env.DB);
       if (i === 0) await env.DB.prepare("UPDATE schema_meta SET value = '9' WHERE key = 'version'").run();
     }
-    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("12");
+    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("13");
     expect((await q("SELECT channel, status FROM comm_accounts ORDER BY channel")).map((r) => r.channel)).toEqual(["call", "gmail", "notification", "sms", "whatsapp"]);
   });
 });
@@ -243,5 +243,11 @@ describe("QR code", () => {
     expect(qrMatrix("https://memory.example/admin", 2).map((r) => r.map((c) => (c ? 1 : 0)).join("")).join("|")).toBe(REF);
     expect(qrMatrix("x").length).toBe(21);
     expect(qrMatrix("2@" + "a".repeat(240)).length).toBeGreaterThan(57);
+  });
+
+  it("volumes : affichés depuis le début du comptage tant qu'il a moins de 30 jours", async () => {
+    const start = await volumesSince(env.DB);
+    expect(start).toBeTruthy(); // posé par la migration
+    expect(await volumesSince(env.DB, new Date(Date.parse(start) + 31 * 86400_000))).toBeNull();
   });
 });

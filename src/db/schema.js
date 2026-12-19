@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -217,6 +217,10 @@ async function migrate(db) {
       WHERE contact_id IS NOT NULL AND kind = 'prive' AND (SELECT group_id FROM comm_contacts c WHERE c.id = comm_chats.contact_id) IS NOT NULL`).run();
     await refreshNames(db);
   }
+
+  // v13 : début du comptage des volumes par fiche (avant, rien n'était compté) : l'écran dit « depuis 1 h » au lieu de
+  // laisser croire à 0 message sur 30 jours.
+  if (version < 13) await db.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES ('comm_volumes_since', ?)").bind(now()).run();
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

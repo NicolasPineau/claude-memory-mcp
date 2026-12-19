@@ -99,6 +99,15 @@ function commClient(qrMatrix) {
     $$('input[name="fcanal"]').forEach((r) => r.onchange = () => { cs.canal = r.value; cs.tout = false; loadFiches(); });
     loadFiches();
   }
+  // Période des volumes : « sur 30 jours », ou depuis le début du comptage s'il est plus récent.
+  function periode(since) {
+    if (!since) return "sur 30 jours";
+    const h = (Date.now() - Date.parse(since)) / 3600e3;
+    if (h < 1) return "depuis moins d'une heure";
+    if (h < 24) return "depuis " + Math.floor(h) + " h";
+    const d = Math.floor(h / 24);
+    return "depuis " + d + (d > 1 ? " jours" : " jour");
+  }
   async function loadFiches() {
     const p = new URLSearchParams({ q: cs.q, canal: cs.canal, tout: cs.tout ? "1" : "" });
     const j = await api("GET", "comm-fiches?" + p), el = $("#flist");
@@ -106,7 +115,7 @@ function commClient(qrMatrix) {
     const max = Math.max(1, ...j.fiches.map((f) => f.volume));
     el.innerHTML = (j.fiches.map((f) => '<div class="fr" data-ref="' + f.ref + '">' + avatar(f) + '<div class="fn"><b>' + esc(f.name || "(sans nom)") + '</b><div class="ics">' +
       (f.type === "g" ? icon("groupe", "Groupe WhatsApp") : "") + f.channels.map((c) => '<span title="' + esc(CH[c] || c) + (f.off.includes(c) ? " (coupé)" : "") + '">' + icon(c, CH[c]).replace('class="ci"', 'class="ci' + (f.off.includes(c) ? " off" : "") + '"') + "</span>").join("") +
-      '<span class="vb" title="' + f.volume + ' messages sur 30 jours"><i style="width:' + Math.round((f.volume / max) * 100) + '%"></i></span><span class="meta" style="margin-left:6px">' + f.volume + "</span></div></div>" +
+      '<span class="vb" title="' + f.volume + ' messages ' + periode(j.since) + '"><i style="width:' + Math.round((f.volume / max) * 100) + '%"></i></span><span class="meta" style="margin-left:6px">' + f.volume + "</span></div></div>" +
       badge(f) + '<button type="button" class="ib" title="Réglages de la fiche">⚙</button></div>').join("") || '<p class="empty">Aucune fiche' + (cs.q ? " pour cette recherche" : " : elles apparaissent après la première synchro") + ".</p>") +
       (j.autres ? '<div class="acts"><button type="button" id="fmore">Voir les ' + j.autres + " autres</button></div>" : "");
     $$("[data-ref]", el).forEach((r) => r.onclick = () => ficheView(r.dataset.ref));
@@ -125,7 +134,7 @@ function commClient(qrMatrix) {
     el.innerHTML = '<section class="card"><div class="tb"><button type="button" id="fback">‹ Fiches</button><span class="sp"></span>' + badge(f) + "</div>" +
       '<div style="display:flex;gap:12px;align-items:center;margin:10px 0">' + avatar(f) + "<div><h2 style=\"margin:0\">" + esc(f.name || "(sans nom)") + '</h2><span class="meta">' +
       (person ? (f.google ? "Contact Google : " + esc(f.google.name || "(sans nom)") : "Absent du carnet Google") : "Groupe WhatsApp" + (f.members ? " · " + f.members + " membres" : "")) +
-      " · actif " + esc(when(f.last)) + " · " + f.volume.reduce((s, v) => s + v.n, 0) + " message(s) sur 30 jours</span></div></div>" +
+      " · actif " + esc(when(f.last)) + " · " + f.volume.reduce((s, v) => s + v.n, 0) + " message(s) " + periode(j.since) + "</span></div></div>" +
       '<form id="ff">' +
       '<div class="blk"><b>Suivi</b>' + seg("mode", MODE, f.mode) + '<p class="meta">Auto : suivi modéré tant que ' + (person ? "la personne" : "le groupe") + " est actif dans les 30 jours ; Toujours : la consigne décide ; Jamais : rien n'est gardé.</p></div>" +
       '<div class="blk"><b>Priorité (tous ses canaux)</b>' + seg("priorite", PRI, f.priority) + "</div>" +

@@ -20,6 +20,13 @@ const like = (q) => `%${String(q).trim().replace(/[\\%_]/g, (c) => "\\" + c)}%`;
 
 // Fiches les plus actives sur 30 jours (messages gardés ou non), triées par volume ; recherche et filtre par canal.
 // Renvoie { fiches, total }. Une fiche : { ref, type, id, name, mode, priority, channels (identités), off, volume, last, google }.
+// Début des volumes affichés : il y a 30 jours, ou le début du comptage s'il est plus récent (null : 30 jours pleins).
+export async function volumesSince(db, at = new Date()) {
+  const r = await db.prepare("SELECT value FROM settings WHERE key = 'comm_volumes_since'").first();
+  const cutoff = new Date(at.getTime() - LIST_DAYS * 86400_000).toISOString();
+  return r && r.value > cutoff ? r.value : null;
+}
+
 export async function listFiches(db, { q = "", canal = "", offset = 0, limit = TOP, scope = all, at = new Date() } = {}) {
   const since = new Date(at.getTime() - LIST_DAYS * 86400_000).toISOString().slice(0, 10);
   const where = [], params = [since, since];
