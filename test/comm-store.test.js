@@ -3,13 +3,17 @@ import { admin, env, group, schema } from "./helpers.js";
 import { ensureSchema, resetSchemaCache } from "../src/db/schema.js";
 import { ingest, validateMessage } from "../src/comm/store.js";
 import { collectWhatsApp, storeBatch } from "../src/comm/collect.js";
+import { linkIdentity, splitIdentity } from "../src/comm/fiches.js";
 import { qrMatrix } from "../src/admin/qr.js";
 import { adminPage } from "../src/admin/page.js";
 
 beforeEach(schema);
 
+// Dates relatives : le suivi automatique ne garde rien de plus vieux que 30 jours.
+const ago = (h) => new Date(Date.now() - h * 3600_000).toISOString().slice(0, 19) + "Z";
+const H1 = ago(24);
 export const msg = (o = {}) => ({
-  channel: "whatsapp", source_id: "m" + Math.random().toString(36).slice(2), from_me: false, sent_at: "2026-12-18T10:00:00Z", text: "Bonjour",
+  channel: "whatsapp", source_id: "m" + Math.random().toString(36).slice(2), from_me: false, sent_at: H1, text: "Bonjour",
   chat: { source_id: "g1@g.us", name: "Parents CM2", kind: "groupe", members: 20 }, author: { address: "100@s.whatsapp.net", name: "Paul" }, ...o,
 });
 const valid = (list) => list.map((m) => validateMessage(m).msg);
@@ -24,8 +28,27 @@ describe("migration v9 → v10", () => {
       await ensureSchema(env.DB);
       if (i === 0) await env.DB.prepare("UPDATE schema_meta SET value = '9' WHERE key = 'version'").run();
     }
-    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("11");
-    expect((await q("SELECT channel, status FROM comm_accounts ORDER BY channel")).map((r) => r.channel)).toEqual(["call", "gmail", "notification", "outlook", "sms", "whatsapp"]);
+    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("12");
+    expect((await q("SELECT channel, status FROM comm_accounts ORDER BY channel")).map((r) => r.channel)).toEqual(["call", "gmail", "notification", "sms", "whatsapp"]);
+  });
+});
+
+describe("migration v11 → v12", () => {
+  it("suivi → mode, réglages d'une conversation privée suivie passés à la fiche, clés, fiches de même numéro fusionnées, Outlook retiré", async () => {
+    const ts = "2026-12-01T10:00:00Z", run = (sql, ...p) => env.DB.prepare(sql).bind(...p).run();
+    await run("INSERT INTO comm_accounts(channel, status) VALUES ('outlook', 'connecte')");
+    await run("INSERT INTO comm_contacts(id, name, followed, priority, created_at, updated_at) VALUES (1, 'Paul', 0, 'normal', ?1, ?1), (2, 'Paulo SMS', 0, 'normal', ?1, ?1), (3, 'Léa', 1, 'important', ?1, ?1)", ts);
+    await run("INSERT INTO comm_identities(contact_id, channel, address) VALUES (1, 'whatsapp', '33611111111@s.whatsapp.net'), (2, 'tel', '+33611111111'), (3, 'gmail', 'lea@exemple.fr')");
+    await run("INSERT INTO comm_chats(channel, source_id, name, kind, followed, priority, instruction, created_at, updated_at) VALUES ('whatsapp', '33611111111@s.whatsapp.net', 'Paul', 'prive', 1, 'critique', 'tout', ?1, ?1), ('whatsapp', 'g@g.us', 'Foot', 'groupe', 1, 'normal', '', ?1, ?1)", ts);
+    await run("UPDATE schema_meta SET value = '11' WHERE key = 'version'");
+    for (let i = 0; i < 2; i++) { resetSchemaCache(); await ensureSchema(env.DB); if (!i) await run("UPDATE schema_meta SET value = '11' WHERE key = 'version'"); }
+    expect(await q("SELECT id, name, mode, priority, instruction FROM comm_contacts ORDER BY id")).toEqual([
+      { id: 1, name: "Paul", mode: "toujours", priority: "critique", instruction: "tout" },
+      { id: 3, name: "Léa", mode: "toujours", priority: "important", instruction: "" },
+    ]);
+    expect((await q("SELECT contact_id, key FROM comm_identities ORDER BY key")).map((r) => `${r.contact_id} ${r.key}`)).toEqual(["1 +33611111111", "1 +33611111111", "3 lea@exemple.fr"]);
+    expect(await q("SELECT kind, mode, contact_id FROM comm_chats ORDER BY kind")).toEqual([{ kind: "groupe", mode: "toujours", contact_id: null }, { kind: "prive", mode: "auto", contact_id: 1 }]);
+    expect(await q("SELECT 1 FROM comm_accounts WHERE channel = 'outlook'")).toEqual([]);
   });
 });
 
@@ -43,47 +66,104 @@ describe("message normalisé", () => {
   });
 });
 
-describe("stockage", () => {
-  it("hors suivi : découverte seulement, aucun texte en base", async () => {
-    const r = await ingest(env.DB, valid([msg({ text: "secret" })]));
-    expect(r).toMatchObject({ accepted: 0, ignored: 1 });
-    expect(await q("SELECT name, members, followed, last_message_at FROM comm_chats")).toEqual([{ name: "Parents CM2", members: 20, followed: 0, last_message_at: "2026-12-18T10:00:00Z" }]);
-    expect(await q("SELECT name FROM comm_contacts")).toEqual([{ name: "Paul" }]);
-    expect(await q("SELECT * FROM comm_messages")).toEqual([]);
-    expect(await q("SELECT * FROM comm_messages_fts WHERE comm_messages_fts MATCH 'secret'")).toEqual([]);
-  });
+describe("stockage et suivi automatique", () => {
+  const priv = (addr = "100@s.whatsapp.net", name = "Paul") => ({ source_id: addr, name, kind: "prive" });
+  const setting = (k, v) => env.DB.prepare("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, v).run();
 
-  it("conversation suivie : gardée, indexée, dédoublonnée", async () => {
-    await ingest(env.DB, valid([msg()]));
-    await env.DB.prepare("UPDATE comm_chats SET followed = 1").run();
-    const m = valid([msg({ source_id: "a", text: "Réunion jeudi" }), msg({ source_id: "b", text: "ok", from_me: true })]);
-    expect(await ingest(env.DB, m)).toMatchObject({ accepted: 2, duplicates: 0 });
-    expect(await ingest(env.DB, m)).toMatchObject({ accepted: 0, duplicates: 2 });
-    expect((await q("SELECT author_name FROM comm_messages ORDER BY id")).map((r) => r.author_name)).toEqual(["Paul", "moi"]);
+  it("sans réglage : WhatsApp privé et groupes gardés, indexés, dédoublonnés ; fiche créée pour chaque personne", async () => {
+    const m = valid([msg({ source_id: "a", text: "Réunion jeudi" }), msg({ source_id: "b", text: "ok", from_me: true, author: {} }), msg({ source_id: "c", chat: priv(), text: "Tu viens ?" })]);
+    expect(await ingest(env.DB, m)).toMatchObject({ accepted: 3, duplicates: 0, ignored: 0 });
+    expect(await ingest(env.DB, m)).toMatchObject({ accepted: 0, duplicates: 3 });
+    expect((await q("SELECT author_name FROM comm_messages ORDER BY id")).map((r) => r.author_name)).toEqual(["Paul", "moi", "Paul"]);
     expect((await q("SELECT rowid FROM comm_messages_fts WHERE comm_messages_fts MATCH 'reunion'")).length).toBe(1);
+    expect(await q("SELECT name, mode, seen_name FROM comm_contacts")).toEqual([{ name: "Paul", mode: "auto", seen_name: "Paul" }]);
+    const [c] = await q("SELECT id FROM comm_contacts");
+    expect(await q("SELECT kind, contact_id FROM comm_chats ORDER BY kind")).toEqual([{ kind: "groupe", contact_id: null }, { kind: "prive", contact_id: c.id }]);
   });
 
-  it("contact suivi : ses messages partout ; mes réponses en privé gardées", async () => {
-    await ingest(env.DB, valid([msg()]));
-    await env.DB.prepare("UPDATE comm_contacts SET followed = 1").run();
-    const priv = { source_id: "100@s.whatsapp.net", name: "Paul", kind: "prive" };
-    const r = await ingest(env.DB, valid([
-      msg({ text: "dans le groupe" }),
-      msg({ text: "en privé", chat: priv }),
-      msg({ text: "ma réponse", chat: priv, from_me: true, author: {} }),
-      msg({ text: "autre auteur", author: { address: "200@s.whatsapp.net", name: "Zoé" } }),
-      msg({ text: "moi dans le groupe", from_me: true, author: {} }),
-    ]));
-    expect(r).toMatchObject({ accepted: 3, ignored: 2 });
-    expect((await q("SELECT text FROM comm_messages ORDER BY id")).map((x) => x.text)).toEqual(["dans le groupe", "en privé", "ma réponse"]);
+  it("rien de plus vieux que 30 jours ; canal coupé : rien de gardé, mais le volume est compté", async () => {
+    expect(await ingest(env.DB, valid([msg({ sent_at: ago(31 * 24), text: "vieux" })]))).toMatchObject({ accepted: 0, ignored: 1 });
+    await setting("comm_canal_whatsapp", "0");
+    expect(await ingest(env.DB, valid([msg({ text: "coupé" })]))).toMatchObject({ accepted: 0, ignored: 1 });
+    await setting("comm_canal_whatsapp", "1");
+    expect(await ingest(env.DB, valid([msg({ text: "actif", sent_at: ago(1) })]))).toMatchObject({ accepted: 1 });
+    expect(await q("SELECT text FROM comm_messages")).toEqual([{ text: "actif" }]);
+    expect((await q("SELECT SUM(n) n FROM comm_activity WHERE kind = 'chat'"))[0].n).toBe(3);
   });
 
-  it("une conversation découverte prend le groupe par défaut de son canal", async () => {
+  it("fiche « jamais », canal coupé sur la fiche, groupe « jamais » sauf auteur « toujours », notifications", async () => {
+    await ingest(env.DB, valid([msg({ chat: priv(), text: "1" })]));
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'jamais'").run();
+    expect(await ingest(env.DB, valid([msg({ chat: priv(), text: "2" })]))).toMatchObject({ accepted: 0, ignored: 1 });
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'auto', channels_off = 'whatsapp'").run();
+    expect(await ingest(env.DB, valid([msg({ chat: priv(), text: "3" })]))).toMatchObject({ accepted: 0 });
+    await env.DB.prepare("UPDATE comm_contacts SET channels_off = '', mode = 'toujours'").run();
+    await ingest(env.DB, valid([msg({ text: "groupe" })]));
+    await env.DB.prepare("UPDATE comm_chats SET mode = 'jamais' WHERE kind = 'groupe'").run();
+    const r = await ingest(env.DB, valid([msg({ text: "Paul dans le groupe" }), msg({ text: "Zoé dans le groupe", author: { address: "200@s.whatsapp.net", name: "Zoé" } })]));
+    expect(r).toMatchObject({ accepted: 1, ignored: 1 });
+    const notif = (o = {}) => validateMessage({ channel: "notification", source_id: "n" + Math.random(), from_me: false, sent_at: H1, text: "Nouveau like", chat: { source_id: "com.linkedin/LinkedIn", name: "LinkedIn", kind: "prive" }, author: { address: "com.linkedin", name: "LinkedIn" }, ...o }).msg;
+    expect(await ingest(env.DB, [notif()])).toMatchObject({ accepted: 0, ignored: 1 });
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'toujours' WHERE id IN (SELECT contact_id FROM comm_identities WHERE channel = 'notification')").run();
+    expect(await ingest(env.DB, [notif()])).toMatchObject({ accepted: 1 });
+  });
+
+  it("même numéro sur WhatsApp et par SMS : une seule fiche ; nom vu sur WhatsApp, jamais celui du carnet du téléphone", async () => {
+    const sms = validateMessage({ channel: "sms", source_id: "s1", from_me: false, sent_at: H1, text: "Rappelle-moi", chat: { source_id: "+33612345678", name: "Paulo (carnet scouts)", kind: "prive" }, author: { address: "+33612345678", name: "Paulo (carnet scouts)" } }).msg;
+    await ingest(env.DB, [sms]);
+    expect(await q("SELECT name FROM comm_contacts")).toEqual([{ name: "+33612345678" }]);
+    await ingest(env.DB, valid([msg({ chat: priv("33612345678@s.whatsapp.net", "Paul M"), author: { address: "33612345678@s.whatsapp.net", name: "Paul M" } })]));
+    expect(await q("SELECT name, seen_name FROM comm_contacts")).toEqual([{ name: "Paul M", seen_name: "Paul M" }]);
+    expect((await q("SELECT channel, key FROM comm_identities ORDER BY channel")).map((r) => r.channel + " " + r.key)).toEqual(["tel +33612345678", "whatsapp +33612345678"]);
+    await env.DB.prepare("UPDATE comm_contacts SET memory_name = 'Paul Martin'").run();
+    await ingest(env.DB, valid([msg({ chat: priv("33612345678@s.whatsapp.net", "P."), author: { address: "33612345678@s.whatsapp.net", name: "P." } })]));
+    expect(await q("SELECT name, seen_name FROM comm_contacts")).toEqual([{ name: "Paul Martin", seen_name: "P." }]);
+  });
+
+  it("volumes : une fois par message, même renvoyé ; un groupe compte pour sa fiche, le privé pour la personne", async () => {
+    const T23 = ago(23);
+    const list = valid([msg({ source_id: "g1" }), msg({ source_id: "g2", sent_at: T23 }), msg({ source_id: "p1", chat: priv() }), msg({ source_id: "p2", chat: priv(), from_me: true, author: {}, sent_at: T23 })]);
+    await ingest(env.DB, list);
+    await ingest(env.DB, list);
+    expect(await q("SELECT kind, channel, SUM(n) AS n FROM comm_activity GROUP BY kind ORDER BY kind")).toEqual([{ kind: "chat", channel: "whatsapp", n: 2 }, { kind: "contact", channel: "whatsapp", n: 2 }]);
+    expect((await q("SELECT last_activity_at FROM comm_contacts"))[0].last_activity_at).toBe(T23);
+  });
+
+  it("mentions et réponses à mes messages gardées (flags)", async () => {
+    await ingest(env.DB, valid([msg({ source_id: "x", mentions_me: true }), msg({ source_id: "y", reply_to_me: true }), msg({ source_id: "z" })]));
+    expect((await q("SELECT source_id, flags FROM comm_messages ORDER BY source_id")).map((r) => r.flags)).toEqual([1, 2, 0]);
+  });
+
+  it("une conversation découverte prend le groupe par défaut de son canal ; une conversation privée, celui de sa fiche", async () => {
     const pro = await group("Pro");
-    await env.DB.prepare("UPDATE comm_accounts SET group_id = ? WHERE channel = 'outlook'").bind(pro).run();
-    await storeBatch(env.DB, "outlook", [msg({ chat: { source_id: "x", kind: "fil" } })]);
+    await env.DB.prepare("UPDATE comm_accounts SET group_id = ? WHERE channel = 'gmail'").bind(pro).run();
+    await storeBatch(env.DB, "gmail", [msg({ chat: { source_id: "x", kind: "fil" }, author: { address: "a@b.fr", name: "A" } })]);
     await storeBatch(env.DB, "whatsapp", [msg()]);
-    expect(await q("SELECT channel, group_id = ? AS pro FROM comm_chats ORDER BY channel", pro)).toEqual([{ channel: "outlook", pro: 1 }, { channel: "whatsapp", pro: 0 }]);
+    expect(await q("SELECT channel, group_id = ? AS pro FROM comm_chats ORDER BY channel", pro)).toEqual([{ channel: "gmail", pro: 1 }, { channel: "whatsapp", pro: 0 }]);
+    await ingest(env.DB, valid([msg({ chat: priv() })]));
+    await env.DB.prepare("UPDATE comm_contacts SET group_id = ? WHERE name = 'Paul'").bind(pro).run();
+    await ingest(env.DB, valid([msg({ chat: priv() })]));
+    expect((await q("SELECT group_id FROM comm_chats WHERE kind = 'prive'"))[0].group_id).toBe(pro);
+  });
+});
+
+describe("fiches : lier, séparer, fusionner", () => {
+  it("lier une identité d'une autre fiche, puis la séparer ; une fiche vidée est fusionnée", async () => {
+    const priv = (a, n) => ({ source_id: a, name: n, kind: "prive" });
+    await ingest(env.DB, valid([
+      msg({ source_id: "1", chat: priv("100@s.whatsapp.net", "Paul"), author: { address: "100@s.whatsapp.net", name: "Paul" } }),
+      msg({ source_id: "2", channel: "gmail", chat: { source_id: "t1", name: "Devis", kind: "fil" }, author: { address: "paul@exemple.fr", name: "Paul Martin" } }),
+    ]));
+    const [wa, gm] = await q("SELECT c.id, i.id AS iid FROM comm_contacts c JOIN comm_identities i ON i.contact_id = c.id ORDER BY i.channel DESC");
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'toujours', priority = 'important' WHERE id = ?").bind(gm.id).run();
+    expect(await linkIdentity(env.DB, wa.id, gm.iid)).toMatchObject({ ok: true, merged: true });
+    expect(await q("SELECT mode, priority FROM comm_contacts")).toEqual([{ mode: "toujours", priority: "important" }]);
+    expect((await q("SELECT DISTINCT contact_id FROM comm_messages")).map((r) => r.contact_id)).toEqual([wa.id]);
+    const r = await splitIdentity(env.DB, gm.iid, "Paul Martin");
+    expect(r).toMatchObject({ ok: true });
+    expect((await q("SELECT contact_id FROM comm_messages WHERE channel = 'gmail'"))[0].contact_id).toBe(r.contactId);
+    expect((await q("SELECT contact_id FROM comm_messages WHERE channel = 'whatsapp'"))[0].contact_id).toBe(wa.id);
+    expect((await splitIdentity(env.DB, gm.iid)).error).toMatch(/seule identité/);
   });
 });
 
@@ -92,15 +172,16 @@ const fakeRelay = (reply) => ({ acks: 0, calls: [], async sync(o) { this.calls.p
 
 describe("synchro WhatsApp", () => {
   it("ok : stocke, confirme le lot, avance le repère ; ignorée tant que WhatsApp n'est pas lié", async () => {
-    const relay = fakeRelay({ status: "ok", seconds: 42, chats: [{ source_id: "g2@g.us", name: "Foot", kind: "groupe" }], messages: [msg({ sent_at: "2026-12-18T11:00:00Z" })] });
+    const T = ago(2);
+    const relay = fakeRelay({ status: "ok", seconds: 42, chats: [{ source_id: "g2@g.us", name: "Foot", kind: "groupe" }], messages: [msg({ sent_at: T, text: "Match samedi" })] });
     expect(await collectWhatsApp(env.DB, env, { relay })).toMatchObject({ status: "ignore" });
     await env.DB.prepare("UPDATE comm_accounts SET status = 'connecte' WHERE channel = 'whatsapp'").run();
-    expect(await collectWhatsApp(env.DB, env, { relay })).toMatchObject({ status: "ok", ignored: 1 });
+    expect(await collectWhatsApp(env.DB, env, { relay })).toMatchObject({ status: "ok", accepted: 1, ignored: 0 });
     expect(relay.acks).toBe(1);
     const acc = (await q("SELECT * FROM comm_accounts WHERE channel = 'whatsapp'"))[0];
-    expect(acc).toMatchObject({ status: "connecte", cursor: "2026-12-18T11:00:00Z", fail_count: 0 });
+    expect(acc).toMatchObject({ status: "connecte", cursor: T, fail_count: 0 });
     await collectWhatsApp(env.DB, env, { relay });
-    expect(relay.calls[1]).toEqual({ since: "2026-12-18T11:00:00Z" });
+    expect(relay.calls[1]).toEqual({ since: T });
     expect((await q("SELECT value FROM comm_usage WHERE metric = 'container_seconds'"))[0].value).toBe(84);
     expect((await q("SELECT name FROM comm_chats ORDER BY name")).map((r) => r.name)).toEqual(["Foot", "Parents CM2"]);
   });
@@ -129,7 +210,7 @@ describe("/admin : page Canaux", () => {
     expect((await admin("PUT", `comm-chats/${id}`, { priorite: "urgente" })).status).toBe(400);
     expect((await admin("PUT", "comm-chats/9999", { suivi: true })).status).toBe(404);
     r = await admin("GET", "comm-chats?suivi=1");
-    expect(r.chats).toMatchObject([{ name: "Foot U11", followed: 1, instruction: "dates des matchs", priority: "important", group_id: pro }]);
+    expect(r.chats).toMatchObject([{ name: "Foot U11", mode: "toujours", instruction: "dates des matchs", priority: "important", group_id: pro }]);
     r = await admin("GET", "comm-contacts?q=100@");
     expect(r.contacts).toMatchObject([{ name: "Paul", identites: [{ channel: "whatsapp", address: "100@s.whatsapp.net" }] }]);
     expect((await admin("PUT", `comm-contacts/${r.contacts[0].id}`, { suivi: true, nom: "Paul Martin" })).ok).toBe(true);
@@ -139,12 +220,12 @@ describe("/admin : page Canaux", () => {
   it("réglages validés, état des canaux, alertes à traiter, groupe par défaut d'un canal", async () => {
     expect((await admin("PUT", "comm-reglages", { comm_heure_normal: "25:00" })).status).toBe(400);
     expect((await admin("PUT", "comm-reglages", { comm_inconnu: 1 })).status).toBe(400);
-    expect((await admin("PUT", "comm-reglages", { comm_heure_normal: "07:30", comm_tokens_jour: 1000, comm_outlook_apercu: true })).ok).toBe(true);
+    expect((await admin("PUT", "comm-reglages", { comm_heure_normal: "07:30", comm_tokens_jour: 1000, comm_canal_gmail: false })).ok).toBe(true);
     let r = await admin("GET", "comm");
-    expect(r.reglages).toMatchObject({ comm_heure_normal: "07:30", comm_tokens_jour: "1000", comm_outlook_apercu: "1", comm_freq_critique: "30" });
+    expect(r.reglages).toMatchObject({ comm_heure_normal: "07:30", comm_tokens_jour: "1000", comm_canal_gmail: "0", comm_freq_critique: "30" });
     expect(r.canaux.find((c) => c.channel === "whatsapp")).toMatchObject({ status: "deconnecte" });
     const pro = await group("Pro");
-    expect((await admin("PUT", "comm-canaux/outlook", { groupe_id: pro })).ok).toBe(true);
+    expect((await admin("PUT", "comm-canaux/gmail", { groupe_id: pro })).ok).toBe(true);
     expect((await admin("PUT", "comm-canaux/fax", { groupe_id: pro })).status).toBe(404);
     await ingest(env.DB, valid([msg()]));
     await env.DB.prepare("INSERT INTO comm_alerts(chat_id, level, priority, summary, reason, created_at) VALUES ((SELECT id FROM comm_chats), 'alerte', 'critique', 'Réunion', 'Te concerne', '2026-12-18T10:00:00Z')").run();

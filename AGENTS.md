@@ -19,7 +19,10 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
 | `src/comm/crypto.js` | Chiffrement des secrets des canaux (AES-GCM, clé dérivée de `MEMORY_SECRET` par HKDF) |
 | `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, session et lot écrits dans une même transaction, lot en attente jusqu'à `ack(batch_id)`, alarme qui arrête un container resté allumé) |
-| `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et contacts, stockage des seuls éléments suivis (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |
+| `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et des fiches, volumes par fiche (`comm_activity`), stockage des messages retenus par le suivi (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |
+| `src/comm/policy.js` | Suivi automatique (V2) : quels messages sont gardés (interrupteurs des canaux, 30 jours, modes auto / toujours / jamais, onglet Principale de Gmail) |
+| `src/comm/identity.js` | Numéros E.164, clés d'identité (rapprochement WhatsApp / SMS / mail), nom affiché d'une fiche (Memory > Google > nom vu > adresse) |
+| `src/comm/fiches.js` | Fiches (personne tous canaux, groupe WhatsApp) : modes, interrupteurs, fusion, lier / séparer une identité |
 | `src/comm/collect.js` | Collecte des canaux (WhatsApp via `CommRelay`), état des comptes (`comm_accounts`) |
 | `src/comm/analyze.js` | Analyse par l'IA : tour par priorité, lots (80 messages, 12 000 caractères, < 100 000 tokens), réponse JSON validée, alertes et réponses attendues, échecs |
 | `src/comm/claude.js` | Appel à l'API Claude (sortie JSON, cache de prompt), coût par réponse, budget mensuel et plafond de tokens |

@@ -16,7 +16,9 @@ async function setup() {
   const perso = await groupId("Perso"), pro = await group("Pro");
   const proChat = { source_id: "g2@g.us", name: "Équipe projet", kind: "groupe" };
   await ingest(env.DB, [msg(), msg({ chat: proChat, author: { address: "300@s.whatsapp.net", name: "Marc" } })]);
-  await env.DB.prepare("UPDATE comm_chats SET followed = 1, group_id = CASE WHEN source_id = 'g2@g.us' THEN ? ELSE ? END").bind(pro, perso).run();
+  await env.DB.prepare("UPDATE comm_chats SET mode = 'toujours', group_id = CASE WHEN source_id = 'g2@g.us' THEN ? ELSE ? END").bind(pro, perso).run();
+  await env.DB.prepare("DELETE FROM comm_messages").run();
+  await env.DB.prepare("DELETE FROM comm_messages_fts").run();
   await env.DB.prepare("UPDATE comm_contacts SET group_id = CASE WHEN name = 'Marc' THEN ? ELSE ? END").bind(pro, perso).run();
   await ingest(env.DB, [
     msg({ text: "Le camp commence samedi à 9h, Nicolas tu apportes les tentes ?" }),
@@ -114,29 +116,25 @@ describe("outils MCP des canaux", () => {
     expect(perso).toBeTruthy();
   });
 
-  it("comm_follow : suivre par nom, par adresse inconnue (Outlook), lister, ne plus suivre ; droits", async () => {
+  it("comm_follow : suivre par nom, par adresse inconnue, lister, ne plus suivre ; droits", async () => {
     const { key, pro } = await setup();
     expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Léa", priorite: "important", consigne: "dates seulement" })).toMatch(/^ok contact #\d+ \(messages gardés à partir de maintenant\)$/);
-    expect(await q("SELECT followed, priority, instruction FROM comm_contacts WHERE name = 'Léa'")).toEqual([{ followed: 1, priority: "important", instruction: "dates seulement" }]);
-    const r = await call(MASTER, "comm_follow", { action: "suivre", cible: "Jean Dupont", canal: "outlook", groupe: "Pro", priorite: "important" });
+    expect(await q("SELECT mode, priority, instruction FROM comm_contacts WHERE name = 'Léa'")).toEqual([{ mode: "toujours", priority: "important", instruction: "dates seulement" }]);
+    const r = await call(MASTER, "comm_follow", { action: "suivre", cible: "jean.dupont@exemple.fr", groupe: "Pro", priorite: "important" });
     expect(r).toMatch(/^ok contact #\d+ \(messages gardés à partir de maintenant\)$/);
-    expect(await q("SELECT c.followed, c.group_id, i.channel, i.address FROM comm_contacts c JOIN comm_identities i ON i.contact_id = c.id WHERE c.name = 'Jean Dupont'")).toEqual([{ followed: 1, group_id: pro, channel: "outlook", address: "jean dupont" }]);
-    // Ses notifications suivantes sont gardées (canal Outlook rangé dans Pro).
-    await env.DB.prepare("UPDATE comm_accounts SET group_id = ? WHERE channel = 'outlook'").bind(pro).run();
-    const out = await ingest(env.DB, [validateMessage({ channel: "outlook", source_id: "o1", from_me: false, sent_at: new Date().toISOString(), text: "Devis\n\nAperçu", chat: { source_id: "jean dupont", name: "Jean Dupont", kind: "prive" }, author: { address: "Jean Dupont", name: "Jean Dupont" } }).msg]);
+    expect(await q("SELECT c.mode, c.group_id, i.channel, i.address, i.key FROM comm_contacts c JOIN comm_identities i ON i.contact_id = c.id WHERE c.name = 'jean.dupont@exemple.fr'")).toEqual([{ mode: "toujours", group_id: pro, channel: "gmail", address: "jean.dupont@exemple.fr", key: "jean.dupont@exemple.fr" }]);
+    // Ses mails suivants sont gardés, même hors onglet Principale (suivi « toujours »).
+    const out = await ingest(env.DB, [validateMessage({ channel: "gmail", source_id: "o1", from_me: false, sent_at: new Date().toISOString(), text: "Devis", categorie: "autre", chat: { source_id: "t1", name: "Devis", kind: "fil" }, author: { address: "jean.dupont@exemple.fr", name: "Jean Dupont" } }).msg]);
     expect(out.accepted).toBe(1);
     expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Chef" })).toMatch(/^ok conversation #\d+$/); // déjà suivie
     expect(await call(MASTER, "comm_follow", { action: "lister" })).toMatch(/contact #\d+ Léa \(important\) — WhatsApp : « dates seulement »/);
-    expect(await call(MASTER, "comm_follow", { action: "lister" })).toMatch(/contact #\d+ Jean Dupont \(important\) — Outlook/);
     expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "inconnu" })).toMatch(/^Erreur : aucune/);
     expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Léa", priorite: "urgente" })).toMatch(/^Erreur : priorite/);
     // Une clé sans droit sur Pro ne voit ni ne modifie Jean.
-    expect(await call(key, "comm_follow", { action: "ne_plus_suivre", cible: "Jean Dupont" })).toMatch(/^Erreur : aucune/);
-    expect(await call(key, "comm_follow", { action: "lister" })).not.toMatch(/Jean|Équipe/);
-    // Même nom pour le contact et sa conversation : la liste, puis l'adresse et le canal lèvent l'ambiguïté.
-    expect(await call(MASTER, "comm_follow", { action: "ne_plus_suivre", cible: "Jean Dupont" })).toMatch(/^Plusieurs correspondances/);
-    expect(await call(MASTER, "comm_follow", { action: "ne_plus_suivre", cible: "Jean Dupont", canal: "outlook" })).toMatch(/^ok contact/);
-    expect((await q("SELECT followed FROM comm_contacts WHERE name = 'Jean Dupont'"))[0].followed).toBe(0);
+    expect(await call(key, "comm_follow", { action: "ne_plus_suivre", cible: "jean.dupont@exemple.fr" })).toMatch(/^Erreur : aucune/);
+    expect(await call(key, "comm_follow", { action: "lister" })).not.toMatch(/jean|Équipe/);
+    expect(await call(MASTER, "comm_follow", { action: "ne_plus_suivre", cible: "jean.dupont@exemple.fr" })).toMatch(/^ok contact/);
+    expect((await q("SELECT c.mode FROM comm_contacts c JOIN comm_identities i ON i.contact_id = c.id WHERE i.address = 'jean.dupont@exemple.fr'"))[0].mode).toBe("jamais");
   });
 
   it("comm_follow : lier un projet demande le droit d'écriture sur son groupe ; consigne bornée ; délai invalide ignoré", async () => {

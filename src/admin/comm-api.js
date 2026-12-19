@@ -10,6 +10,8 @@ import { pendingRepliesSql, replyCutoff } from "../comm/analyze.js";
 import { healthLines } from "../comm/briefing.js";
 import { handleAlerts } from "../comm/notify.js";
 import { generateKey, sha256hex } from "../auth/keys.js";
+import { MODES, mergeContacts, syncChatGroups } from "../comm/fiches.js";
+import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
 // Appelé par adminApi (src/admin/api.js) ; les écritures sont déjà filtrées (origine, quota) par src/admin/index.js.
@@ -28,7 +30,11 @@ const PAGE = 50;
 // Champs communs d'une conversation ou d'un contact suivi : { suivi, consigne, priorite, projet_id, groupe_id }.
 async function followFields(db, b) {
   const f = {};
-  if (b.suivi != null) f.followed = b.suivi ? 1 : 0;
+  if (b.suivi != null) f.mode = b.suivi ? "toujours" : "auto";
+  if (b.mode != null) {
+    if (!MODES.includes(b.mode)) fail(400, `Suivi invalide (${MODES.join(", ")}).`);
+    f.mode = b.mode;
+  }
   if (b.consigne != null) f.instruction = String(b.consigne).trim().slice(0, 2000);
   if (b.priorite != null) {
     if (!PRIORITIES.includes(b.priorite)) fail(400, `Priorité invalide (${PRIORITIES.join(", ")}).`);
@@ -65,7 +71,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
   if (res === "comm" && !id && m === "GET") {
     const canaux = (await db.prepare(`SELECT a.channel, a.status, a.group_id, a.last_sync, a.last_error, a.fail_count,
       (SELECT COUNT(*) FROM comm_chats c WHERE c.channel = a.channel) AS n_conversations,
-      (SELECT COUNT(*) FROM comm_chats c WHERE c.channel = a.channel AND c.followed = 1) AS n_suivies,
+      (SELECT COUNT(*) FROM comm_chats c WHERE c.channel = a.channel AND c.mode = 'toujours') AS n_suivies,
       (SELECT COUNT(*) FROM comm_messages x WHERE x.channel = a.channel) AS n_messages
       FROM comm_accounts a ORDER BY a.channel`).all()).results;
     let whatsapp = null;
@@ -75,7 +81,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const d1 = Object.fromEntries((quota?.rows || []).filter((r) => r.metric.startsWith("d1_")).map((r) => [r.metric, { valeur: r.value, limite: r.limit }]));
     return jsonOk({ canaux, whatsapp, gmail_configure: gmailConfigured(env), relais_configure: !!relay, cle_api: !!env.ANTHROPIC_API_KEY, ntfy: !!env.NTFY_TOPIC,
       pannes: await healthLines(db, env), appareils_actifs: (await db.prepare("SELECT COUNT(*) n FROM comm_devices WHERE revoked_at IS NULL").first()).n, compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
-      contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE followed = 1").first()).n,
+      contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE mode = 'toujours'").first()).n,
       alertes_ouvertes: (await db.prepare("SELECT COUNT(*) n FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").first()).n });
   }
   if (res === "comm-reglages" && !id && m === "PUT") {
@@ -84,7 +90,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
     await saveCommSettings(db, v.values);
     return jsonOk({ ok: true });
   }
-  // Groupe par défaut des conversations et contacts découverts sur un canal (ex. un groupe « Pro » pour Outlook).
+  // Groupe par défaut des conversations et contacts découverts sur un canal (ex. un groupe « Pro »).
   if (res === "comm-canaux" && id && m === "PUT") {
     const b = await body(request);
     if (!(await getAccount(db, id))) fail(404, "Canal inconnu.");
@@ -97,12 +103,12 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const where = ["1"], params = [];
     if (q.get("q")) { where.push("c.name LIKE ? ESCAPE '\\'"); params.push(like(q.get("q"))); }
     if (q.get("canal")) { where.push("c.channel = ?"); params.push(q.get("canal")); }
-    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push("c.followed = ?"); params.push(Number(q.get("suivi"))); }
+    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push(q.get("suivi") === "1" ? "c.mode = 'toujours'" : "c.mode <> 'toujours'"); }
     const w = where.join(" AND ");
     const total = (await db.prepare(`SELECT COUNT(*) n FROM comm_chats c WHERE ${w}`).bind(...params).first()).n;
-    const chats = (await db.prepare(`SELECT c.id, c.channel, c.source_id, c.name, c.kind, c.members, c.followed, c.instruction, c.priority, c.project_id, c.group_id, c.last_message_at, c.last_analyzed_at,
+    const chats = (await db.prepare(`SELECT c.id, c.channel, c.source_id, c.name, c.kind, c.members, c.mode, (c.mode = 'toujours') AS followed, c.instruction, c.priority, c.project_id, c.group_id, c.last_message_at, c.last_analyzed_at,
       (SELECT COUNT(*) FROM comm_messages x WHERE x.chat_id = c.id) AS n_messages
-      FROM comm_chats c WHERE ${w} ORDER BY c.followed DESC, COALESCE(c.last_message_at, '') DESC, c.id DESC LIMIT ? OFFSET ?`).bind(...params, PAGE, (page - 1) * PAGE).all()).results;
+      FROM comm_chats c WHERE ${w} ORDER BY c.mode = 'toujours' DESC, COALESCE(c.last_message_at, '') DESC, c.id DESC LIMIT ? OFFSET ?`).bind(...params, PAGE, (page - 1) * PAGE).all()).results;
     return jsonOk({ chats, total, page, par_page: PAGE });
   }
   if (res === "comm-chats" && id && m === "PUT") {
@@ -116,11 +122,11 @@ export async function commApi(request, db, path, url, env, quota = null) {
       where.push("(c.name LIKE ?1 ESCAPE '\\' OR EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND (i.address LIKE ?1 ESCAPE '\\' OR i.label LIKE ?1 ESCAPE '\\')))");
       params.push(like(q.get("q")));
     }
-    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push(`c.followed = ${Number(q.get("suivi"))}`); }
+    if (q.get("suivi") === "1" || q.get("suivi") === "0") { where.push(q.get("suivi") === "1" ? "c.mode = 'toujours'" : "c.mode <> 'toujours'"); }
     const w = where.join(" AND ");
     const total = (await db.prepare(`SELECT COUNT(*) n FROM comm_contacts c WHERE ${w}`).bind(...params).first()).n;
-    const contacts = (await db.prepare(`SELECT c.*, (SELECT MAX(x.sent_at) FROM comm_messages x WHERE x.contact_id = c.id) AS dernier_message
-      FROM comm_contacts c WHERE ${w} ORDER BY c.followed DESC, c.updated_at DESC, c.id DESC LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`).bind(...params).all()).results;
+    const contacts = (await db.prepare(`SELECT c.*, (c.mode = 'toujours') AS followed, (SELECT MAX(x.sent_at) FROM comm_messages x WHERE x.contact_id = c.id) AS dernier_message
+      FROM comm_contacts c WHERE ${w} ORDER BY c.mode = 'toujours' DESC, c.updated_at DESC, c.id DESC LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`).bind(...params).all()).results;
     if (contacts.length) {
       const ids = contacts.map((c) => c.id);
       const idents = (await db.prepare(`SELECT id, contact_id, channel, address, label FROM comm_identities WHERE contact_id IN (${ids.join(",")}) ORDER BY channel, address`).all()).results;
@@ -130,12 +136,10 @@ export async function commApi(request, db, path, url, env, quota = null) {
   }
   if (res === "comm-contacts" && id && m === "PUT") {
     const b = await body(request), f = await followFields(db, b);
-    if (b.nom != null) {
-      const nom = String(b.nom).trim().slice(0, 200);
-      if (!nom) fail(400, "Le nom ne peut pas être vide.");
-      f.name = nom;
-    }
+    if (b.nom != null) f.memory_name = String(b.nom).trim().slice(0, 200); // vide : nom Google, puis nom vu
     await update(db, "comm_contacts", Number(id), f);
+    await syncChatGroups(db, [Number(id)]);
+    await refreshNames(db, [Number(id)]);
     return jsonOk({ ok: true });
   }
 
@@ -228,18 +232,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
   if (res === "comm-fusion" && !id && m === "POST") {
     const b = await body(request), keepId = Number(b.garder), dropId = Number(b.absorber);
     if (!Number.isInteger(keepId) || !Number.isInteger(dropId) || keepId === dropId) fail(400, "Choisis deux contacts différents (garder, absorber).");
-    const keep = await db.prepare("SELECT * FROM comm_contacts WHERE id = ?").bind(keepId).first();
-    const drop = await db.prepare("SELECT * FROM comm_contacts WHERE id = ?").bind(dropId).first();
-    if (!keep || !drop) fail(404, "Contact introuvable.");
-    const rank = { critique: 0, important: 1, normal: 2 };
-    const priority = rank[drop.priority] < rank[keep.priority] && drop.followed ? drop.priority : keep.priority;
-    await db.batch([
-      db.prepare("UPDATE comm_identities SET contact_id = ? WHERE contact_id = ?").bind(keepId, dropId),
-      db.prepare("UPDATE comm_messages SET contact_id = ? WHERE contact_id = ?").bind(keepId, dropId),
-      db.prepare("UPDATE comm_contacts SET followed = ?, instruction = ?, priority = ?, project_id = ?, updated_at = ? WHERE id = ?")
-        .bind(keep.followed || drop.followed ? 1 : 0, keep.instruction || drop.instruction, priority, keep.project_id ?? drop.project_id, now(), keepId),
-      db.prepare("DELETE FROM comm_contacts WHERE id = ?").bind(dropId),
-    ]);
+    if (!(await mergeContacts(db, keepId, dropId))) fail(404, "Contact introuvable.");
     return jsonOk({ ok: true });
   }
   if (res === "comm-synchro" && id === "whatsapp" && m === "POST") {

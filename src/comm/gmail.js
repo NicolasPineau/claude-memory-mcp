@@ -3,20 +3,25 @@ import { decryptText, encryptText } from "./crypto.js";
 import { getAccount, setAccount, storeBatch } from "./collect.js";
 import { systemAlert } from "./notify.js";
 import { selectIn } from "./store.js";
+import { keepMessage } from "./policy.js";
+import { commSettings } from "./settings.js";
 
 // ------------------------------------------------------------------ adaptateur Gmail (perso), lecture seule
 // Même client OAuth que Google Agenda (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET), scope gmail.readonly, retour sur
 // /admin/gmail/callback. Jeton de rafraîchissement chiffré dans comm_accounts.secret_enc (avec l'adresse du compte).
 // Lecture incrémentale : history.list depuis le dernier historyId (comm_accounts.cursor) ; 404 → resynchro des 7 derniers
-// jours. Filtre amont sans IA : promotions, réseaux sociaux, spam et newsletters (List-Unsubscribe) et rappels de Google Agenda (déjà synchronisé) écartés ; le corps n'est
-// demandé que pour un expéditeur suivi ou un fil suivi. Le reste sert à la découverte (expéditeur, objet), sans texte.
+// jours. Suivi automatique (V2) : seul l'onglet Principale est suivi d'office ; Promotions, Réseaux sociaux, Notifications,
+// Forums et les newsletters (List-Unsubscribe) ne sont gardés que pour une fiche suivie « toujours » ; spam, corbeille et
+// rappels de Google Agenda (déjà synchronisé) sont toujours écartés. Le corps n'est demandé que pour un mail gardé ; le
+// reste sert à la découverte (expéditeur, volume), sans texte.
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const MAX_MESSAGES = 40; // messages lus par passage (sous-requêtes bornées) ; la suite au passage suivant
 const MAX_PAGES = 5; // pages de history.list suivies par passage
-const SKIP_LABELS = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "SPAM", "TRASH"];
+const SKIP_LABELS = ["SPAM", "TRASH"];
+const OTHER_TABS = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"];
 const RECONNECT = "Autorisation Gmail expirée ou révoquée : reconnecte Gmail dans /admin › Canaux.";
 
 export const gmailConfigured = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
@@ -93,6 +98,7 @@ export function bodyText(payload) {
 
 // Message Gmail (format metadata ou full) → message normalisé. `me` : adresse du compte.
 export function normalizeGmail(m, me, withBody) {
+  const other = isOtherTab(m);
   const from = parseFrom(header(m, "From"));
   const subject = header(m, "Subject").trim() || "(sans objet)";
   const fromMe = (m.labelIds || []).includes("SENT") || from.address === me;
@@ -104,30 +110,38 @@ export function normalizeGmail(m, me, withBody) {
     sent_at: new Date(Number(m.internalDate) || Date.parse(header(m, "Date")) || Date.now()).toISOString(),
     text: withBody ? `Objet : ${subject}\n${bodyText(m.payload)}`.slice(0, 4000) : "",
     kind: "texte",
+    categorie: other ? "autre" : "principale",
   };
 }
 
-export const isNoise = (m) => (m.labelIds || []).some((l) => SKIP_LABELS.includes(l)) || !!header(m, "List-Unsubscribe") || /^(no-?reply|ne-?pas-?repondre)|^calendar-notification@google\.com$/i.test(parseFrom(header(m, "From")).address);
+// Toujours écarté : spam, corbeille, rappels de Google Agenda.
+export const isNoise = (m) => (m.labelIds || []).some((l) => SKIP_LABELS.includes(l)) || /^calendar-notification@google\.com$/i.test(parseFrom(header(m, "From")).address);
+// Hors onglet Principale : autres onglets, newsletters, robots « noreply ».
+export const isOtherTab = (m) => (m.labelIds || []).some((l) => OTHER_TABS.includes(l)) || !!header(m, "List-Unsubscribe") || /^(no-?reply|ne-?pas-?repondre)/i.test(parseFrom(header(m, "From")).address);
 
-// Lit les messages `ids`, ne demande le corps que pour les éléments suivis, et les stocke.
-async function readMessages(db, fetchFn, access, ids, me) {
+// Lit les messages `ids`, ne demande le corps que pour les mails gardés par le suivi, et les stocke.
+async function readMessages(db, fetchFn, access, ids, me, at) {
   const metas = [];
   for (const id of ids) {
-    try { metas.push(await api(fetchFn, access, `/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=List-Unsubscribe`)); }
+    try { metas.push(await api(fetchFn, access, `/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post`)); }
     catch (e) { if (e.status === 404) continue; throw e; }
   }
   const kept = metas.filter((m) => !isNoise(m));
+  const s = await commSettings(db);
   const senders = [...new Set(kept.map((m) => parseFrom(header(m, "From")).address))];
-  const followedSenders = new Set((await selectIn(db, "SELECT i.address FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE c.followed = 1 AND i.channel = 'gmail' AND i.address IN (?)", senders)).map((r) => r.address));
+  const fiches = new Map((await selectIn(db, "SELECT i.address, c.mode, c.channels_off FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.channel = 'gmail' AND i.address IN (?)", senders)).map((r) => [r.address, r]));
   const threads = [...new Set(kept.map((m) => m.threadId).filter(Boolean))];
-  const followedThreads = new Set((await selectIn(db, "SELECT c.source_id FROM comm_chats c WHERE c.channel = 'gmail' AND (c.followed = 1 OR EXISTS (SELECT 1 FROM comm_messages x WHERE x.chat_id = c.id)) AND c.source_id IN (?)", threads)).map((r) => r.source_id));
+  const keptThreads = new Set((await selectIn(db, "SELECT c.source_id FROM comm_chats c WHERE c.channel = 'gmail' AND EXISTS (SELECT 1 FROM comm_messages x WHERE x.chat_id = c.id) AND c.source_id IN (?)", threads)).map((r) => r.source_id));
   const out = [];
   for (const m of kept) {
-    const wanted = followedSenders.has(parseFrom(header(m, "From")).address) || followedThreads.has(m.threadId);
-    const full = wanted ? await api(fetchFn, access, `/messages/${encodeURIComponent(m.id)}?format=full`) : m;
-    out.push(normalizeGmail(full, me, wanted));
+    const meta = normalizeGmail(m, me, false);
+    // Expéditeur inconnu : nouvelle fiche, en suivi automatique.
+    const author = meta.from_me ? null : fiches.get(meta.author.address) || { mode: "auto", channels_off: "" };
+    const wanted = keepMessage(meta, { s, at, chat: { kind: "fil", mode: "auto" }, author, threadKept: keptThreads.has(m.threadId) });
+    if (wanted && m.threadId) keptThreads.add(m.threadId);
+    out.push(wanted ? normalizeGmail(await api(fetchFn, access, `/messages/${encodeURIComponent(m.id)}?format=full`), me, true) : meta);
   }
-  return storeBatch(db, "gmail", out);
+  return storeBatch(db, "gmail", out, [], at);
 }
 
 async function listIds(fetchFn, access, q, max) {
@@ -148,7 +162,7 @@ export async function syncGmail(db, env, { at = new Date(), fetchFn = fetch, sen
     let cursor = acc.cursor || "", ids = [], next = cursor, mode = "incremental";
     if (cursor.startsWith("discover:")) {
       mode = "decouverte";
-      ids = await listIds(fetchFn, access, "newer_than:30d -category:promotions -category:social", MAX_MESSAGES);
+      ids = await listIds(fetchFn, access, "newer_than:30d", MAX_MESSAGES);
       next = cursor.slice(9);
     } else {
       // history.list peut rendre une page sans enregistrement mais avec nextPageToken (filtre historyTypes) : sans suivre
@@ -178,7 +192,7 @@ export async function syncGmail(db, env, { at = new Date(), fetchFn = fetch, sen
       } while (pageToken && !truncated && ++pages < MAX_PAGES);
       if (h && !truncated && !pageToken) next = h.historyId || next;
     }
-    const r = await readMessages(db, fetchFn, access, [...new Set(ids)], email);
+    const r = await readMessages(db, fetchFn, access, [...new Set(ids)], email, at);
     await setAccount(db, "gmail", { status: "connecte", cursor: String(next), last_sync: ts, last_attempt: ts, last_error: null, fail_count: 0, retry_after: null });
     return { status: "ok", mode, ...r };
   } catch (e) {

@@ -11,7 +11,12 @@ export const COMM_DEFAULTS = {
   comm_profil: "",
   comm_alerte_debut: "07:00", // plage des alertes Important et Normal (Critique : jour et nuit)
   comm_alerte_fin: "22:00",
-  comm_outlook_apercu: "0", // 1 : l'aperçu des notifications Outlook part aussi à l'API Claude (sinon expéditeur et objet seuls)
+  // V2 : un interrupteur par canal (WhatsApp, Gmail, Téléphone = SMS, appels et notifications) ; canal actif = suivi automatique.
+  comm_canal_whatsapp: "1",
+  comm_canal_gmail: "1",
+  comm_canal_tel: "1",
+  // Consigne par défaut, ajoutée à toutes les analyses ; la consigne d'une fiche s'y ajoute.
+  comm_consigne_defaut: "Les rendez-vous et leurs changements ; ce qu'on me demande directement ; ce qu'on demande à tout le groupe.",
   // Facturation (décision du 19/12 : coût quasi nul). Budget mensuel de l'API Claude, en dollars ; tarif du modèle en $ par million
   // de tokens, pour un prompt de 100 000 tokens au plus (×5 au-delà, mais aucun appel ne le dépasse). Défauts : Claude Haiku 5.5.
   comm_budget_usd: "3",
@@ -36,7 +41,10 @@ const RULES = {
   comm_profil: ["text", 0, 2000, "Profil"],
   comm_alerte_debut: ["hhmm", 0, 0, "Début des alertes"],
   comm_alerte_fin: ["hhmm", 0, 0, "Fin des alertes"],
-  comm_outlook_apercu: ["bool", 0, 0, "Aperçu Outlook"],
+  comm_canal_whatsapp: ["bool", 0, 0, "Canal WhatsApp"],
+  comm_canal_gmail: ["bool", 0, 0, "Canal Gmail"],
+  comm_canal_tel: ["bool", 0, 0, "Canal Téléphone"],
+  comm_consigne_defaut: ["text", 0, 2000, "Consigne par défaut"],
   comm_budget_usd: ["num", 0, 1000, "Budget mensuel de l'API ($)"],
   comm_prix_entree: ["num", 0, 1000, "Tarif entrée ($/M tokens)"],
   comm_prix_sortie: ["num", 0, 1000, "Tarif sortie ($/M tokens)"],
@@ -49,6 +57,9 @@ export async function commSettings(db) {
   const rows = (await db.prepare("SELECT key, value FROM settings WHERE key LIKE 'comm\\_%' ESCAPE '\\'").all()).results;
   return { ...COMM_DEFAULTS, ...Object.fromEntries(rows.filter((r) => r.key in COMM_DEFAULTS).map((r) => [r.key, r.value])) };
 }
+
+// Canal actif ? `sw` : whatsapp, gmail ou tel (voir switchOf dans fiches.js).
+export const channelOn = (s, sw) => s["comm_canal_" + sw] !== "0";
 
 export const settingInt = (s, k) => parseInt(s[k], 10) || 0;
 export const settingNum = (s, k) => Number(s[k]) || 0;
@@ -73,7 +84,7 @@ export function validateCommSettings(b) {
     } else if (type === "hhmm") {
       if (!HHMM.test(String(v))) return { error: `${label} : heure HH:MM.` };
       values[k] = String(v);
-    } else if (type === "bool") values[k] = v === true || v === "1" || v === 1 ? "1" : "0";
+    } else if (type === "bool") values[k] = v === true || v === "1" || v === 1 || v === "true" ? "1" : "0";
     else {
       const s = String(v ?? "").trim();
       if (s.length < min || s.length > max) return { error: `${label} : ${min} à ${max} caractères.` };

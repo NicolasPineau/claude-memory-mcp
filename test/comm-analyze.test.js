@@ -25,10 +25,11 @@ const msg = (o = {}) => validateMessage({
 
 // Conversation suivie (priorité donnée) avec `count` messages non analysés.
 async function followed(priority = "critique", count = 2, o = {}) {
-  await ingest(env.DB, [msg(o)]);
-  await env.DB.prepare("UPDATE comm_chats SET followed = 1, priority = ?").bind(priority).run();
+  await ingest(env.DB, [msg(o)], { at: AT });
+  await env.DB.prepare("UPDATE comm_chats SET mode = 'toujours', priority = ?").bind(priority).run();
+  await env.DB.prepare("UPDATE comm_contacts SET mode = 'toujours', priority = ? WHERE id IN (SELECT contact_id FROM comm_chats WHERE kind = 'prive')").bind(priority).run();
   await env.DB.prepare("DELETE FROM comm_messages").run();
-  await ingest(env.DB, Array.from({ length: count }, () => msg(o)));
+  await ingest(env.DB, Array.from({ length: count }, () => msg(o)), { at: AT });
   return (await q("SELECT id FROM comm_messages ORDER BY id")).map((r) => r.id);
 }
 
@@ -46,7 +47,7 @@ function fakeApi(reply) {
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const ok = (items, usage = USAGE) => ({ json: { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ items }) }], usage } });
 const idsIn = (body) => [...body.messages[0].content.matchAll(/^\[(\d+)\]/gm)].map((m) => Number(m[1]));
-const item = (o) => ({ message_ids: [], level: "alerte", summary: "Réunion jeudi 18 h", reason: "On lui demande s'il vient", needs_reply: true, project: null, date: "2026-12-24", time: "18:00", event_title: "Réunion parents", ...o });
+const item = (o) => ({ message_ids: [], level: "alerte", addressed_to: "autre", summary: "Réunion jeudi 18 h", reason: "On lui demande s'il vient", needs_reply: true, project: null, date: "2026-12-24", time: "18:00", event_title: "Réunion parents", ...o });
 const sent = () => { const list = []; return { list, send: async (_, m) => { list.push(m); return true; } }; };
 
 describe("tour d'analyse", () => {
@@ -67,7 +68,7 @@ describe("tour d'analyse", () => {
 
   it("priorité effective : la plus urgente entre la conversation et les contacts suivis qui y ont écrit", async () => {
     await followed("normal", 1);
-    await env.DB.prepare("UPDATE comm_contacts SET followed = 1, priority = 'critique'").run();
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'toujours', priority = 'critique'").run();
     const api = fakeApi((b) => ok([]));
     expect((await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn })).calls).toBe(1); // la conversation (Normal) a déjà été analysée ce jour-là ? non, mais Paul, suivi en Critique, la rend due de toute façon
   });
@@ -202,11 +203,26 @@ describe("appel à l'API Claude", () => {
     expect(api.calls.length).toBe(0);
   });
 
-  it("Outlook : seuls l'expéditeur et l'objet partent à l'API, sauf réglage contraire", async () => {
-    await followed("critique", 1, { channel: "outlook", text: "Objet : devis\n\nAperçu confidentiel", chat: { source_id: "Jean", name: "Jean", kind: "prive" }, author: { address: "jean", name: "Jean" } });
-    const api = fakeApi(() => ok([]));
-    await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn });
-    expect(api.calls[0].body.messages[0].content).toMatch(/Jean : Objet : devis\n<\/donnees>$/);
+  it("suivi automatique (modéré) : alerte seulement si elle vise Nicolas ou tout le groupe, ou si le message le mentionne ; consignes dans le prompt", async () => {
+    await ingest(env.DB, [msg({ text: "Qui vient samedi ?" }), msg({ text: "On se retrouve à 10h" }), msg({ text: "@Nicolas tu as les clés ?", mentions_me: true }), msg({ text: "Paul, tu as vu ?" })], { at: AT });
+    await env.DB.prepare("UPDATE comm_chats SET instruction = 'les horaires de match'").run();
+    const api = fakeApi((b) => { const i = idsIn(b); return ok([item({ message_ids: [i[0]], addressed_to: "groupe" }), item({ message_ids: [i[1]] }), item({ message_ids: [i[2]] }), item({ message_ids: [i[3]], addressed_to: "autre", needs_reply: false })]); });
+    expect(await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn })).toMatchObject({ calls: 1, alerts: 2 });
+    expect((await q("SELECT level FROM comm_alerts ORDER BY message_id")).map((r) => r.level)).toEqual(["alerte", "a_ranger", "alerte", "a_ranger"]);
+    const ctx = api.calls[0].body.system[1].text;
+    expect(ctx).toMatch(/Suivi automatique \(modéré\), groupe en suivi de base/);
+    expect(ctx).toContain("Consigne par défaut : Les rendez-vous et leurs changements ; ce qu'on me demande directement ; ce qu'on demande à tout le groupe.");
+    expect(ctx).toContain("Consigne pour ce groupe : les horaires de match");
+    expect(ctx).toMatch(/Projet : choisis toi-même/);
+    expect(api.calls[0].body.messages[0].content).toMatch(/Paul : \(me mentionne\) @Nicolas tu as les clés \?/);
+  });
+
+  it("fiche suivie « toujours » : pas de limite, la consigne décide", async () => {
+    await followed("normal", 1, { chat: { source_id: "100@s.whatsapp.net", name: "Paul", kind: "prive" } });
+    await env.DB.prepare("UPDATE comm_contacts SET instruction = 'tout ce qui concerne le devis'").run();
+    const api = fakeApi((b) => ok([item({ message_ids: idsIn(b), addressed_to: "autre" })]));
+    expect(await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn })).toMatchObject({ alerts: 1 });
+    expect(api.calls[0].body.system[1].text).toMatch(/Suivi choisi par Nicolas[\s\S]*Consigne pour cette personne : tout ce qui concerne le devis/);
   });
 });
 

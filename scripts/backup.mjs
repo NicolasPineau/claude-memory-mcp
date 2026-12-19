@@ -40,6 +40,8 @@ CREATE INDEX IF NOT EXISTS files_group ON files(group_id);
 CREATE INDEX IF NOT EXISTS tasks_due ON tasks(status, due_date);
 CREATE INDEX IF NOT EXISTS comm_identities_contact ON comm_identities(contact_id);
 CREATE INDEX IF NOT EXISTS comm_alerts_open ON comm_alerts(handled_at, chat_id);
+CREATE INDEX IF NOT EXISTS comm_identities_key ON comm_identities(key);
+CREATE INDEX IF NOT EXISTS comm_chats_contact ON comm_chats(contact_id);
 -- Index de recherche plein texte, reconstruit à partir des souvenirs (non exportable par D1).
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(title, content, tags, project, tokenize = 'unicode61 remove_diacritics 2');
 DELETE FROM memories_fts;

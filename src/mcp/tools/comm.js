@@ -5,6 +5,7 @@ import { CHANNEL_LABEL, handleAlerts } from "../../comm/notify.js";
 import { ALERT_FROM, age, excerpt, healthLines, pendingReplies, when } from "../../comm/briefing.js";
 import { CHANNELS, MSG_GROUP, PRIORITIES, idChannel } from "../../comm/store.js";
 import { readOnlyError } from "../placement.js";
+import { identityKey } from "../../comm/identity.js";
 import { RO, WR, groupeArg, int, str } from "../tool-helpers.js";
 
 // ------------------------------------------------------------------ outils MCP du module Communications
@@ -56,15 +57,15 @@ const searchProps = { canal: canalArg, conversation: str("Nom (ou partie du nom)
 // Éléments suivis visibles, par nom (conversation ou contact).
 async function findTargets(db, acl, name, canal) {
   const l = like(name);
-  const chats = (await db.prepare(`SELECT id, 'conversation' AS type, name, channel, group_id, followed FROM comm_chats WHERE name LIKE ? ESCAPE '\\' ${canal ? "AND channel = ?" : ""} AND ${acl.sqlIn("group_id")} ORDER BY followed DESC, last_message_at DESC LIMIT 20`)
+  const chats = (await db.prepare(`SELECT id, 'conversation' AS type, name, channel, group_id, mode FROM comm_chats WHERE name LIKE ? ESCAPE '\\' ${canal ? "AND channel = ?" : ""} AND ${acl.sqlIn("group_id")} ORDER BY mode = 'toujours' DESC, last_message_at DESC LIMIT 20`)
     .bind(l, ...(canal ? [canal] : [])).all()).results;
-  const contacts = (await db.prepare(`SELECT c.id, 'contact' AS type, c.name, NULL AS channel, c.group_id, c.followed FROM comm_contacts c WHERE (c.name LIKE ?1 ESCAPE '\\' OR EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND i.address = lower(?2))) AND ${acl.sqlIn("c.group_id")} ORDER BY c.followed DESC LIMIT 20`)
+  const contacts = (await db.prepare(`SELECT c.id, 'contact' AS type, c.name, NULL AS channel, c.group_id, c.mode FROM comm_contacts c WHERE (c.name LIKE ?1 ESCAPE '\\' OR EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND (i.address = lower(?2) OR i.key = ?2))) AND ${acl.sqlIn("c.group_id")} ORDER BY c.mode = 'toujours' DESC LIMIT 20`)
     .bind(l, String(name).trim()).all()).results;
   const all = [...chats, ...contacts];
   const exact = all.filter((t) => t.name.toLowerCase() === String(name).trim().toLowerCase());
   return exact.length ? exact : all;
 }
-const targetLine = (t) => `${t.type} #${t.id} ${t.name}${t.channel ? " (" + label(t.channel) + ")" : ""}${t.followed ? "" : " — non suivi"}`;
+const targetLine = (t) => `${t.type} #${t.id} ${t.name}${t.channel ? " (" + label(t.channel) + ")" : ""}${t.mode === "jamais" ? " — jamais suivi" : t.mode === "toujours" ? "" : " — suivi auto"}`;
 
 export const COMM_TOOLS = {
   comm_search: {
@@ -145,7 +146,7 @@ export const COMM_TOOLS = {
   },
 
   comm_pending_replies: {
-    description: "Messages qui attendent une réponse de l'utilisateur (repérés par l'analyse, sans réponse de sa part dans la conversation depuis le délai réglé). `repondu` : #id des messages auxquels il a répondu autrement (SMS, appel, Outlook : le canal ne voit pas toujours la réponse) ou qui n'en demandent plus.",
+    description: "Messages qui attendent une réponse de l'utilisateur (repérés par l'analyse, sans réponse de sa part dans la conversation depuis le délai réglé). `repondu` : #id des messages auxquels il a répondu autrement (SMS, appel : le canal ne voit pas toujours la réponse) ou qui n'en demandent plus.",
     annotations: WR,
     inputSchema: { type: "object", properties: { canal: canalArg, personne: str("Nom de l'auteur"), delai_h: int("Délai en heures (défaut : réglage, 24 h)"), limite: int("Nombre (défaut 20)"), repondu: { type: "array", items: { type: "integer" }, description: "#id des messages à retirer de la liste" } } },
     async run(db, a, { acl }) {
@@ -192,14 +193,14 @@ export const COMM_TOOLS = {
   },
 
   comm_follow: {
-    description: "Gère le suivi depuis Claude, seulement sur demande de l'utilisateur : `suivre` / `ne_plus_suivre` une personne (adresse mail, numéro E.164, nom) ou une conversation, avec consigne, priorité (critique, important, normal), projet, groupe ; `lister` les éléments suivis. Une adresse inconnue crée le contact (ex. un expéditeur Outlook : son nom tel qu'affiché dans les notifications, canal outlook).",
+    description: "Gère le suivi depuis Claude, seulement sur demande de l'utilisateur : `suivre` / `ne_plus_suivre` une personne (adresse mail, numéro E.164, nom) ou une conversation, avec consigne, priorité (critique, important, normal), projet, groupe ; `lister` les éléments suivis. Une adresse inconnue crée le contact.",
     annotations: WR,
     inputSchema: { type: "object", required: ["action"], properties: { action: str("suivre, ne_plus_suivre, lister"), cible: str("Adresse mail, numéro, nom de contact ou de conversation"), canal: canalArg, consigne: str("Consigne en langage naturel"), priorite: str("critique, important, normal"), projet: str("Projet Memory lié"), groupe: groupeArg() } },
     async run(db, a, { acl }) {
       if (a.canal && !CHANNELS.includes(a.canal)) return `Erreur : canal inconnu (${CHANNELS.join(", ")}).`;
       if (a.action === "lister") {
-        const chats = (await db.prepare(`SELECT id, 'conversation' AS type, name, channel, priority, instruction, group_id, followed FROM comm_chats WHERE followed = 1 AND ${acl.sqlIn("group_id")} ${a.canal ? "AND channel = ?" : ""} ORDER BY name`).bind(...(a.canal ? [a.canal] : [])).all()).results;
-        const contacts = (await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.priority, c.followed, c.instruction, (SELECT GROUP_CONCAT(DISTINCT channel) FROM comm_identities i WHERE i.contact_id = c.id) AS canaux FROM comm_contacts c WHERE c.followed = 1 AND ${acl.sqlIn("c.group_id")} ORDER BY c.name`).all()).results;
+        const chats = (await db.prepare(`SELECT id, 'conversation' AS type, name, channel, priority, instruction, group_id, mode FROM comm_chats WHERE mode = 'toujours' AND ${acl.sqlIn("group_id")} ${a.canal ? "AND channel = ?" : ""} ORDER BY name`).bind(...(a.canal ? [a.canal] : [])).all()).results;
+        const contacts = (await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.priority, c.mode, c.instruction, (SELECT GROUP_CONCAT(DISTINCT channel) FROM comm_identities i WHERE i.contact_id = c.id) AS canaux FROM comm_contacts c WHERE c.mode = 'toujours' AND ${acl.sqlIn("c.group_id")} ORDER BY c.name`).all()).results;
         const rule = (c) => (c.instruction ? ` : « ${excerpt(c.instruction, 80)} »` : "");
         const lines = [...contacts.map((c) => `contact #${c.id} ${c.name} (${c.priority})${c.canaux ? " — " + c.canaux.split(",").map(label).join(", ") : ""}${rule(c)}`), ...chats.map((c) => `conversation #${c.id} ${label(c.channel)} · ${c.name} (${c.priority})${rule(c)}`)];
         return lines.length ? lines.join("\n") : "Rien n'est suivi.";
@@ -226,20 +227,20 @@ export const COMM_TOOLS = {
       const isAddress = /@|^\+\d{6,15}$/.test(cible);
       let targets = [];
       if (isAddress || a.canal) {
-        const addr = cible.includes("@") || a.canal === "outlook" ? cible.toLowerCase() : cible;
-        const id = await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.group_id, c.followed FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.address = ? ${a.canal ? "AND i.channel = ?" : ""} AND ${acl.sqlIn("c.group_id")} LIMIT 2`).bind(addr, ...(a.canal ? [idChannel(a.canal)] : [])).all();
+        const addr = cible.includes("@") ? cible.toLowerCase() : cible;
+        const id = await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.group_id, c.mode FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.address = ? ${a.canal ? "AND i.channel = ?" : ""} AND ${acl.sqlIn("c.group_id")} LIMIT 2`).bind(addr, ...(a.canal ? [idChannel(a.canal)] : [])).all();
         targets = id.results;
-        if (!targets.length && a.action === "suivre" && (isAddress || a.canal === "outlook")) {
-          // Adresse inconnue : contact et identité créés, suivis (chemin normal pour un expéditeur Outlook).
+        if (!targets.length && a.action === "suivre" && isAddress) {
+          // Adresse inconnue : contact et identité créés, suivis.
           const channel = idChannel(a.canal || (cible.includes("@") ? "gmail" : "sms"));
           const gid = groupId ?? acl.defaultGroupId;
           if (!gid || !acl.canRead(gid)) return "Erreur : précise `groupe` (voir list_groups).";
           if (!acl.canWrite(gid)) return readOnlyError(acl, gid);
           const ts = now();
           const [c] = await db.batch([
-            db.prepare("INSERT INTO comm_contacts(name, followed, instruction, priority, project_id, group_id, created_at, updated_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)")
-              .bind(cible.slice(0, 200), String(a.consigne || "").trim().slice(0, MAX_INSTRUCTION), a.priorite || "normal", projectId ?? null, gid, ts, ts),
-            db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address) VALUES (last_insert_rowid(), ?, ?)").bind(channel, addr),
+            db.prepare("INSERT INTO comm_contacts(name, mode, instruction, priority, project_id, group_id, created_at, updated_at) VALUES (?1, 'toujours', ?2, ?3, ?4, ?5, ?6, ?6)")
+              .bind(cible.slice(0, 200), String(a.consigne || "").trim().slice(0, MAX_INSTRUCTION), a.priorite || "normal", projectId ?? null, gid, ts),
+            db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address, key) VALUES (last_insert_rowid(), ?, ?, ?)").bind(channel, addr, identityKey(channel, addr)),
           ]);
           return `ok contact #${c.meta.last_row_id} (messages gardés à partir de maintenant)`;
         }
@@ -251,12 +252,12 @@ export const COMM_TOOLS = {
       const newGroup = groupId ?? t.group_id;
       if (!acl.canWrite(t.group_id)) return readOnlyError(acl, t.group_id);
       if (!acl.canWrite(newGroup)) return readOnlyError(acl, newGroup);
-      const f = { followed: a.action === "suivre" ? 1 : 0, group_id: newGroup, updated_at: now() };
+      const f = { mode: a.action === "suivre" ? "toujours" : "jamais", group_id: newGroup, updated_at: now() };
       if (a.consigne != null) f.instruction = String(a.consigne).trim().slice(0, MAX_INSTRUCTION);
       if (a.priorite) f.priority = a.priorite;
       if (projectId !== undefined) f.project_id = projectId;
       await db.prepare(`UPDATE ${t.type === "contact" ? "comm_contacts" : "comm_chats"} SET ${Object.keys(f).map((k) => k + " = ?").join(", ")} WHERE id = ?`).bind(...Object.values(f), t.id).run();
-      return `ok ${t.type} #${t.id}${a.action === "suivre" && !t.followed ? " (messages gardés à partir de maintenant)" : ""}`;
+      return `ok ${t.type} #${t.id}${a.action === "suivre" && t.mode !== "toujours" ? " (messages gardés à partir de maintenant)" : ""}`;
     },
   },
 };

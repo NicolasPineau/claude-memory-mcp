@@ -1,8 +1,10 @@
 import { now } from "../util.js";
 import { seedKinds } from "./kinds.js";
+import { backfillKeys } from "../comm/fiches.js";
+import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -54,6 +56,9 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS comm_alerts_open ON comm_alerts(handled_at, chat_id)`,
   `CREATE TABLE IF NOT EXISTS comm_devices (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_seen_at TEXT, revoked_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS comm_usage (day TEXT NOT NULL, metric TEXT NOT NULL, value INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, metric))`,
+  // v12 : volume de messages par fiche et par jour, gardés ou non (sans texte). kind : contact (personne), chat (groupe),
+  // sender (expéditeur Gmail hors onglet Principale, pour les désinscriptions).
+  `CREATE TABLE IF NOT EXISTS comm_activity (kind TEXT NOT NULL, ref_id INTEGER NOT NULL, channel TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, ref_id, channel, day))`,
 ];
 
 export const DEFAULT_GROUP = "Perso";
@@ -152,7 +157,7 @@ async function migrate(db) {
   // v10 : module Communications. Les tables sont créées par SCHEMA ; une ligne par canal connu, déconnecté.
   if (version < 10) {
     const ts = now();
-    await db.batch(["whatsapp", "gmail", "sms", "call", "notification", "outlook"].map((c) =>
+    await db.batch(["whatsapp", "gmail", "sms", "call", "notification"].map((c) =>
       db.prepare("INSERT OR IGNORE INTO comm_accounts(channel, status, updated_at) VALUES (?, 'deconnecte', ?)").bind(c, ts)));
   }
 
@@ -163,6 +168,44 @@ async function migrate(db) {
     await db.prepare(`DELETE FROM comm_chats WHERE channel = 'whatsapp' AND kind = 'prive' AND source_id LIKE '%@lid' AND followed = 0
       AND NOT EXISTS (SELECT 1 FROM comm_messages m WHERE m.chat_id = comm_chats.id)
       AND NOT EXISTS (SELECT 1 FROM comm_alerts a WHERE a.chat_id = comm_chats.id)`).run();
+  }
+
+  // v12 : V2 du module Communications (suivi automatique, fiches contact). Une fiche personne regroupe toutes ses identités
+  // et porte son mode de suivi (auto, toujours, jamais : remplace followed, conservé mais plus lu) ; les noms viennent de
+  // trois sources (Memory, carnet Google, nom vu sur WhatsApp ou dans un mail) ; un groupe WhatsApp est une fiche à part
+  // (comm_chats.mode) ; une conversation privée pointe vers sa fiche (contact_id). Outlook est retiré.
+  if (version < 12) {
+    for (const [t, c, d] of [
+      ["comm_contacts", "mode", "TEXT NOT NULL DEFAULT 'auto'"], ["comm_contacts", "memory_name", "TEXT NOT NULL DEFAULT ''"],
+      ["comm_contacts", "google_name", "TEXT NOT NULL DEFAULT ''"], ["comm_contacts", "seen_name", "TEXT NOT NULL DEFAULT ''"],
+      ["comm_contacts", "google_id", "TEXT"], ["comm_contacts", "channels_off", "TEXT NOT NULL DEFAULT ''"], ["comm_contacts", "last_activity_at", "TEXT"],
+      ["comm_chats", "mode", "TEXT NOT NULL DEFAULT 'auto'"], ["comm_chats", "contact_id", "INTEGER REFERENCES comm_contacts(id) ON DELETE SET NULL"],
+      ["comm_identities", "key", "TEXT"], ["comm_messages", "flags", "INTEGER NOT NULL DEFAULT 0"],
+    ]) await addColumn(db, t, c, d);
+    await db.batch([
+      db.prepare("CREATE INDEX IF NOT EXISTS comm_identities_key ON comm_identities(key)"),
+      db.prepare("CREATE INDEX IF NOT EXISTS comm_chats_contact ON comm_chats(contact_id)"),
+      db.prepare("UPDATE comm_contacts SET mode = 'toujours' WHERE followed = 1 AND mode = 'auto'"),
+      db.prepare("UPDATE comm_chats SET mode = 'toujours' WHERE followed = 1 AND mode = 'auto' AND kind IN ('groupe', 'salon')"),
+      // Nom vu sur le canal : WhatsApp et Gmail seulement (les noms des SMS et appels viennent du carnet du téléphone).
+      db.prepare("UPDATE comm_contacts SET seen_name = name WHERE seen_name = '' AND EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = comm_contacts.id AND i.channel IN ('whatsapp', 'gmail'))"),
+      db.prepare(`UPDATE comm_chats SET contact_id = (SELECT i.contact_id FROM comm_identities i WHERE i.channel = CASE WHEN comm_chats.channel IN ('sms', 'call') THEN 'tel' ELSE comm_chats.channel END
+        AND i.address = comm_chats.source_id) WHERE kind = 'prive' AND contact_id IS NULL`),
+      db.prepare("UPDATE comm_contacts SET last_activity_at = (SELECT MAX(sent_at) FROM comm_messages x WHERE x.contact_id = comm_contacts.id) WHERE last_activity_at IS NULL"),
+      db.prepare("DELETE FROM comm_accounts WHERE channel = 'outlook'"),
+    ]);
+    // Conversation privée suivie : ses réglages passent à la fiche de la personne (l'unité de suivi est la personne).
+    const priv = (await db.prepare(`SELECT ch.contact_id, ch.priority, ch.instruction, ch.project_id, ch.group_id, c.mode FROM comm_chats ch JOIN comm_contacts c ON c.id = ch.contact_id
+      WHERE ch.kind = 'prive' AND ch.followed = 1`).all()).results;
+    for (const p of priv) {
+      if (p.mode === "toujours") continue;
+      await db.prepare("UPDATE comm_contacts SET mode = 'toujours', priority = ?, instruction = CASE WHEN instruction = '' THEN ? ELSE instruction END, project_id = COALESCE(project_id, ?), group_id = COALESCE(?, group_id) WHERE id = ?")
+        .bind(p.priority, p.instruction, p.project_id, p.group_id, p.contact_id).run();
+    }
+    await backfillKeys(db);
+    await db.prepare(`UPDATE comm_chats SET group_id = (SELECT group_id FROM comm_contacts c WHERE c.id = comm_chats.contact_id)
+      WHERE contact_id IS NOT NULL AND kind = 'prive' AND (SELECT group_id FROM comm_contacts c WHERE c.id = comm_chats.contact_id) IS NOT NULL`).run();
+    await refreshNames(db);
   }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();

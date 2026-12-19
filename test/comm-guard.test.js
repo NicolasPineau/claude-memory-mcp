@@ -59,9 +59,12 @@ describe("plafond de container", () => {
 
 describe("rétention", () => {
   it("supprime les messages trop vieux (index et lien des alertes compris), une fois par jour ; les souvenirs restent", async () => {
-    await ingest(env.DB, [msg()]);
-    await env.DB.prepare("UPDATE comm_chats SET followed = 1").run();
-    await ingest(env.DB, [msg({ sent_at: "2026-08-01T10:00:00Z" }), msg({ text: "récent", sent_at: "2026-12-10T10:00:00Z" })]);
+    // Suivi « toujours » (le suivi automatique ne garde rien de plus de 30 jours) ; dates relatives à AT.
+    await ingest(env.DB, [msg()], { at: AT });
+    await env.DB.prepare("UPDATE comm_chats SET mode = 'toujours'").run();
+    await env.DB.prepare("UPDATE comm_contacts SET mode = 'toujours'").run();
+    await env.DB.prepare("DELETE FROM comm_messages").run();
+    await ingest(env.DB, [msg({ sent_at: "2026-08-01T10:00:00Z" }), msg({ text: "récent", sent_at: "2026-12-10T10:00:00Z" })], { at: AT });
     const [old] = await q("SELECT id FROM comm_messages WHERE text = 'ancien message'");
     await env.DB.prepare("INSERT INTO comm_alerts(message_id, chat_id, level, summary, created_at) VALUES (?, (SELECT id FROM comm_chats), 'alerte', 'x', '2026-08-01T10:00:00Z')").bind(old.id).run();
     expect(await purgeOnce(env.DB, AT)).toBe(1);

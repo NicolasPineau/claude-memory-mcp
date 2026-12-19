@@ -29,6 +29,10 @@ type Message struct {
 	Text     string  `json:"text"`
 	Kind     string  `json:"kind,omitempty"`
 	ReplyTo  string  `json:"reply_to,omitempty"`
+	// Suivi de base des groupes (V2) : seuls les messages qui mentionnent Nicolas, répondent à ses messages ou
+	// demandent quelque chose à tout le groupe peuvent alerter.
+	MentionsMe bool `json:"mentions_me,omitempty"`
+	ReplyToMe  bool `json:"reply_to_me,omitempty"`
 }
 
 type Chat struct {
@@ -146,6 +150,7 @@ func normalize(raw []RawMessage, chats []RawChat, since time.Time) ([]Message, [
 			Channel: "whatsapp", SourceID: id,
 			Chat:   ChatRef{SourceID: chat, Name: name, Kind: kind, Members: ci.Members},
 			Author: author, FromMe: m.FromMe, SentAt: iso(m.Timestamp), Text: cut(text, maxText), Kind: mk,
+			MentionsMe: m.MentionsMe, ReplyToMe: m.ReplyToMe,
 		}
 		if m.ReplyTo != "" {
 			msg.ReplyTo = chat + "/" + m.ReplyTo

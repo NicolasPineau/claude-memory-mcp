@@ -1,20 +1,25 @@
 import { defaultRootGroupId } from "../db/groups.js";
 import { now } from "../util.js";
+import { identityKey, refreshNames } from "./identity.js";
+import { keepMessage } from "./policy.js";
+import { commSettings } from "./settings.js";
 
 // ------------------------------------------------------------------ stockage des messages normalisés (tous canaux)
-// Règle d'or : rien n'est stocké hors suivi. Un message est gardé si sa conversation est suivie, si son auteur est un
-// contact suivi, ou s'il vient de Nicolas (from_me) dans une conversation privée avec un contact suivi ou une conversation
-// qui a déjà des messages gardés (fil de mails). Sinon, il sert seulement à la découverte (conversation, contact, date) et
-// son texte est jeté. Insertions idempotentes : (channel, source_id) unique.
-export const CHANNELS = ["whatsapp", "gmail", "outlook", "sms", "call", "notification", "telegram", "signal"];
+// Chaque message vu met à jour la découverte (conversation, fiche, nom vu, volume du jour) ; son texte n'est gardé que si
+// la politique de suivi le retient (src/comm/policy.js : suivi automatique et réglages des fiches). Insertions idempotentes :
+// (channel, source_id) unique.
+export const CHANNELS = ["whatsapp", "gmail", "sms", "call", "notification", "telegram", "signal"];
 export const CHAT_KINDS = ["prive", "groupe", "fil", "salon"];
 export const MSG_KINDS = ["texte", "photo", "vocal", "video", "document", "appel_manque", "autre"];
 export const PRIORITIES = ["critique", "important", "normal"];
+// flags d'un message : mention de Nicolas, réponse à l'un de ses messages (relais WhatsApp).
+export const FLAG_MENTION = 1, FLAG_REPLY_ME = 2;
 export const MAX_TEXT = 4000;
 const SEP = "\u001f";
 
-// Groupe d'un message pour les droits : celui de la conversation si elle est suivie, sinon celui du contact auteur.
-export const MSG_GROUP = "(CASE WHEN ch.followed = 1 THEN ch.group_id ELSE COALESCE(co.group_id, ch.group_id) END)";
+// Groupe d'un message pour les droits : celui de la conversation (une conversation privée suit le groupe de sa fiche),
+// sauf pour un fil de mails, rangé avec la fiche de son auteur.
+export const MSG_GROUP = "(CASE WHEN ch.kind = 'fil' THEN COALESCE(co.group_id, ch.group_id) ELSE ch.group_id END)";
 
 // Canal d'une identité : SMS et appels partagent le numéro de téléphone (« tel »), pour un seul contact par personne.
 export const idChannel = (channel) => (channel === "sms" || channel === "call" ? "tel" : channel);
@@ -46,6 +51,7 @@ export function validateMessage(m, channels = CHANNELS) {
   const mk = m.kind == null ? "texte" : str(m.kind, 20);
   if (!MSG_KINDS.includes(mk)) return { error: `kind invalide : ${mk}` };
   if (typeof m.from_me !== "boolean") return { error: "from_me manquant" };
+  if (m.categorie != null && !["principale", "autre"].includes(m.categorie)) return { error: "categorie invalide" };
   // L'adresse sert de nom par défaut du contact : elle est nettoyée comme un nom (les identifiants, eux, restent tels quels).
   const address = label(author.address, 300);
   const sent = Math.min(t, Date.now() + MAX_FUTURE_MS) === t ? t : Date.now();
@@ -53,12 +59,14 @@ export function validateMessage(m, channels = CHANNELS) {
     msg: {
       channel, source_id,
       chat: { source_id: chatId, name: label(chat.name, 200), kind, members: Number.isInteger(chat.members) && chat.members >= 0 ? chat.members : null },
-      author: { address: channel === "gmail" || channel === "outlook" ? address.toLowerCase() : address, name: label(author.name, 200) },
+      author: { address: channel === "gmail" ? address.toLowerCase() : address, name: label(author.name, 200) },
       from_me: m.from_me,
       sent_at: new Date(sent).toISOString().slice(0, 19) + "Z",
       text: m.text.slice(0, MAX_TEXT),
       kind: mk,
       reply_to: str(m.reply_to, 300) || null,
+      flags: (m.mentions_me === true ? FLAG_MENTION : 0) | (m.reply_to_me === true ? FLAG_REPLY_ME : 0),
+      categorie: m.categorie || "principale",
     },
   };
 }
@@ -102,75 +110,171 @@ export async function upsertChats(db, chats, groupOf) {
     last_message_at = CASE WHEN excluded.last_message_at > COALESCE(comm_chats.last_message_at, '') THEN excluded.last_message_at ELSE comm_chats.last_message_at END,
     updated_at = excluded.updated_at`)
     .bind(c.channel, c.source_id, c.name || "", CHAT_KINDS.includes(c.kind) ? c.kind : "prive", c.members ?? null, groupOf(c.channel), c.last || null, ts, ts)));
-  const rows = await selectIn(db, "SELECT id, channel, source_id, name, kind, followed, group_id FROM comm_chats WHERE channel || char(31) || source_id IN (?)", [...byKey.keys()]);
+  const rows = await selectIn(db, "SELECT id, channel, source_id, name, kind, mode, group_id, contact_id FROM comm_chats WHERE channel || char(31) || source_id IN (?)", [...byKey.keys()]);
   return new Map(rows.map((r) => [r.channel + SEP + r.source_id, r]));
 }
 
-const IDENTITY_SQL = "SELECT i.channel, i.address, c.id, c.followed, c.group_id, c.name FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.channel || char(31) || i.address IN (?)";
+const IDENTITY_SQL = "SELECT i.id AS identity_id, i.channel, i.address, c.id, c.mode, c.priority, c.group_id, c.channels_off, c.name, c.seen_name FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.channel || char(31) || i.address IN (?)";
 
-// Identités → contacts. `create` : [channel, address, name] créés (non suivis) s'ils sont absents ; `lookOnly` : clés lues seulement.
-export async function identities(db, create, lookOnly, groupOf) {
-  const keys = [...new Set([...create.map(([c, a]) => c + SEP + a), ...lookOnly])];
+// Nom vu sur le canal : WhatsApp (nom choisi par la personne) et mail (nom affiché de l'expéditeur). Les noms des SMS,
+// appels et notifications viennent du carnet du téléphone, qui peut mélanger plusieurs comptes : jamais repris.
+export const seenName = (channel, name) => (channel === "whatsapp" || channel === "gmail" ? name || "" : "");
+
+// Identités → fiches. `create` : [canal d'identité, adresse, nom vu] créés s'ils sont absents : une identité dont la clé
+// (numéro E.164, adresse mail) existe déjà rejoint cette fiche, sinon une nouvelle fiche (suivi auto) est créée.
+// Le nom vu est mis à jour quand il change. Renvoie Map(« canal␟adresse » → fiche).
+export async function identities(db, create, groupOf) {
+  const keys = [...new Set(create.map(([c, a]) => c + SEP + a))];
   if (!keys.length) return new Map();
   let rows = await selectIn(db, IDENTITY_SQL, keys);
-  const found = new Set(rows.map((r) => r.channel + SEP + r.address));
-  const missing = [], seen = new Set();
+  const found = new Map(rows.map((r) => [r.channel + SEP + r.address, r]));
+  const missing = new Map();
   for (const [c, a, n] of create) {
     const k = c + SEP + a;
-    if (found.has(k) || seen.has(k)) continue;
-    seen.add(k);
-    missing.push([c, a, n]);
+    if (!found.has(k) && !missing.has(k)) missing.set(k, [c, a, n, identityKey(c, a)]);
+    else if (missing.has(k) && n && !missing.get(k)[2]) missing.get(k)[2] = n;
   }
-  if (missing.length) {
-    const ts = now();
-    await batched(db, missing.flatMap(([c, a, n]) => [
-      db.prepare("INSERT INTO comm_contacts(name, group_id, created_at, updated_at) VALUES (?,?,?,?)").bind(n || a, groupOf(c === "tel" ? "sms" : c), ts, ts),
-      db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address) VALUES (last_insert_rowid(), ?, ?)").bind(c, a),
-    ]), 50);
+  const changed = new Set();
+  if (missing.size) {
+    const wanted = [...new Set([...missing.values()].map((x) => x[3]).filter(Boolean))];
+    const byKey = new Map((await selectIn(db, "SELECT key, MIN(contact_id) AS contact_id FROM comm_identities WHERE key IN (?) GROUP BY key", wanted)).map((r) => [r.key, r.contact_id]));
+    const ts = now(), stmts = [], fresh = new Map();
+    for (const [c, a, n, key] of missing.values()) {
+      const existing = key && (byKey.get(key) ?? fresh.get(key));
+      if (existing) {
+        stmts.push(db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address, key) VALUES (?, ?, ?, ?)").bind(existing, c, a, key));
+        continue;
+      }
+      // Fiche créée et identité liée dans le même lot ; les identités de même clé du lot rejoignent la fiche ensuite.
+      stmts.push(db.prepare("INSERT INTO comm_contacts(name, seen_name, group_id, created_at, updated_at) VALUES (?,?,?,?,?)").bind(n || key || a, n || "", groupOf(c === "tel" ? "sms" : c), ts, ts));
+      stmts.push(db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address, key) VALUES (last_insert_rowid(), ?, ?, ?)").bind(c, a, key));
+      if (key) fresh.set(key, null);
+    }
+    // Deux identités nouvelles de même clé dans un même lot (même numéro sur WhatsApp et par SMS) : la seconde est liée
+    // après coup, par une requête qui la rattache à la fiche de la première.
+    await batched(db, stmts.filter(Boolean), 50);
+    const dupKeys = [...fresh.keys()];
+    if (dupKeys.length) await db.prepare(`UPDATE comm_identities SET contact_id = (SELECT MIN(j.contact_id) FROM comm_identities j WHERE j.key = comm_identities.key)
+      WHERE key IN (${dupKeys.map(() => "?").join(",")})`).bind(...dupKeys).run();
+    if (dupKeys.length) await db.prepare("DELETE FROM comm_contacts WHERE NOT EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = comm_contacts.id) AND created_at = ? AND mode = 'auto'").bind(ts).run();
     rows = await selectIn(db, IDENTITY_SQL, keys);
+    for (const r of rows) if (missing.has(r.channel + SEP + r.address)) changed.add(r.id);
+  }
+  // Nom vu qui change (une personne renomme son profil WhatsApp) : mis à jour.
+  const names = new Map();
+  for (const [c, a, n] of create) if (n) names.set(c + SEP + a, n);
+  const upd = [];
+  for (const r of rows) {
+    const n = names.get(r.channel + SEP + r.address);
+    if (n && n !== r.seen_name) { upd.push(db.prepare("UPDATE comm_contacts SET seen_name = ? WHERE id = ?").bind(n, r.id)); r.seen_name = n; changed.add(r.id); }
+  }
+  await batched(db, upd);
+  if (changed.size) {
+    await refreshNames(db, [...changed]);
+    const fresh = new Map((await selectIn(db, "SELECT id, name FROM comm_contacts WHERE id IN (?)", [...changed])).map((r) => [r.id, r.name]));
+    for (const r of rows) if (fresh.has(r.id)) r.name = fresh.get(r.id);
   }
   return new Map(rows.map((r) => [r.channel + SEP + r.address, r]));
 }
 
+// Adresse de la personne en face dans une conversation privée (l'identifiant de la conversation), si c'en est une.
+const counterpartAddress = (channel, sourceId) => {
+  if (channel === "whatsapp") return /@s\.whatsapp\.net$|@lid$/.test(sourceId) ? sourceId : null;
+  if (channel === "gmail") return /^[^\s@]+@[^\s@]+$/.test(sourceId) ? sourceId : null;
+  return channel === "notification" ? null : sourceId;
+};
+
 // Stocke un lot de messages normalisés (déjà validés). `chats` : conversations vues sans message (découverte).
-// Renvoie { accepted (nouveaux messages gardés), duplicates (déjà en base), ignored (hors suivi), last (date du plus récent) }.
-export async function ingest(db, messages, { chats = [] } = {}) {
+// Renvoie { accepted (nouveaux messages gardés), duplicates (déjà en base), ignored (écartés par le suivi), last }.
+export async function ingest(db, messages, { chats = [], at = new Date() } = {}) {
+  const s = await commSettings(db);
   const groupOf = await defaultGroups(db);
   const allChats = [...chats.map((c) => ({ ...c, last: c.last_message_at || null })), ...messages.map((m) => ({ channel: m.channel, ...m.chat, last: m.sent_at }))];
   if (!allChats.length) return { accepted: 0, duplicates: 0, ignored: 0, last: null };
+  // Dernier message déjà vu par conversation : un message plus récent compte dans les volumes (les messages renvoyés
+  // par une resynchro, plus anciens, ne comptent pas deux fois).
+  const chatKeys = [...new Set(allChats.map((c) => c.channel + SEP + c.source_id))];
+  const seenUntil = new Map((await selectIn(db, "SELECT channel, source_id, last_message_at FROM comm_chats WHERE channel || char(31) || source_id IN (?)", chatKeys)).map((r) => [r.channel + SEP + r.source_id, r.last_message_at || ""]));
   const chatRows = await upsertChats(db, allChats, groupOf);
-  const authors = messages.filter((m) => !m.from_me && m.author.address).map((m) => [idChannel(m.channel), m.author.address, m.author.name]);
-  // Conversation privée : la personne en face a pour adresse l'identifiant de la conversation.
-  const counterparts = messages.filter((m) => m.from_me && m.chat.kind === "prive").map((m) => idChannel(m.channel) + SEP + m.chat.source_id);
-  const ids = await identities(db, authors, counterparts, groupOf);
+
+  // Identités : auteurs des messages reçus, et personne en face de chaque conversation privée.
+  const create = [];
+  for (const m of messages) if (!m.from_me && m.author.address) create.push([idChannel(m.channel), m.author.address, seenName(m.channel, m.author.name)]);
+  for (const c of allChats) {
+    const addr = c.kind === "prive" && counterpartAddress(c.channel, c.source_id);
+    if (addr) create.push([idChannel(c.channel), addr, seenName(c.channel, c.name)]);
+  }
+  const ids = await identities(db, create, groupOf);
+
+  // Conversation privée → sa fiche (et le groupe Memory de la fiche).
+  const link = [];
+  for (const ch of chatRows.values()) {
+    if (ch.kind !== "prive") continue;
+    const co = ids.get(idChannel(ch.channel) + SEP + ch.source_id);
+    if (co && (ch.contact_id !== co.id || ch.group_id !== co.group_id)) {
+      link.push(db.prepare("UPDATE comm_chats SET contact_id = ?, group_id = COALESCE(?, group_id) WHERE id = ?").bind(co.id, co.group_id, ch.id));
+      ch.contact_id = co.id;
+      if (co.group_id) ch.group_id = co.group_id;
+    }
+  }
+  await batched(db, link);
+
   const fromMeChats = [...new Set(messages.filter((m) => m.from_me).map((m) => chatRows.get(m.channel + SEP + m.chat.source_id)?.id).filter(Boolean))];
   const withMessages = new Set(fromMeChats.length ? (await selectIn(db, "SELECT DISTINCT chat_id FROM comm_messages WHERE chat_id IN (?)", fromMeChats)).map((r) => r.chat_id) : []);
 
-  const keep = [];
+  // Décision message par message : les messages reçus d'abord (un fil de mails gardé garde aussi mes réponses).
+  const decided = new Map();
+  const order = [...messages.filter((m) => !m.from_me), ...messages.filter((m) => m.from_me)];
+  for (const m of order) {
+    const chat = chatRows.get(m.channel + SEP + m.chat.source_id);
+    const author = m.from_me ? null : ids.get(idChannel(m.channel) + SEP + m.author.address) || null;
+    const counterpart = chat.kind === "prive" ? ids.get(idChannel(m.channel) + SEP + chat.source_id) || null : null;
+    const keep = keepMessage(m, { s, at, chat, author, counterpart, threadKept: withMessages.has(chat.id) });
+    if (keep) withMessages.add(chat.id);
+    decided.set(m, { keep, chat, author, counterpart });
+  }
+
+  const keepList = [];
   let ignored = 0, last = null;
+  const volume = new Map(), lastSeen = new Map();
+  const bump = (kind, ref, channel, iso) => {
+    const k = `${kind}${SEP}${ref}${SEP}${channel}${SEP}${iso.slice(0, 10)}`;
+    volume.set(k, (volume.get(k) || 0) + 1);
+  };
   for (const m of messages) {
     if (!last || m.sent_at > last) last = m.sent_at;
-    const chat = chatRows.get(m.channel + SEP + m.chat.source_id);
-    const author = m.from_me ? null : ids.get(idChannel(m.channel) + SEP + m.author.address);
-    const followed = chat.followed === 1 || author?.followed === 1 ||
-      (m.from_me && (withMessages.has(chat.id) || (m.chat.kind === "prive" && ids.get(idChannel(m.channel) + SEP + m.chat.source_id)?.followed === 1)));
-    if (!followed) { ignored++; continue; }
-    keep.push({ m, chat, author });
+    const d = decided.get(m);
+    if (d.keep) keepList.push({ m, ...d }); else ignored++;
+    // Activité : la personne (auteur, ou personne en face en privé) ; le volume d'une conversation de groupe compte
+    // pour la fiche du groupe, celui d'une conversation privée pour la fiche de la personne.
+    const person = d.author || d.counterpart;
+    if (person && (!lastSeen.get(person.id) || m.sent_at > lastSeen.get(person.id))) lastSeen.set(person.id, m.sent_at);
+    if (m.sent_at <= (seenUntil.get(m.channel + SEP + m.chat.source_id) || "")) continue;
+    if (d.chat.kind === "groupe" || d.chat.kind === "salon") bump("chat", d.chat.id, m.channel, m.sent_at);
+    else if (person) bump("contact", person.id, m.channel, m.sent_at);
   }
+  await batched(db, [
+    ...[...volume].map(([k, n]) => {
+      const [kind, ref, channel, day] = k.split(SEP);
+      return db.prepare("INSERT INTO comm_activity(kind, ref_id, channel, day, n) VALUES (?,?,?,?,?) ON CONFLICT(kind, ref_id, channel, day) DO UPDATE SET n = n + excluded.n").bind(kind, Number(ref), channel, day, n);
+    }),
+    ...[...lastSeen].map(([id, t]) => db.prepare("UPDATE comm_contacts SET last_activity_at = ? WHERE id = ? AND COALESCE(last_activity_at, '') < ?").bind(t, id, t)),
+  ]);
+
   const ts = now();
   // « moi » désigne Nicolas partout (prompt, outils) : un tiers qui porte ce nom est distingué.
   const other = (v) => (/^moi$/i.test(String(v).trim()) ? `${String(v).trim()} (contact)` : v);
   const name = (k) => (k.m.from_me ? "moi" : other(k.author?.name || k.m.author.name || k.m.author.address));
-  const res = await batched(db, keep.map((k) => db.prepare(`INSERT OR IGNORE INTO comm_messages(chat_id, contact_id, channel, source_id, author_name, from_me, sent_at, text, kind, reply_to, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(k.chat.id, k.author?.id ?? null, k.m.channel, k.m.source_id, name(k), k.m.from_me ? 1 : 0, k.m.sent_at, k.m.text, k.m.kind, k.m.reply_to, ts)));
+  const res = await batched(db, keepList.map((k) => db.prepare(`INSERT OR IGNORE INTO comm_messages(chat_id, contact_id, channel, source_id, author_name, from_me, sent_at, text, kind, reply_to, flags, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(k.chat.id, k.author?.id ?? null, k.m.channel, k.m.source_id, name(k), k.m.from_me ? 1 : 0, k.m.sent_at, k.m.text, k.m.kind, k.m.reply_to, k.m.flags || 0, ts)));
   const fts = [];
   res.forEach((r, i) => {
     if (!r.meta.changes) return;
-    const k = keep[i];
+    const k = keepList[i];
     fts.push(db.prepare("INSERT OR REPLACE INTO comm_messages_fts(rowid, text, author, chat) VALUES (?,?,?,?)").bind(r.meta.last_row_id, k.m.text, name(k), k.chat.name || k.m.chat.name || ""));
   });
   await batched(db, fts);
-  return { accepted: fts.length, duplicates: keep.length - fts.length, ignored, last };
+  return { accepted: fts.length, duplicates: keepList.length - fts.length, ignored, last };
 }
 
 // Supprime des messages et leurs entrées d'index (rétention, oubli d'une conversation).
