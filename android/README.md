@@ -1,0 +1,59 @@
+# Memory compagnon (appli Android)
+
+Appli Android du module Communications de Memory. Elle lit les **SMS reçus**, les **appels manqués** et les
+**notifications** des applis (LinkedIn, Messenger, Instagram, **Outlook**…), puis les pousse au Worker
+(`POST /comm/ingest`). Elle ne reçoit aucune commande et n'envoie rien d'autre.
+
+- Jamais envoyés : notifications de ntfy (sinon chaque alerte reviendrait), des applis déjà couvertes (WhatsApp, Gmail,
+  SMS, téléphone), des applis bancaires, et tout SMS ou notification qui contient un **code de validation**. La liste
+  d'exclusions se modifie dans l'appli.
+- Outlook (pas d'accès Microsoft Graph chez Nodevo) : les notifications de l'appli Outlook partent sur le canal
+  `outlook` (expéditeur, objet, aperçu). Le Worker ne garde que les **expéditeurs suivis** (à suivre depuis Claude :
+  `comm_follow`, canal `outlook`, nom tel qu'affiché dans les notifications) et n'envoie que l'expéditeur et l'objet à
+  l'API Claude, sauf réglage contraire.
+- File locale : lots de 100 messages au plus, envoi dès réception si le réseau est là, sinon toutes les 15 min ;
+  un message n'est retiré qu'après un 200 ; gardé 7 jours au plus.
+- Sécurité : HTTPS obligatoire (trafic en clair interdit), clé d'appareil chiffrée par le Keystore Android, envoyée
+  dans l'en-tête `Authorization`, jamais dans l'URL. Une clé révoquée dans /admin arrête l'appli (401).
+
+Pas de Google Play : Play réserve `READ_SMS` et `READ_CALL_LOG` aux applis SMS ou Téléphone par défaut. L'APK
+s'installe à la main (sideload).
+
+## Construire l'APK
+
+Il faut le SDK Android (le plus simple : Android Studio) et un JDK 17 ou plus.
+
+1. Ouvrir le dossier `android/` dans Android Studio (il crée `local.properties` avec le chemin du SDK), ou créer ce
+   fichier à la main : `sdk.dir=/chemin/vers/Android/sdk`. Sans SDK, seul le module `core` est construit.
+2. Construire :
+   ```sh
+   cd android
+   ./gradlew :core:test          # tests JVM de la conversion SMS / appel / notification
+   ./gradlew :app:assembleDebug  # APK : app/build/outputs/apk/debug/app-debug.apk
+   ```
+   L'APK de debug suffit pour un usage personnel (signé avec la clé de debug d'Android Studio).
+
+## Installer sur le téléphone
+
+1. Copier `app-debug.apk` sur le téléphone (ou `adb install app/build/outputs/apk/debug/app-debug.apk`) et l'ouvrir ;
+   accepter l'installation depuis cette source.
+2. **Android 13 et plus** : l'accès aux notifications est bloqué pour une appli installée hors magasin. Paramètres ›
+   Applis › Memory compagnon › ⋮ (Plus) › **Autoriser les paramètres restreints**.
+3. Dans l'appli :
+   - « Autoriser SMS, journal d'appels, contacts » ;
+   - « Accès aux notifications » : activer Memory compagnon ;
+   - « Ne pas optimiser la batterie » (sinon Android peut arrêter l'appli) ;
+   - sur l'ordinateur, /admin › Canaux › Appareils › « Créer une clé » ; dans l'appli, « Scanner le QR code ».
+4. « Envoyer maintenant », puis vérifier dans /admin › Canaux : l'appareil passe au vert, les canaux SMS, Appels et
+   Notifications passent à « connecté » dès le premier envoi, les contacts apparaissent (à suivre pour que leurs
+   messages soient gardés).
+
+## Structure
+
+| Dossier | Rôle |
+|---|---|
+| `core/` | Kotlin pur (testé sur la JVM) : message normalisé et JSON, conversion SMS / appel / notification / Outlook, numéros E.164, filtres (exclusions, codes de validation), lots, reprises, lecture du QR code |
+| `app/` | Appli : `SmsReceiver`, `NotificationService`, appels manqués (`missedCalls`), file locale (`OutQueue`), envoi (`SyncWorker`, WorkManager), réglages chiffrés (`Prefs`), écran unique (`MainActivity`) |
+
+Écran unique : adresse du Worker, clé d'appareil, état des permissions, date du dernier envoi, messages en attente,
+exclusions. Les messages Android 15 qui portent un code à usage unique sont de toute façon masqués aux applis de ce type.

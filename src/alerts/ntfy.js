@@ -9,26 +9,32 @@ const MAX_PER_RUN = 20; // borne les sous-requêtes et le CPU d'une exécution d
 // ---- liens signés : « <id>.<expiration>.<signature> », limités à une tâche, sans connexion (HMAC du secret du Worker).
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-async function hmac(env, data) {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("taches:" + (env.MEMORY_SECRET || "")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+async function hmac(env, data, prefix = "taches:") {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(prefix + (env.MEMORY_SECRET || "")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return b64url((await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data))).slice(0, 18));
 }
 
-export async function signTaskLink(env, id, at = Date.now()) {
+// Lien signé générique : `prefix` sépare les usages (« taches: » pour les tâches, « comm: » pour les alertes des canaux).
+export async function signLink(env, prefix, id, at = Date.now()) {
   const exp = Math.floor(at / 1000) + LINK_TTL_S;
-  return `${id}.${exp}.${await hmac(env, `${id}.${exp}`)}`;
+  return `${id}.${exp}.${await hmac(env, `${id}.${exp}`, prefix)}`;
 }
 
-// Renvoie l'id de la tâche, ou null si le lien est faux ou expiré.
-export async function verifyTaskLink(env, token, at = Date.now()) {
+// Renvoie l'id, ou null si le lien est faux ou expiré.
+export async function verifyLink(env, prefix, token, at = Date.now()) {
   const m = /^(\d+)\.(\d+)\.([\w-]+)$/.exec(token || "");
   if (!m || Number(m[2]) * 1000 < at) return null;
-  const expected = await hmac(env, `${m[1]}.${m[2]}`);
+  const expected = await hmac(env, `${m[1]}.${m[2]}`, prefix);
   if (expected.length !== m[3].length) return null;
   let diff = 0;
   for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ m[3].charCodeAt(i);
   return diff === 0 ? Number(m[1]) : null;
 }
+
+export const signTaskLink = (env, id, at = Date.now()) => signLink(env, "taches:", id, at);
+
+// Renvoie l'id de la tâche, ou null si le lien est faux ou expiré.
+export const verifyTaskLink = (env, token, at = Date.now()) => verifyLink(env, "taches:", token, at);
 
 // ---- plage d'alerte « HH:MM »–« HH:MM » (fin exclue, « 24:00 » = minuit ; une plage qui passe minuit est gérée).
 export function inWindow(time, from, to) {

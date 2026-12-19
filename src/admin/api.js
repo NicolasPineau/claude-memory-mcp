@@ -181,7 +181,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
   // --- module Communications (page « Canaux ») : src/admin/comm-api.js
   if (res.startsWith("comm")) {
     try {
-      const r = await commApi(request, db, path, url, env);
+      const r = await commApi(request, db, path, url, env, quota);
       if (r) return r;
     } catch (e) {
       if (e instanceof CommApiError) throw new ApiError(e.status, e.message);
