@@ -18,6 +18,8 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
 | `src/google/people.js` | Contacts Google du compte perso (API People, même connexion que Gmail, scope `contacts`) : copie locale (`google_contacts`, `google_contact_keys`), synchro incrémentale, noms et fusion des fiches, lier / séparer / ajouter côté Google |
+| `src/google/cleanup.js` | Ménage du carnet Google : indicateurs, doublons sûrs (fusion d'un bouton) et douteux (un par un), contacts sans activité depuis 2 ans, sans nom ; historique `google_history` pour annuler |
+| `src/comm/unsubscribe.js` | Expéditeurs Gmail (`comm_senders`, volume), ceux qui inondent la boîte, désinscription en un clic (RFC 8058) ou lien rendu |
 | `src/comm/crypto.js` | Chiffrement des secrets des canaux (AES-GCM, clé dérivée de `MEMORY_SECRET` par HKDF) |
 | `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, session et lot écrits dans une même transaction, lot en attente jusqu'à `ack(batch_id)`, alarme qui arrête un container resté allumé) |
 | `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et des fiches, volumes par fiche (`comm_activity`), stockage des messages retenus par le suivi (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |

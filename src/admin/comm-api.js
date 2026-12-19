@@ -14,6 +14,8 @@ import { generateKey, sha256hex } from "../auth/keys.js";
 import { MODES, mergeContacts, syncChatGroups } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 import { contactsState, syncContacts } from "../google/people.js";
+import { activitySince, decidePair, deleteContacts, historyList, inactiveContacts, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../google/cleanup.js";
+import { flooders, unsubscribe } from "../comm/unsubscribe.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
 // Appelé par adminApi (src/admin/api.js) ; les écritures sont déjà filtrées (origine, quota) par src/admin/index.js.
@@ -245,6 +247,23 @@ export async function commApi(request, db, path, url, env, quota = null) {
     if (r.status !== "ok" && r.status !== "resynchro") fail(r.status === "ignore" ? 409 : 502, `Synchro impossible : ${r.error || r.reason}.`);
     return jsonOk({ ok: true, ...r });
   }
+  // Ménage du carnet Google (src/google/cleanup.js). Les écritures passent par Google : erreur Google → 502.
+  if (res === "comm-menage") {
+    const g = async (fn) => { try { return await fn(); } catch (e) { return fail(e instanceof CommApiError ? e.status : 502, e.message); } };
+    if (!id && m === "GET") return jsonOk({ indicateurs: await indicators(db), historique: await historyList(db), etat: await contactsState(db) });
+    if (id === "surs" && m === "POST") return jsonOk({ ok: true, ...(await g(() => mergeSure(db, env))) });
+    if (id === "douteux" && m === "GET") return jsonOk(await nextDoubtful(db));
+    if (id === "decision" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, ...(await g(() => decidePair(db, env, String(b.a), String(b.b), b.decision, b.nom))) }); }
+    if (id === "inactifs" && m === "GET") return jsonOk({ contacts: await inactiveContacts(db), depuis: await activitySince(db) });
+    if (id === "supprimer" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, ...(await g(() => deleteContacts(db, env, (b.contacts || []).map(String)))) }); }
+    if (id === "garder" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, n: await markKeep(db, (b.contacts || []).map(String), b.garder !== false) }); }
+    if (id === "sans-nom" && m === "GET") return jsonOk({ contacts: await namelessContacts(db) });
+    if (id === "nom" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, historique: await g(() => nameContact(db, env, String(b.contact), b.nom)) }); }
+    if (id === "annuler" && m === "POST") { const b = await body(request); return jsonOk(await g(() => undo(db, env, Number(b.id)))); }
+  }
+  // Expéditeurs qui inondent la boîte ; désinscription en un clic si l'expéditeur le permet, sinon le lien.
+  if (res === "comm-expediteurs" && !id && m === "GET") return jsonOk({ expediteurs: await flooders(db) });
+  if (res === "comm-expediteurs" && id === "desinscrire" && m === "POST") return jsonOk(await unsubscribe(db, (await body(request)).expediteur));
   if (res === "comm-synchro" && id === "whatsapp" && m === "POST") {
     if (await containerBlocked(db)) fail(429, "Plafond de minutes de container atteint aujourd'hui (réglable).");
     const r = await collectWhatsApp(db, env);

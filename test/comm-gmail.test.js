@@ -58,6 +58,10 @@ describe("Gmail", () => {
     expect(fulls(g)).toBe(1);
     expect((await q("SELECT name FROM comm_contacts ORDER BY name")).map((r) => r.name)).toEqual(["Forum", "News", "Paul Martin", "Promo"]);
     expect(await q("SELECT author_name FROM comm_messages")).toEqual([{ author_name: "Paul Martin" }]);
+    // Expéditeurs notés pour les désinscriptions (rappels d'agenda exclus).
+    expect(await q("SELECT address, unsubscribe, other_tab FROM comm_senders ORDER BY address")).toEqual([
+      { address: "forum@x.fr", unsubscribe: "", other_tab: 1 }, { address: "news@x.fr", unsubscribe: "<mailto:x@exemple.fr>", other_tab: 1 },
+      { address: "paul@exemple.fr", unsubscribe: "", other_tab: 0 }, { address: "promo@shop.fr", unsubscribe: "", other_tab: 1 }]);
     expect((await q("SELECT cursor FROM comm_accounts WHERE channel = 'gmail'"))[0].cursor).toBe("100");
     // Zoé réglée sur « jamais » : aucun texte ; Paul : lu en entier et trouvé par comm_search.
     g.add("z0", { from: "Zoé <zoe@exemple.fr>", text: "bonjour" });
