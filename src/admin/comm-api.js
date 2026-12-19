@@ -155,7 +155,11 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const relay = relayStub(env);
     if (!relay) fail(503, "Relais WhatsApp non configuré (liaison COMM_RELAY absente).");
     let r;
-    if (m === "POST") r = await relay.linkStart();
+    if (m === "POST") {
+      // La liaison démarre le container : elle respecte le plafond du jour, comme la synchro.
+      if (await containerBlocked(db)) fail(429, "Plafond de minutes de container atteint aujourd'hui (réglable).");
+      r = await relay.linkStart();
+    }
     else if (m === "GET") r = await relay.linkPoll();
     else if (m === "DELETE") {
       await relay.unlink();

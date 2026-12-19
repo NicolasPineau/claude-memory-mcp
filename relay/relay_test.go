@@ -92,7 +92,7 @@ func TestSyncOK(t *testing.T) {
 			{ID: "B", ChatJID: "33600000002@s.whatsapp.net", SenderJID: "33600000002@s.whatsapp.net", SenderName: "Léa", Timestamp: t0.Add(time.Minute), Media: "vocal"},
 			{ID: "C", ChatJID: "33600000002@s.whatsapp.net", FromMe: true, Timestamp: t0.Add(2 * time.Minute), Text: "ok", ReplyTo: "B"},
 			{ID: "D", ChatJID: "status@broadcast", Timestamp: t0, Text: "statut"},
-			{ID: "E", ChatJID: "123-456@g.us", Timestamp: t0.Add(-time.Hour), Text: "ancien"},
+			{ID: "E", ChatJID: "123-456@g.us", Timestamp: t0.Add(-time.Hour), Text: "ancien", History: true},
 			{ID: "F", ChatJID: "123-456@g.us", Timestamp: t0, Text: ""},
 		},
 	}
@@ -182,5 +182,45 @@ func TestSessionRoundTrip(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(p); string(b) != "contenu" {
 		t.Fatal(string(b))
+	}
+}
+
+// Le curseur ne s'applique qu'à l'historique : un message en direct plus vieux que le curseur (livraison en retard, même
+// seconde que le dernier message vu) est gardé, car WhatsApp ne le livrera pas une seconde fois.
+func TestSinceOnlyFiltersHistory(t *testing.T) {
+	raw := []RawMessage{
+		{ID: "L1", ChatJID: "1@s.whatsapp.net", SenderJID: "1@s.whatsapp.net", Timestamp: t0, Text: "en direct, même seconde que le curseur"},
+		{ID: "L2", ChatJID: "1@s.whatsapp.net", SenderJID: "1@s.whatsapp.net", Timestamp: t0.Add(-time.Hour), Text: "en direct, en retard"},
+		{ID: "H1", ChatJID: "1@s.whatsapp.net", SenderJID: "1@s.whatsapp.net", Timestamp: t0, Text: "historique déjà vu", History: true},
+		{ID: "H2", ChatJID: "1@s.whatsapp.net", SenderJID: "1@s.whatsapp.net", Timestamp: t0.Add(time.Second), Text: "historique neuf", History: true},
+	}
+	msgs, chats := normalize(raw, nil, t0)
+	if len(msgs) != 3 || msgs[0].SourceID != "1@s.whatsapp.net/L1" || msgs[1].SourceID != "1@s.whatsapp.net/L2" || msgs[2].SourceID != "1@s.whatsapp.net/H2" {
+		t.Fatalf("L1, L2 et H2 attendus : %v", msgs)
+	}
+	if len(chats) != 1 || chats[0].LastMessageAt != "2026-12-18T10:00:01Z" {
+		t.Fatal(chats)
+	}
+}
+
+// Sans curseur (première synchro, nouvelle liaison) : l'historique n'est repris que sur 7 jours, la découverte reste complète.
+func TestHistoryWindowWithoutCursor(t *testing.T) {
+	since := historySince(time.Time{}, t0)
+	if !since.Equal(t0.Add(-7 * 24 * time.Hour)) {
+		t.Fatal(since)
+	}
+	if got := historySince(t0, t0.Add(time.Hour)); !got.Equal(t0) {
+		t.Fatal(got)
+	}
+	raw := []RawMessage{
+		{ID: "V", ChatJID: "9@g.us", SenderJID: "1@s.whatsapp.net", Timestamp: t0.Add(-30 * 24 * time.Hour), Text: "vieux", History: true},
+		{ID: "R", ChatJID: "9@g.us", SenderJID: "1@s.whatsapp.net", Timestamp: t0.Add(-24 * time.Hour), Text: "récent", History: true},
+	}
+	msgs, chats := normalize(raw, []RawChat{{JID: "9@g.us", Name: "Groupe"}, {JID: "8@g.us", Name: "Autre"}}, since)
+	if len(msgs) != 1 || msgs[0].SourceID != "9@g.us/R" {
+		t.Fatal(msgs)
+	}
+	if len(chats) != 2 {
+		t.Fatal(chats)
 	}
 }

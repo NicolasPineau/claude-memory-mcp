@@ -109,7 +109,9 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessag
 				}
 				for _, hm := range conv.GetMessages() {
 					if e, err := w.client.ParseWebMessage(jid, hm.GetMessage()); err == nil {
-						msgs = append(msgs, raw(e))
+						m := raw(e)
+						m.History = true
+						msgs = append(msgs, m)
 					}
 				}
 			}

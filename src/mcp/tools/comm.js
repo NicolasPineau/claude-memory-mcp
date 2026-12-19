@@ -13,6 +13,9 @@ import { RO, WR, groupeArg, int, str } from "../tool-helpers.js";
 // avec leurs sources (décision du 19/12) : Claude rédige lui-même la réponse, aucun appel d'API côté Worker.
 const canalArg = str(`Canal : ${CHANNELS.join(", ")}`);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_INSTRUCTION = 2000; // comme dans /admin : une consigne part dans chaque prompt d'analyse (coût)
+// Délai en heures donné par l'appelant : entier borné, sinon le réglage.
+const hoursArg = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(8760, Math.max(1, Math.round(Number(v)))) : null);
 const label = (c) => CHANNEL_LABEL[c] || c;
 const MSG_FROM = "FROM comm_messages x JOIN comm_chats ch ON ch.id = x.chat_id LEFT JOIN comm_contacts co ON co.id = x.contact_id";
 const like = (q) => `%${String(q).trim().replace(/[\\%_]/g, (c) => "\\" + c)}%`;
@@ -148,7 +151,7 @@ export const COMM_TOOLS = {
     async run(db, a, { acl }) {
       const f = filters({ canal: a.canal, personne: a.personne });
       if (f.error) return f.error;
-      const rows = await pendingReplies(db, acl, acl.readable, { hours: a.delai_h ?? null, extra: f.where.join(" AND ") || "1", params: f.params, limit: Math.min(100, Math.max(1, a.limite || 20)) });
+      const rows = await pendingReplies(db, acl, acl.readable, { hours: hoursArg(a.delai_h), extra: f.where.join(" AND ") || "1", params: f.params, limit: Math.min(100, Math.max(1, a.limite || 20)) });
       if (!rows.length) return "Aucune réponse en attente.";
       return rows.map((m) => `#${m.id} ${label(m.channel)} · ${m.chat_name} · ${m.author_name} · depuis ${age(m.sent_at)} : « ${excerpt(m.text)} »`).join("\n");
     },
@@ -205,6 +208,8 @@ export const COMM_TOOLS = {
       if (a.projet) {
         const p = await findProject(db, a.projet);
         if (!p || !acl.canRead(p.group_id)) return `Erreur : projet « ${a.projet} » introuvable.`;
+        // Lier un projet y fait écrire des souvenirs (infos « à ranger ») : le droit d'écriture sur son groupe est requis.
+        if (!acl.canWrite(p.group_id)) return readOnlyError(acl, p.group_id);
         projectId = p.id;
         if (!groupId) groupId = p.group_id;
       }
@@ -223,7 +228,7 @@ export const COMM_TOOLS = {
           const ts = now();
           const [c] = await db.batch([
             db.prepare("INSERT INTO comm_contacts(name, followed, instruction, priority, project_id, group_id, created_at, updated_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)")
-              .bind(cible, String(a.consigne || "").trim(), a.priorite || "normal", projectId ?? null, gid, ts, ts),
+              .bind(cible.slice(0, 200), String(a.consigne || "").trim().slice(0, MAX_INSTRUCTION), a.priorite || "normal", projectId ?? null, gid, ts, ts),
             db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address) VALUES (last_insert_rowid(), ?, ?)").bind(channel, addr),
           ]);
           return `ok contact #${c.meta.last_row_id}`;
@@ -237,7 +242,7 @@ export const COMM_TOOLS = {
       if (!acl.canWrite(t.group_id)) return readOnlyError(acl, t.group_id);
       if (!acl.canWrite(newGroup)) return readOnlyError(acl, newGroup);
       const f = { followed: a.action === "suivre" ? 1 : 0, group_id: newGroup, updated_at: now() };
-      if (a.consigne != null) f.instruction = String(a.consigne).trim();
+      if (a.consigne != null) f.instruction = String(a.consigne).trim().slice(0, MAX_INSTRUCTION);
       if (a.priorite) f.priority = a.priorite;
       if (projectId !== undefined) f.project_id = projectId;
       await db.prepare(`UPDATE ${t.type === "contact" ? "comm_contacts" : "comm_chats"} SET ${Object.keys(f).map((k) => k + " = ?").join(", ")} WHERE id = ?`).bind(...Object.values(f), t.id).run();

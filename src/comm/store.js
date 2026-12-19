@@ -20,6 +20,12 @@ export const MSG_GROUP = "(CASE WHEN ch.followed = 1 THEN ch.group_id ELSE COALE
 export const idChannel = (channel) => (channel === "sms" || channel === "call" ? "tel" : channel);
 
 const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+// Nom affiché (conversation, auteur) : sur une ligne, sans caractère de contrôle. Ces noms sont choisis par des tiers et
+// repris dans le prompt d'analyse, les alertes et les réponses des outils : ils ne doivent pas pouvoir y ajouter de ligne.
+const label = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
+// Horloge du téléphone ou de l'expéditeur en avance : une date future fausserait la rétention, les réponses en attente
+// et le curseur de synchro. Au-delà de cette marge, la date de réception est prise.
+export const MAX_FUTURE_MS = 10 * 60_000;
 
 // Contrôle et nettoie un message normalisé. Renvoie { msg } ou { error }.
 export function validateMessage(m, channels = CHANNELS) {
@@ -40,14 +46,16 @@ export function validateMessage(m, channels = CHANNELS) {
   const mk = m.kind == null ? "texte" : str(m.kind, 20);
   if (!MSG_KINDS.includes(mk)) return { error: `kind invalide : ${mk}` };
   if (typeof m.from_me !== "boolean") return { error: "from_me manquant" };
-  const address = str(author.address, 300);
+  // L'adresse sert de nom par défaut du contact : elle est nettoyée comme un nom (les identifiants, eux, restent tels quels).
+  const address = label(author.address, 300);
+  const sent = Math.min(t, Date.now() + MAX_FUTURE_MS) === t ? t : Date.now();
   return {
     msg: {
       channel, source_id,
-      chat: { source_id: chatId, name: str(chat.name, 200), kind, members: Number.isInteger(chat.members) && chat.members >= 0 ? chat.members : null },
-      author: { address: channel === "gmail" || channel === "outlook" ? address.toLowerCase() : address, name: str(author.name, 200) },
+      chat: { source_id: chatId, name: label(chat.name, 200), kind, members: Number.isInteger(chat.members) && chat.members >= 0 ? chat.members : null },
+      author: { address: channel === "gmail" || channel === "outlook" ? address.toLowerCase() : address, name: label(author.name, 200) },
       from_me: m.from_me,
-      sent_at: new Date(t).toISOString().slice(0, 19) + "Z",
+      sent_at: new Date(sent).toISOString().slice(0, 19) + "Z",
       text: m.text.slice(0, MAX_TEXT),
       kind: mk,
       reply_to: str(m.reply_to, 300) || null,
@@ -150,14 +158,16 @@ export async function ingest(db, messages, { chats = [] } = {}) {
     keep.push({ m, chat, author });
   }
   const ts = now();
-  const name = (k) => (k.m.from_me ? "moi" : k.author?.name || k.m.author.name || k.m.author.address);
+  // « moi » désigne Nicolas partout (prompt, outils) : un tiers qui porte ce nom est distingué.
+  const other = (v) => (/^moi$/i.test(String(v).trim()) ? `${String(v).trim()} (contact)` : v);
+  const name = (k) => (k.m.from_me ? "moi" : other(k.author?.name || k.m.author.name || k.m.author.address));
   const res = await batched(db, keep.map((k) => db.prepare(`INSERT OR IGNORE INTO comm_messages(chat_id, contact_id, channel, source_id, author_name, from_me, sent_at, text, kind, reply_to, created_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(k.chat.id, k.author?.id ?? null, k.m.channel, k.m.source_id, name(k), k.m.from_me ? 1 : 0, k.m.sent_at, k.m.text, k.m.kind, k.m.reply_to, ts)));
   const fts = [];
   res.forEach((r, i) => {
     if (!r.meta.changes) return;
     const k = keep[i];
-    fts.push(db.prepare("INSERT INTO comm_messages_fts(rowid, text, author, chat) VALUES (?,?,?,?)").bind(r.meta.last_row_id, k.m.text, name(k), k.chat.name || k.m.chat.name || ""));
+    fts.push(db.prepare("INSERT OR REPLACE INTO comm_messages_fts(rowid, text, author, chat) VALUES (?,?,?,?)").bind(r.meta.last_row_id, k.m.text, name(k), k.chat.name || k.m.chat.name || ""));
   });
   await batched(db, fts);
   return { accepted: fts.length, duplicates: keep.length - fts.length, ignored, last };

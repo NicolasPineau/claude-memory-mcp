@@ -137,6 +137,19 @@ describe("outils MCP des canaux", () => {
     expect((await q("SELECT followed FROM comm_contacts WHERE name = 'Jean Dupont'"))[0].followed).toBe(0);
   });
 
+  it("comm_follow : lier un projet demande le droit d'écriture sur son groupe ; consigne bornée ; délai invalide ignoré", async () => {
+    const { pro } = await setup();
+    const perso = await groupId("Perso");
+    await call(MASTER, "set_project", { nom: "Projet client", groupe: "Pro" });
+    // Écriture sur Perso, lecture seule sur Pro : la clé ne peut pas faire ranger des infos dans un projet de Pro.
+    const mixed = await apiKey("mixte", perso, { [perso]: "rw", [pro]: "ro" });
+    expect(await call(mixed, "comm_follow", { action: "suivre", cible: "Léa", projet: "Projet client", groupe: "Perso" })).toMatch(/lecture seule/i);
+    expect((await q("SELECT project_id FROM comm_contacts WHERE name = 'Léa'"))[0].project_id).toBeNull();
+    expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Léa", consigne: "x".repeat(5000) })).toMatch(/^ok contact/);
+    expect((await q("SELECT length(instruction) n FROM comm_contacts WHERE name = 'Léa'"))[0].n).toBe(2000);
+    expect(await call(MASTER, "comm_pending_replies", { delai_h: "abc" })).not.toMatch(/Erreur|RangeError|Invalid/);
+  });
+
   it("une clé sans droit sur le groupe ne voit rien", async () => {
     await setup();
     const pro = await groupId("Pro");

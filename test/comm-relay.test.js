@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { CHUNK, RelayCore, getBlob, putBlob } from "../src/comm/relay.js";
+import { CHUNK, LINK_DEADLINE_MS, MAX_BATCH, MAX_KEYS, RelayCore, getBlob, putBlob, putBlobs } from "../src/comm/relay.js";
 import { decryptText, encryptText } from "../src/comm/crypto.js";
 
 const SECRET = "test-secret-0123456789abcdef";
@@ -124,6 +124,92 @@ describe("synchro du relais", () => {
     release();
     expect(await a).toEqual(await b);
     expect(container.starts).toBe(1);
+  });
+});
+
+describe("garanties du relais", () => {
+  const session = async (storage) => putBlob(storage, "session", await encryptText(SECRET, "S1"));
+
+  it("session et lot écrits ensemble : si l'écriture échoue, la session précédente reste et le temps est rendu", async () => {
+    const { c, storage } = core(() => ({ status: "ok", session: "S2", messages: [MSG] }));
+    await session(storage);
+    const put = storage.put;
+    let puts = 0;
+    storage.put = async (...a) => { puts++; throw new Error("valeur trop grande"); };
+    const r = await c.sync();
+    expect(r).toMatchObject({ status: "error", messages: [] });
+    expect(r.error).toMatch(/stockage du lot impossible/);
+    expect(r.seconds).toBeGreaterThanOrEqual(0);
+    expect(puts).toBe(1); // un seul put() pour la session et le lot
+    storage.put = put;
+    expect(await decryptText(SECRET, await getBlob(storage, "session"))).toBe("S1");
+    expect(await getBlob(storage, "pending")).toBeNull();
+  });
+
+  it("au-delà de 128 clés : une transaction, par paquets", async () => {
+    const s = fakeStorage(), sizes = [];
+    let tx = 0;
+    s.transaction = async (fn) => { tx++; await fn({ put: async (o) => { sizes.push(Object.keys(o).length); await s.put(o); } }); };
+    const big = "é".repeat(CHUNK * 130);
+    await putBlobs(s, { session: "court", pending: big });
+    expect(tx).toBe(1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(MAX_KEYS);
+    expect(await getBlob(s, "pending")).toBe(big);
+    expect(await getBlob(s, "session")).toBe("court");
+  });
+
+  it("ack ne retire que le lot dont il porte l'identifiant", async () => {
+    const { c, storage } = core(() => ({ status: "ok", session: "S2", messages: [MSG] }));
+    await session(storage);
+    const a = await c.sync();
+    expect(a.batch_id).toBeTruthy();
+    expect(await c.ack("autre-lot")).toBe(false);
+    expect(await c.sync()).toMatchObject({ replay: true, batch_id: a.batch_id });
+    expect(await c.ack(a.batch_id)).toBe(true);
+    expect(await getBlob(storage, "pending")).toBeNull();
+    expect(await c.ack(a.batch_id)).toBe(false);
+  });
+
+  it("lot trop gros (premier historique) : seuls les plus récents sont gardés", async () => {
+    const many = Array.from({ length: MAX_BATCH + 5 }, (_, i) => ({ ...MSG, source_id: "m" + i, sent_at: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString() }));
+    const { c, storage } = core(() => ({ status: "ok", session: "S2", messages: [...many].reverse() }));
+    await session(storage);
+    const r = await c.sync();
+    expect(r.messages).toHaveLength(MAX_BATCH);
+    expect(r.dropped).toBe(5);
+    expect(r.messages[0].source_id).toBe("m5");
+  });
+
+  it("liaison en cours : la synchro ne touche pas au container", async () => {
+    const { c, storage, container } = core(() => ({ status: "qr", qr: "2@abc" }));
+    await session(storage);
+    await c.linkStart();
+    expect(await c.sync()).toMatchObject({ status: "error", error: "liaison WhatsApp en cours", seconds: 0 });
+    expect(container.running).toBe(true);
+    expect(container.destroys).toBe(0);
+  });
+
+  it("watchdog : alarme posée au démarrage, liaison abandonnée arrêtée et comptée, alarme retirée à l'arrêt", async () => {
+    const { c, storage, container } = core(() => ({ status: "qr", qr: "2@abc" }));
+    const alarms = [];
+    storage.setAlarm = async (t) => { alarms.push(t); };
+    storage.deleteAlarm = async () => { alarms.push(null); };
+    await c.linkStart();
+    expect(alarms.at(-1)).toBeGreaterThan(0);
+    // Avant l'échéance de la liaison : repoussée, container laissé.
+    expect(await c.watchdog()).toBe(0);
+    expect(container.running).toBe(true);
+    // Page fermée, plus personne n'interroge : l'alarme arrête le container et rend la durée à compter.
+    const t = c.clock();
+    c.clock = () => t + LINK_DEADLINE_MS + 60_000;
+    expect(await c.watchdog()).toBeGreaterThan(120);
+    expect(container.running).toBe(false);
+    expect(await storage.get("link_started_at")).toBeUndefined();
+    expect(alarms.at(-1)).toBeNull();
+    // Container resté allumé sans liaison ni synchro (DO redémarré) : arrêté aussi.
+    container.running = true;
+    expect(await c.watchdog()).toBe(0);
+    expect(container.running).toBe(false);
   });
 });
 
