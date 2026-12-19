@@ -26,6 +26,7 @@ function fakeGmail() {
     if (g.overloaded) return json({}, 429, { "Retry-After": "120" });
     const p = u.pathname.replace("/gmail/v1/users/me", "");
     if (p === "/profile") return json({ emailAddress: "Moi@Exemple.fr", historyId: "100" });
+    if (p === "/history" && g.pages) return json(g.pages[u.searchParams.get("pageToken") || ""]);
     if (p === "/history") return g.historyStatus === 200 ? json(g.history) : json({ error: { message: "not found" } }, g.historyStatus);
     if (p === "/messages") return json({ messages: [...g.msgs.keys()].map((id) => ({ id })) });
     const m = /^\/messages\/(.+)$/.exec(p);
@@ -68,6 +69,18 @@ describe("Gmail", () => {
     expect(await q("SELECT text, author_name FROM comm_messages")).toEqual([{ text: "Objet : Camp\nRéunion des parents jeudi 18h", author_name: "Paul Martin" }]);
     expect(await call(MASTER, "comm_search", { requete: "réunion parents" })).toMatch(/^#\d+ Gmail · Camp · Paul Martin/);
     expect(await q("SELECT * FROM comm_messages_fts WHERE comm_messages_fts MATCH 'secret'")).toEqual([]);
+  });
+
+  it("page d'historique vide avec nextPageToken : la page suivante est lue, le curseur avance", async () => {
+    const g = fakeGmail();
+    await connectGmail(env.DB, ENV, "https://memory.test", "code", g.fetch);
+    await env.DB.prepare("UPDATE comm_accounts SET cursor = '100' WHERE channel = 'gmail'").run();
+    g.add("m1");
+    g.pages = { "": { history: [], nextPageToken: "p2", historyId: "150" }, p2: { history: [{ id: "120", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "150" } };
+    expect(await syncGmail(env.DB, ENV, { at: AT, fetchFn: g.fetch })).toMatchObject({ status: "ok" });
+    expect(g.calls.filter((c) => c.startsWith("/gmail/v1/users/me/history"))).toHaveLength(2);
+    expect(g.calls.some((c) => c.includes("/messages/m1"))).toBe(true);
+    expect((await q("SELECT cursor FROM comm_accounts WHERE channel = 'gmail'"))[0].cursor).toBe("150");
   });
 
   it("historyId trop ancien (404) : resynchro des 7 derniers jours", async () => {

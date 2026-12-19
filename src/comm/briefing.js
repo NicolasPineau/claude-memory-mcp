@@ -1,5 +1,7 @@
 import { parisNow, shortDate, shortTime } from "../db/tasks.js";
 import { pendingRepliesSql, replyCutoff } from "./analyze.js";
+import { budgetState } from "./claude.js";
+import { CHANNEL_LABEL } from "./notify.js";
 import { commSettings } from "./settings.js";
 import { MSG_GROUP } from "./store.js";
 
@@ -32,13 +34,34 @@ export async function pendingReplies(db, acl, scope, { at = new Date(), hours = 
   return (await db.prepare(pendingRepliesSql(`${acl.sqlIn(MSG_GROUP, scope)} AND ${extra}`) + " LIMIT ?").bind(replyCutoff(s, at, hours), ...params, limit).all()).results;
 }
 
+// Pannes qui empêchent le module de tout voir (session expirée, relais en échec, appli muette, analyse arrêtée).
+// Une ligne courte chacune ; [] si tout va bien. Pas de contenu de message : visible quel que soit le groupe.
+export async function healthLines(db, env = {}, at = new Date()) {
+  const out = [];
+  const accs = (await db.prepare("SELECT channel, status FROM comm_accounts WHERE status = 'expire' OR (status = 'erreur' AND fail_count >= 3) ORDER BY channel").all()).results;
+  for (const a of accs) out.push(`${CHANNEL_LABEL[a.channel] || a.channel} : ${a.status === "expire" ? "session expirée, à reconnecter" : "en échec répété"} (/admin › Canaux)`);
+  const limit = new Date(at.getTime() - 86400_000).toISOString().slice(0, 19) + "Z";
+  const silent = (await db.prepare("SELECT name FROM comm_devices WHERE revoked_at IS NULL AND COALESCE(last_seen_at, created_at) < ? ORDER BY name").bind(limit).all()).results;
+  for (const d of silent) out.push(`Appli Android « ${d.name} » muette depuis plus de 24 h`);
+  const waiting = await db.prepare("SELECT 1 FROM comm_messages WHERE analyzed = 0 LIMIT 1").first();
+  if (waiting) {
+    const s = await commSettings(db);
+    if (!env.ANTHROPIC_API_KEY) out.push("Analyse inactive : secret ANTHROPIC_API_KEY absent (aucune alerte)");
+    else if (s.comm_api_suspendue === "1") out.push("Analyse suspendue : clé API refusée (/admin › Canaux)");
+    else if ((await budgetState(db, s, at)).ratio >= 1) out.push("Analyse arrêtée : budget API du mois atteint (/admin › Canaux)");
+  }
+  return out;
+}
+
 // Ligne « Canaux » ajoutée aux rappels de list_projects (noms_seulement) ; "" si tout est à zéro.
-export async function channelsLine(db, acl, scope) {
+export async function channelsLine(db, acl, scope, env = {}) {
   const alerts = await openAlertCount(db, acl, scope);
   const replies = (await pendingReplies(db, acl, scope)).length;
-  if (!alerts && !replies) return "";
+  const issues = acl.readable.size ? (await healthLines(db, env)).length : 0;
+  if (!alerts && !replies && !issues) return "";
   const parts = [];
   if (alerts) parts.push(`${alerts} alerte${alerts > 1 ? "s" : ""}`);
   if (replies) parts.push(`${replies} réponse${replies > 1 ? "s" : ""} en attente`);
+  if (issues) parts.push(`${issues} panne${issues > 1 ? "s" : ""}`);
   return `Canaux : ${parts.join(", ")} (comm_briefing)`;
 }

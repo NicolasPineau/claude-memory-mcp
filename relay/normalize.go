@@ -78,8 +78,23 @@ func cut(s string, n int) string {
 
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
 
-// normalize convertit les messages bruts : conversations ignorées écartées, messages antérieurs à `since` écartés,
-// texte coupé à 4 000 caractères, média sans texte remplacé par « [photo] », « [vocal] »…
+// historyWindow : sans curseur (première synchro, nouvelle liaison), l'historique renvoyé par WhatsApp n'est repris que
+// sur cette durée. Le reste ne sert qu'à la découverte (conversations, date du dernier message).
+const historyWindow = 7 * 24 * time.Hour
+
+// historySince : borne appliquée aux messages d'historique.
+func historySince(since, now time.Time) time.Time {
+	if since.IsZero() {
+		return now.Add(-historyWindow)
+	}
+	return since
+}
+
+// normalize convertit les messages bruts : conversations ignorées écartées, texte coupé à 4 000 caractères, média sans
+// texte remplacé par « [photo] », « [vocal] »…
+// `since` ne s'applique qu'aux messages d'historique (History) : WhatsApp ne livre un message en direct qu'une seule
+// fois, et sa date peut être antérieure au curseur (livraison en retard, même seconde que le dernier message vu).
+// L'écarter le perdrait pour de bon ; un doublon, lui, est sans effet (le Worker dédoublonne).
 // Renvoie aussi la liste des conversations vues (avec la date du dernier message).
 func normalize(raw []RawMessage, chats []RawChat, since time.Time) ([]Message, []Chat) {
 	info := map[string]RawChat{}
@@ -98,7 +113,7 @@ func normalize(raw []RawMessage, chats []RawChat, since time.Time) ([]Message, [
 		if m.Timestamp.After(last[chat]) {
 			last[chat] = m.Timestamp
 		}
-		if !since.IsZero() && !m.Timestamp.After(since) {
+		if m.History && !since.IsZero() && !m.Timestamp.After(since) {
 			continue
 		}
 		id := chat + "/" + m.ID

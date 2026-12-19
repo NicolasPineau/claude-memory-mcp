@@ -121,7 +121,7 @@ func (s *Server) sync(parent context.Context, session string, since time.Time, m
 	if err != nil {
 		return errResp(err)
 	}
-	msgs, list := normalize(raw, chats, since)
+	msgs, list := normalize(raw, chats, historySince(since, time.Now()))
 	log.Printf("synchro : %d message(s), %d conversation(s), %s", len(msgs), len(list), time.Since(start).Round(time.Second))
 	return map[string]any{"status": "ok", "session": newSession, "chats": list, "messages": msgs, "error": nil}
 }

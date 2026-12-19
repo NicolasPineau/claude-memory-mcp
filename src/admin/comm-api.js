@@ -6,6 +6,9 @@ import { collectWhatsApp, getAccount, relayStub, setAccount } from "../comm/coll
 import { budgetState } from "../comm/claude.js";
 import { containerBlocked } from "../comm/guard.js";
 import { gmailConfigured, syncGmail } from "../comm/gmail.js";
+import { pendingRepliesSql, replyCutoff } from "../comm/analyze.js";
+import { healthLines } from "../comm/briefing.js";
+import { handleAlerts } from "../comm/notify.js";
 import { generateKey, sha256hex } from "../auth/keys.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
@@ -70,7 +73,8 @@ export async function commApi(request, db, path, url, env, quota = null) {
     if (relay) { try { whatsapp = await relay.state(); } catch (e) { whatsapp = { erreur: e.message }; } }
     const reglages = await commSettings(db);
     const d1 = Object.fromEntries((quota?.rows || []).filter((r) => r.metric.startsWith("d1_")).map((r) => [r.metric, { valeur: r.value, limite: r.limit }]));
-    return jsonOk({ canaux, whatsapp, gmail_configure: gmailConfigured(env), compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
+    return jsonOk({ canaux, whatsapp, gmail_configure: gmailConfigured(env), relais_configure: !!relay, cle_api: !!env.ANTHROPIC_API_KEY, ntfy: !!env.NTFY_TOPIC,
+      pannes: await healthLines(db, env), appareils_actifs: (await db.prepare("SELECT COUNT(*) n FROM comm_devices WHERE revoked_at IS NULL").first()).n, compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
       contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE followed = 1").first()).n,
       alertes_ouvertes: (await db.prepare("SELECT COUNT(*) n FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").first()).n });
   }
@@ -145,8 +149,27 @@ export async function commApi(request, db, path, url, env, quota = null) {
   }
   if (res === "comm-alertes" && id && m === "PUT") {
     const b = await body(request);
-    const r = await db.prepare("UPDATE comm_alerts SET handled_at = ? WHERE id = ?").bind(b.traitee === false ? null : now(), Number(id)).run();
-    if (!r.meta.changes) fail(404, "Alerte introuvable.");
+    if (!(await db.prepare("SELECT 1 FROM comm_alerts WHERE id = ?").bind(Number(id)).first())) fail(404, "Alerte introuvable.");
+    if (b.traitee === false) await db.prepare("UPDATE comm_alerts SET handled_at = NULL WHERE id = ?").bind(Number(id)).run();
+    else await handleAlerts(db, [Number(id)]);
+    return jsonOk({ ok: true });
+  }
+  // « Tout traiter » : toutes les alertes ouvertes d'un coup.
+  if (res === "comm-alertes" && !id && m === "PUT") {
+    const ids = (await db.prepare("SELECT id FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").all()).results.map((r) => r.id);
+    for (let i = 0; i < ids.length; i += 500) await handleAlerts(db, ids.slice(i, i + 500));
+    return jsonOk({ ok: true, traitees: ids.length });
+  }
+  // Réponses en attente (calcul de comm_pending_replies) ; PUT retire un message de la liste (répondu autrement).
+  if (res === "comm-attentes" && !id && m === "GET") {
+    const s = await commSettings(db);
+    const attentes = (await db.prepare(pendingRepliesSql() + " LIMIT 50").bind(replyCutoff(s)).all()).results
+      .map((x) => ({ id: x.id, channel: x.chat_channel, conversation: x.chat_name, auteur: x.author_name, sent_at: x.sent_at, message: String(x.text || "").slice(0, 300) }));
+    return jsonOk({ attentes });
+  }
+  if (res === "comm-attentes" && id && m === "PUT") {
+    const r = await db.prepare("UPDATE comm_messages SET needs_reply = 0 WHERE id = ?").bind(Number(id)).run();
+    if (!r.meta.changes) fail(404, "Message introuvable.");
     return jsonOk({ ok: true });
   }
 
@@ -155,7 +178,11 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const relay = relayStub(env);
     if (!relay) fail(503, "Relais WhatsApp non configuré (liaison COMM_RELAY absente).");
     let r;
-    if (m === "POST") r = await relay.linkStart();
+    if (m === "POST") {
+      // La liaison démarre le container : elle respecte le plafond du jour, comme la synchro.
+      if (await containerBlocked(db)) fail(429, "Plafond de minutes de container atteint aujourd'hui (réglable).");
+      r = await relay.linkStart();
+    }
     else if (m === "GET") r = await relay.linkPoll();
     else if (m === "DELETE") {
       await relay.unlink();

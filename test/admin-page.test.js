@@ -24,4 +24,9 @@ describe("page /admin", () => {
     expect(h).toContain("prefers-color-scheme:dark");
     expect(h).toContain("data-theme=dark");
   });
+
+  it("page Canaux : mise en route, pannes, réponses en attente, configuration à copier pour l'appli", () => {
+    const h = adminPage("test@exemple.fr");
+    for (const t of ["Mise en route", "comm-attentes", "Tout traiter", "Copier la configuration", "Chargement des canaux", "Europe/Paris", "Réglages avancés"]) expect(h).toContain(t);
+  });
 });

@@ -1,6 +1,7 @@
 package fr.memoire.compagnon
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,7 +26,8 @@ import java.text.DateFormat
 import java.util.Date
 import kotlin.concurrent.thread
 
-// Écran unique : adresse du Worker, clé d'appareil (QR code affiché par /admin), état des permissions, dernier envoi, exclusions.
+// Écran unique, dans l'ordre de la mise en route : état, configuration (collée depuis /admin ouvert sur ce téléphone, ou
+// QR code scanné sur un autre écran), autorisations expliquées, envoi, exclusions.
 class MainActivity : ComponentActivity() {
     private lateinit var url: EditText
     private lateinit var key: EditText
@@ -51,15 +53,30 @@ class MainActivity : ComponentActivity() {
         key = EditText(this).apply { hint = "clé d'appareil (64 caractères)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         exclusions = EditText(this).apply { setText(Prefs.exclusionsText(this@MainActivity)); minLines = 6 }
 
+        fun note(t: String) = TextView(this).apply { text = t; alpha = 0.75f; textSize = 13f }
+        fun section(t: String) = TextView(this).apply { text = t; textSize = 17f; setPadding(0, pad, 0, pad / 4) }
+
         col.addView(TextView(this).apply { text = "Memory compagnon"; textSize = 22f })
+        col.addView(note("Envoie à ta mémoire les SMS reçus, les appels manqués et les notifications (dont Outlook). Seuls les contacts suivis dans /admin › Canaux sont gardés. L'appli ne reçoit aucune commande."))
         col.addView(status)
-        col.addView(button("Scanner le QR code de /admin") { scan.launch(ScanOptions().setPrompt("QR code de la clé d'appareil").setBeepEnabled(false).setOrientationLocked(false)) })
+
+        col.addView(section("1. Configuration"))
+        col.addView(note("Dans /admin › Canaux › Appareils, « Créer une clé ». Sur ce téléphone : « Copier la configuration », puis ici « Coller la configuration ». Depuis un ordinateur : « Scanner le QR code »."))
+        col.addView(button("Coller la configuration") { pasteConfig() })
+        col.addView(button("Scanner le QR code") { scan.launch(ScanOptions().setPrompt("QR code de la clé d'appareil").setBeepEnabled(false).setOrientationLocked(false)) })
         col.addView(label("Adresse du Worker")); col.addView(url)
         col.addView(label("Clé d'appareil (laisser vide pour garder l'actuelle)")); col.addView(key)
         col.addView(button("Enregistrer") { save() })
+
+        col.addView(section("2. Autorisations"))
+        col.addView(note("SMS et journal d'appels : lire les SMS reçus et les appels manqués. Contacts : afficher un nom plutôt qu'un numéro. Le Worker ne garde le texte que pour les contacts suivis."))
         col.addView(button("Autoriser SMS, journal d'appels, contacts") { askPerms.launch(perms) })
+        col.addView(note("Notifications : lire celles des applis (Outlook, LinkedIn…). Android 13 et plus : d'abord Paramètres › Applis › Memory compagnon › ⋮ › Autoriser les paramètres restreints."))
         col.addView(button("Accès aux notifications") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
+        col.addView(note("Batterie : sans cette exception, Android peut arrêter l'appli et des messages arrivent en retard."))
         col.addView(button("Ne pas optimiser la batterie") { batteryExemption() })
+
+        col.addView(section("3. Envoi"))
         col.addView(button("Envoyer maintenant") { thread { missedCalls(this); SyncWorker.flush(this); runOnUiThread { refresh() } } })
         col.addView(label("Exclusions : un nom de paquet par ligne (ntfy, applis déjà couvertes, banques…)")); col.addView(exclusions)
         col.addView(button("Enregistrer les exclusions") { Prefs.setExclusions(this, exclusions.text.toString()); toast("Exclusions enregistrées") })
@@ -84,6 +101,16 @@ class MainActivity : ComponentActivity() {
         refresh()
     }
 
+    // Configuration copiée par /admin (même texte que le QR code). Le presse-papiers est vidé ensuite : la clé est un secret.
+    private fun pasteConfig() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        val d = Config.parseQr(text)
+        if (d == null) { toast("Presse-papiers sans configuration : dans /admin, « Copier la configuration »"); return }
+        url.setText(d.url); key.setText(d.key); save()
+        if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip()
+    }
+
     private fun notificationAccess(): Boolean {
         val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
         return flat.split(":").any { ComponentName.unflattenFromString(it)?.packageName == packageName }
@@ -100,18 +127,18 @@ class MainActivity : ComponentActivity() {
         val last = Prefs.lastSent(this)
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         val lines = mutableListOf(
-            "Configuration : " + if (Config.valid(Prefs.url(this), Prefs.key(this))) "ok" else "à faire (scanner le QR code)",
-            "SMS : " + yes(ok(Manifest.permission.RECEIVE_SMS) && ok(Manifest.permission.READ_SMS)) + " · Appels : " + yes(ok(Manifest.permission.READ_CALL_LOG)) + " · Contacts : " + yes(ok(Manifest.permission.READ_CONTACTS)),
-            "Notifications : " + yes(notificationAccess()) + " · Batterie non optimisée : " + yes(pm.isIgnoringBatteryOptimizations(packageName)),
+            yes(Config.valid(Prefs.url(this), Prefs.key(this))) + " Configuration" + if (Config.valid(Prefs.url(this), Prefs.key(this))) "" else " : à faire (étape 1)",
+            yes(ok(Manifest.permission.RECEIVE_SMS) && ok(Manifest.permission.READ_SMS)) + " SMS   " + yes(ok(Manifest.permission.READ_CALL_LOG)) + " Appels   " + yes(ok(Manifest.permission.READ_CONTACTS)) + " Contacts",
+            yes(notificationAccess()) + " Notifications   " + yes(pm.isIgnoringBatteryOptimizations(packageName)) + " Batterie non optimisée",
             "Dernier envoi : " + if (last == 0L) "jamais" else DateFormat.getDateTimeInstance().format(Date(last)),
             "En attente : " + OutQueue.size(this) + " message(s)",
         )
-        if (Prefs.revoked(this)) lines += "⚠ Clé révoquée : envoi arrêté. Crée une nouvelle clé dans /admin et scanne-la."
+        if (Prefs.revoked(this)) lines += "⚠ Clé révoquée : envoi arrêté. Crée une nouvelle clé dans /admin et colle-la (étape 1)."
         Prefs.lastError(this).takeIf { it.isNotEmpty() }?.let { lines += "Dernière erreur : $it" }
         status.text = lines.joinToString("\n")
         status.visibility = View.VISIBLE
     }
 
-    private fun yes(b: Boolean) = if (b) "oui" else "non"
+    private fun yes(b: Boolean) = if (b) "✅" else "❌"
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
 }

@@ -3,7 +3,15 @@ import { admin, env, schema } from "./helpers.js";
 import { ingest, validateMessage } from "../src/comm/store.js";
 import { runComm } from "../src/comm/run.js";
 import { purgeOnce } from "../src/comm/guard.js";
-import { addUsage } from "../src/comm/usage.js";
+import { addUsage, usageOf } from "../src/comm/usage.js";
+import { collectWhatsApp } from "../src/comm/collect.js";
+import { commApi } from "../src/admin/comm-api.js";
+
+// POST /admin/api/comm-lien/whatsapp avec un relais simulé : renvoie le message d'erreur, ou "".
+async function collectLink(E) {
+  try { await commApi(new Request("https://memory.test/admin/api/comm-lien/whatsapp", { method: "POST" }), env.DB, ["comm-lien", "whatsapp"], new URL("https://memory.test/admin/api/comm-lien/whatsapp"), E); return ""; }
+  catch (e) { return e.message; }
+}
 
 beforeEach(schema);
 
@@ -28,6 +36,24 @@ describe("plafond de container", () => {
     expect((await runComm(env.DB, E, { at: new Date("2026-12-19T00:30:00Z"), relay, send: s.send })).whatsapp.status).toBe("ok");
     await addUsage(env.DB, { container_seconds: 150 * 60 });
     expect((await admin("POST", "comm-synchro/whatsapp")).status).toBe(429);
+    // La liaison par QR code démarre aussi le container : même plafond (sinon elle le contournerait).
+    const link = await collectLink({ ...env, COMM_RELAY: { getByName: () => ({ linkStart: async () => { throw new Error("ne doit pas démarrer"); } }) } });
+    expect(link).toMatch(/Plafond de minutes de container/);
+  });
+
+  it("appel au relais interrompu : la durée maximale d'une synchro est comptée, pas zéro", async () => {
+    await env.DB.prepare("UPDATE comm_accounts SET status = 'connecte' WHERE channel = 'whatsapp'").run();
+    const relay = { async sync() { throw new Error("Durable Object réinitialisé"); }, async ack() {} };
+    expect((await collectWhatsApp(env.DB, env, { at: AT, relay })).status).toBe("erreur");
+    expect((await usageOf(env.DB, AT)).container_seconds).toBe(150);
+  });
+
+  it("lot confirmé avec son identifiant ; `dropped` remonte dans le résultat", async () => {
+    await env.DB.prepare("UPDATE comm_accounts SET status = 'connecte' WHERE channel = 'whatsapp'").run();
+    const acks = [];
+    const relay = { async sync() { return { status: "ok", batch_id: "lot-1", messages: [], chats: [], dropped: 3, seconds: 12 }; }, async ack(id) { acks.push(id); } };
+    expect(await collectWhatsApp(env.DB, env, { at: AT, relay })).toMatchObject({ status: "ok", dropped: 3 });
+    expect(acks).toEqual(["lot-1"]);
   });
 });
 

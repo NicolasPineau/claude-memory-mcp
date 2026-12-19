@@ -15,6 +15,7 @@ const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const MAX_MESSAGES = 40; // messages lus par passage (sous-requêtes bornées) ; la suite au passage suivant
+const MAX_PAGES = 5; // pages de history.list suivies par passage
 const SKIP_LABELS = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "SPAM", "TRASH"];
 const RECONNECT = "Autorisation Gmail expirée ou révoquée : reconnecte Gmail dans /admin › Canaux.";
 
@@ -150,27 +151,32 @@ export async function syncGmail(db, env, { at = new Date(), fetchFn = fetch, sen
       ids = await listIds(fetchFn, access, "newer_than:30d -category:promotions -category:social", MAX_MESSAGES);
       next = cursor.slice(9);
     } else {
-      const q = new URLSearchParams({ startHistoryId: cursor, historyTypes: "messageAdded", maxResults: "100" });
-      let h;
-      try { h = await api(fetchFn, access, `/history?${q}`); }
-      catch (e) {
-        if (e.status !== 404) throw e;
-        // historyId trop ancien : resynchro bornée aux 7 derniers jours.
-        mode = "resynchro";
-        ids = await listIds(fetchFn, access, "newer_than:7d", MAX_MESSAGES);
-        next = String((await api(fetchFn, access, "/profile")).historyId);
-      }
-      if (h) {
+      // history.list peut rendre une page sans enregistrement mais avec nextPageToken (filtre historyTypes) : sans suivre
+      // la page suivante, le curseur ne bougerait plus jamais. On suit donc les pages, dans la limite de MAX_PAGES.
+      let h = null, pageToken = null, truncated = false, pages = 0;
+      do {
+        const q = new URLSearchParams({ startHistoryId: cursor, historyTypes: "messageAdded", maxResults: "100" });
+        if (pageToken) q.set("pageToken", pageToken);
+        try { h = await api(fetchFn, access, `/history?${q}`); }
+        catch (e) {
+          if (e.status !== 404 || pages) throw e;
+          // historyId trop ancien : resynchro bornée aux 7 derniers jours.
+          h = null;
+          mode = "resynchro";
+          ids = await listIds(fetchFn, access, "newer_than:7d", MAX_MESSAGES);
+          next = String((await api(fetchFn, access, "/profile")).historyId);
+          break;
+        }
         // On avance jusqu'au dernier enregistrement traité (la suite éventuelle au passage suivant).
-        let truncated = false;
         for (const rec of h.history || []) {
           const add = (rec.messagesAdded || []).map((x) => x.message.id);
           if (ids.length && ids.length + add.length > MAX_MESSAGES) { truncated = true; break; }
           ids.push(...add);
           next = rec.id;
         }
-        if (!truncated && !h.nextPageToken) next = h.historyId || next;
-      }
+        pageToken = h.nextPageToken || null;
+      } while (pageToken && !truncated && ++pages < MAX_PAGES);
+      if (h && !truncated && !pageToken) next = h.historyId || next;
     }
     const r = await readMessages(db, fetchFn, access, [...new Set(ids)], email);
     await setAccount(db, "gmail", { status: "connecte", cursor: String(next), last_sync: ts, last_attempt: ts, last_error: null, fail_count: 0, retry_after: null });

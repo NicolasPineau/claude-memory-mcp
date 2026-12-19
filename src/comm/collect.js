@@ -1,6 +1,7 @@
 import { now } from "../util.js";
 import { ingest, validateMessage } from "./store.js";
 import { addUsage } from "./usage.js";
+import { SYNC_DEADLINE_MS } from "./relay.js";
 
 // ------------------------------------------------------------------ collecte des canaux
 export const getAccount = (db, channel) => db.prepare("SELECT * FROM comm_accounts WHERE channel = ?").bind(channel).first();
@@ -35,7 +36,9 @@ export async function collectWhatsApp(db, env, { at = new Date(), relay = relayS
   const ts = new Date(at).toISOString().slice(0, 19) + "Z";
   let r;
   try { r = await relay.sync({ since: acc?.cursor || null }); }
-  catch (e) { r = { status: "error", error: e.message, seconds: 0 }; }
+  // Appel interrompu (DO redémarré, délai) : le container a pu tourner sans que sa durée revienne. Le compteur du jour
+  // prend alors la durée maximale d'une synchro : le plafond ne doit jamais être sous-estimé.
+  catch (e) { r = { status: "error", error: e.message, seconds: Math.round(SYNC_DEADLINE_MS / 1000) }; }
   if (r.seconds) await addUsage(db, { container_seconds: r.seconds }, at);
   if (r.status === "logged_out") {
     await setAccount(db, "whatsapp", { status: "expire", last_attempt: ts, last_error: r.error || "session expirée" });
@@ -46,8 +49,8 @@ export async function collectWhatsApp(db, env, { at = new Date(), relay = relayS
     return { status: "erreur", error: r.error, fail_count: (acc?.fail_count || 0) + 1 };
   }
   const s = await storeBatch(db, "whatsapp", r.messages || [], r.chats || []);
-  await relay.ack();
+  await relay.ack(r.batch_id ?? null);
   const cursor = s.last && (!acc?.cursor || s.last > acc.cursor) ? s.last : acc?.cursor ?? null;
   await setAccount(db, "whatsapp", { status: "connecte", cursor, last_sync: ts, last_attempt: ts, last_error: null, fail_count: 0 });
-  return { status: "ok", ...s };
+  return { status: "ok", ...s, ...(r.dropped ? { dropped: r.dropped } : {}) };
 }

@@ -14,7 +14,7 @@ const MAX_PER_RUN = 20;
 const MAX_MSG = 3500; // ntfy refuse au-delà de 4 096 octets
 const PRIO = { critique: 5, important: 4, normal: 3 };
 const RANK = { critique: 0, important: 1, normal: 2 };
-export const CHANNEL_LABEL = { whatsapp: "WhatsApp", gmail: "Gmail", outlook: "Outlook", sms: "SMS", call: "Appel", notification: "Notification", telegram: "Telegram", signal: "Signal" };
+export const CHANNEL_LABEL = { whatsapp: "WhatsApp", gmail: "Gmail", outlook: "Outlook", sms: "SMS", call: "Appel", notification: "Notification", telegram: "Telegram", signal: "Signal", tel: "Téléphone" };
 
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const fr = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
@@ -39,13 +39,17 @@ export function alertMessage(env, a, token) {
 
 export function groupedMessage(env, list) {
   const top = list.reduce((p, a) => Math.min(p, RANK[a.priority] ?? 2), 2);
-  return {
+  const msg = {
     topic: env.NTFY_TOPIC,
-    title: `Canaux : ${list.length} infos`,
+    title: `Canaux : ${list.length} alertes`,
     message: cut(list.map((a) => `• ${alertTitle(a)} : ${a.summary}${a.event_date ? ` (${proposal(a)})` : ""}`).join("\n"), MAX_MSG),
     priority: [5, 4, 3][top],
     tags: ["speech_balloon"],
   };
+  // Pas de bouton « Traité » par alerte dans un envoi groupé : le clic ouvre la liste dans /admin (« Tout traiter »).
+  const base = String(env.PUBLIC_URL || "").replace(/\/+$/, "");
+  if (base) msg.click = `${base}/admin?vue=canaux`;
+  return msg;
 }
 
 const ALERT_SELECT = `SELECT a.*, ch.channel, ch.name AS chat_name, co.name AS contact_name FROM comm_alerts a
@@ -72,6 +76,18 @@ export async function sendCommAlerts(db, env, { at = new Date(), send = sendNtfy
     sent += rest.length;
   }
   return sent;
+}
+
+// Marque des alertes traitées. Leur message ne compte plus comme « réponse en attente » (le canal ne voit pas toujours la
+// réponse : SMS envoyés, Outlook, appels rappelés) ; dans une conversation privée, les messages plus anciens non plus.
+export async function handleAlerts(db, ids, ts = now()) {
+  const list = ids.map(Number).filter(Number.isInteger);
+  if (!list.length) return;
+  await db.batch([
+    db.prepare(`UPDATE comm_messages SET needs_reply = 0 WHERE needs_reply = 1 AND id IN (SELECT y.id FROM comm_alerts a JOIN comm_messages x ON x.id = a.message_id
+      JOIN comm_chats ch ON ch.id = x.chat_id JOIN comm_messages y ON y.chat_id = x.chat_id AND (y.id = x.id OR (ch.kind = 'prive' AND y.sent_at <= x.sent_at)) WHERE a.id IN (${list.join(",")}))`),
+    db.prepare(`UPDATE comm_alerts SET handled_at = COALESCE(handled_at, ?) WHERE id IN (${list.join(",")})`).bind(ts),
+  ]);
 }
 
 // Alerte « système » du module (relais en panne, budget, clé API…), envoyée une seule fois par `period` (jour ou mois UTC)
@@ -102,7 +118,7 @@ export async function handleCommLink(request, env, parts) {
   if (!a) return text("Alerte introuvable.", 404);
   if (parts[2] === "traite") {
     if (request.method !== "POST") return text("Méthode non autorisée.", 405);
-    await db.prepare("UPDATE comm_alerts SET handled_at = COALESCE(handled_at, ?) WHERE id = ?").bind(now(), id).run();
+    await handleAlerts(db, [id]);
     return text("Traité.");
   }
   if (parts[2]) return text("Action inconnue.", 404);

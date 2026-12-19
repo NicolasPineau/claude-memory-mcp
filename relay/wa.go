@@ -23,6 +23,9 @@ type RawMessage struct {
 	Text       string
 	Media      string // "", photo, vocal, video, document, autre
 	ReplyTo    string // identifiant du message cité
+	// History : message venu d'une synchro d'historique (events.HistorySync), pas d'une livraison en direct.
+	// WhatsApp peut renvoyer l'historique ; un message en direct, lui, n'est livré qu'une fois.
+	History bool
 }
 
 // RawChat : conversation vue (nom, membres), pour la découverte.

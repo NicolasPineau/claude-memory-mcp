@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { decryptText, encryptText } from "./crypto.js";
+import { addUsage } from "./usage.js";
 
 // ------------------------------------------------------------------ relais WhatsApp : Durable Object CommRelay
 // Le DO porte le container du relais (relay/, whatsmeow) et le commande par this.ctx.container. Il démarre le container
@@ -8,27 +9,47 @@ import { decryptText, encryptText } from "./crypto.js";
 //
 // Garanties :
 // - une seule synchro à la fois (promesse currentRun) : la seconde attend la première, sans second démarrage ;
-// - la session et le lot avancent ensemble : ils sont écrits dans le même put() ; si l'écriture échoue, rien n'est rendu ;
-// - le lot reste « en attente » dans le DO jusqu'à ack() par le Worker, après stockage dans D1 : un lot perdu en route
-//   (Worker coupé) est rendu de nouveau à la synchro suivante, sans redémarrer le container ; D1 dédoublonne.
+// - la session et le lot avancent ensemble : ils sont écrits dans la même transaction (putBlobs) ; si l'écriture échoue,
+//   rien n'est rendu et la session précédente reste ;
+// - le lot reste « en attente » dans le DO jusqu'à ack(batch_id) par le Worker, après stockage dans D1 : un lot perdu en
+//   route (Worker coupé) est rendu de nouveau à la synchro suivante, sans redémarrer le container ; D1 dédoublonne.
+//   ack() ne retire que le lot dont il porte l'identifiant (deux passages qui se chevauchent n'effacent pas un lot neuf) ;
+// - le container ne peut pas rester allumé sans être compté : une alarme du DO (watchdog) l'arrête si la synchro ou la
+//   liaison n'a pas rendu la main (DO redémarré par un déploiement, page de liaison fermée).
 export const RELAY_PORT = 8080;
 export const SYNC_DEADLINE_MS = 150_000; // container muet au-delà : échec
 export const LINK_DEADLINE_MS = 120_000; // liaison par QR code : abandon après 2 min
 export const INACTIVITY_MS = 5 * 60_000; // filet de sécurité si destroy() n'est pas appelé
-export const CHUNK = 1_000_000; // morceaux du stockage du DO (caractères)
+// Morceaux du stockage du DO, en caractères. Une valeur du stockage SQLite d'un DO est limitée à 2 Mo, et une chaîne qui
+// contient un caractère hors Latin-1 (émoji) occupe 2 octets par caractère : 250 000 caractères restent loin de la limite.
+export const CHUNK = 250_000;
+export const MAX_KEYS = 128; // clés par put() du stockage d'un DO
+export const MAX_BATCH = 2000; // messages par lot : au-delà (premier historique WhatsApp), seuls les plus récents sont gardés
+export const WATCHDOG_MS = 4 * 60_000; // alarme : arrêt forcé du container
 const BASE = "http://relay";
 
 // ---- valeurs longues découpées en morceaux : <prefix>:n (nombre), <prefix>:0, <prefix>:1…
-export async function putBlob(storage, prefix, text, extra = {}) {
-  const old = (await storage.get(`${prefix}:n`)) || 0;
-  const n = Math.max(1, Math.ceil(text.length / CHUNK));
-  const entries = { ...extra, [`${prefix}:n`]: n };
-  for (let i = 0; i < n; i++) entries[`${prefix}:${i}`] = text.slice(i * CHUNK, (i + 1) * CHUNK);
-  await storage.put(entries);
-  const stale = [];
-  for (let i = n; i < old; i++) stale.push(`${prefix}:${i}`);
-  if (stale.length) await storage.delete(stale);
+// Écrit plusieurs valeurs { prefix: texte } d'un seul tenant : une transaction du stockage (tout ou rien), par put() de
+// 128 clés au plus. Les anciens morceaux en trop sont retirés ensuite (sans effet sur la lecture, bornée par <prefix>:n).
+export async function putBlobs(storage, blobs, extra = {}) {
+  const entries = { ...extra }, stale = [];
+  for (const [prefix, text] of Object.entries(blobs)) {
+    const old = (await storage.get(`${prefix}:n`)) || 0;
+    const n = Math.max(1, Math.ceil(text.length / CHUNK));
+    entries[`${prefix}:n`] = n;
+    for (let i = 0; i < n; i++) entries[`${prefix}:${i}`] = text.slice(i * CHUNK, (i + 1) * CHUNK);
+    for (let i = n; i < old; i++) stale.push(`${prefix}:${i}`);
+  }
+  const all = Object.entries(entries);
+  const write = async (txn) => {
+    for (let i = 0; i < all.length; i += MAX_KEYS) await txn.put(Object.fromEntries(all.slice(i, i + MAX_KEYS)));
+  };
+  if (all.length <= MAX_KEYS || typeof storage.transaction !== "function") await write(storage);
+  else await storage.transaction(write);
+  for (let i = 0; i < stale.length; i += MAX_KEYS) await storage.delete(stale.slice(i, i + MAX_KEYS));
 }
+
+export const putBlob = (storage, prefix, text, extra = {}) => putBlobs(storage, { [prefix]: text }, extra);
 
 export async function getBlob(storage, prefix) {
   const n = await storage.get(`${prefix}:n`);
@@ -40,7 +61,9 @@ export async function getBlob(storage, prefix) {
 
 export async function deleteBlob(storage, prefix) {
   const n = (await storage.get(`${prefix}:n`)) || 0;
-  await storage.delete([`${prefix}:n`, ...Array.from({ length: n }, (_, i) => `${prefix}:${i}`)]);
+  const keys = [`${prefix}:n`, ...Array.from({ length: n }, (_, i) => `${prefix}:${i}`)];
+  // Le compteur part en premier : une suppression interrompue laisse des morceaux orphelins, jamais une valeur tronquée.
+  for (let i = 0; i < keys.length; i += MAX_KEYS) await storage.delete(keys.slice(i, i + MAX_KEYS));
 }
 
 // ---- logique du relais, indépendante du runtime (testée avec un faux container et un faux stockage)
@@ -65,6 +88,8 @@ export class RelayCore {
   async start() {
     const c = this.container;
     if (!c) throw new Error("Container non configuré (relais absent en local).");
+    // Alarme posée avant le démarrage : même si le DO est redémarré en cours de route, le container sera arrêté.
+    await this.storage.setAlarm?.(this.clock() + WATCHDOG_MS);
     if (!c.running) c.start({ image: c.images?.relay, instance: "lite", enableInternet: true });
     await c.setInactivityTimeout(INACTIVITY_MS);
   }
@@ -96,6 +121,7 @@ export class RelayCore {
 
   async stop() {
     try { if (this.container?.running) await this.container.destroy(); } catch { /* déjà arrêté */ }
+    try { if (!this.container?.running) await this.storage.deleteAlarm?.(); } catch { /* l'alarme se déclenchera pour rien */ }
   }
 
   // Synchro : { status: ok | logged_out | error, chats, messages, seconds, error }. Ne lève pas d'exception.
@@ -108,6 +134,9 @@ export class RelayCore {
     // Lot déjà récupéré mais pas encore confirmé par le Worker : rendu tel quel, sans réveiller le container.
     const pending = await getBlob(this.storage, "pending");
     if (pending) return { ...JSON.parse(pending), seconds: 0, replay: true };
+    // Liaison par QR code en cours : la synchro ne touche pas au container (elle couperait la liaison).
+    const linking = await this.storage.get("link_started_at");
+    if (linking && this.clock() < linking + LINK_DEADLINE_MS + 60_000) return { status: "error", chats: [], messages: [], seconds: 0, error: "liaison WhatsApp en cours" };
     const enc = await getBlob(this.storage, "session");
     if (!enc) return { status: "logged_out", chats: [], messages: [], seconds: 0, error: "WhatsApp n'est pas lié" };
     const session = await decryptText(this.secret, enc);
@@ -129,16 +158,51 @@ export class RelayCore {
       return { status: "logged_out", chats: [], messages: [], seconds, error: out.error || "session WhatsApp expirée" };
     }
     if (out.status !== "ok") return { status: "error", chats: [], messages: [], seconds, error: out.error || "erreur du relais" };
-    const batch = { status: "ok", chats: out.chats, messages: out.messages, error: null };
-    // Session et lot ensemble : si l'écriture échoue, l'exception remonte et rien n'est rendu (session précédente gardée).
-    if (out.session) await putBlob(this.storage, "session", await encryptText(this.secret, out.session));
-    await putBlob(this.storage, "pending", JSON.stringify(batch));
+    // Lot borné : un premier historique de plusieurs milliers de messages ferait échouer le stockage à chaque passage
+    // (lot rejoué sans fin). Seuls les plus récents sont gardés ; `dropped` compte les autres.
+    let messages = Array.isArray(out.messages) ? out.messages : [], dropped = 0;
+    if (messages.length > MAX_BATCH) {
+      dropped = messages.length - MAX_BATCH;
+      messages = [...messages].sort((a, b) => String(a?.sent_at).localeCompare(String(b?.sent_at))).slice(-MAX_BATCH);
+    }
+    const batch = { status: "ok", batch_id: crypto.randomUUID(), chats: Array.isArray(out.chats) ? out.chats : [], messages, dropped, error: null };
+    // Session et lot ensemble (une transaction) : si l'écriture échoue, rien n'est rendu et la session précédente reste.
+    // Le temps de container est quand même rendu, pour le compteur du jour.
+    try {
+      const blobs = { pending: JSON.stringify(batch) };
+      if (out.session) blobs.session = await encryptText(this.secret, out.session);
+      await putBlobs(this.storage, blobs);
+    } catch (e) {
+      return { status: "error", chats: [], messages: [], seconds, error: `stockage du lot impossible (${e.message})` };
+    }
     return { ...batch, seconds };
   }
 
-  // Le Worker a stocké le lot : il peut être oublié.
-  async ack() {
+  // Le Worker a stocké le lot : il peut être oublié. Avec `batchId`, seul ce lot est retiré : un passage en retard ne peut
+  // pas effacer un lot plus récent qu'il n'a pas stocké. Renvoie true si un lot a été retiré.
+  async ack(batchId = null) {
+    const pending = await getBlob(this.storage, "pending");
+    if (!pending) return false;
+    if (batchId) {
+      let id = null;
+      try { id = JSON.parse(pending).batch_id ?? null; } catch { /* lot illisible : retiré */ }
+      if (id && id !== batchId) return false;
+    }
     await deleteBlob(this.storage, "pending");
+    return true;
+  }
+
+  // Alarme du DO : arrête un container resté allumé (synchro interrompue, liaison abandonnée). Renvoie les secondes de
+  // liaison à compter, ou 0. Une synchro en cours s'arrête elle-même (finally) : l'alarme est seulement repoussée.
+  async watchdog() {
+    if (this.currentRun) { await this.storage.setAlarm?.(this.clock() + 60_000); return 0; }
+    const t0 = await this.storage.get("link_started_at");
+    if (t0 && this.clock() < t0 + LINK_DEADLINE_MS) { await this.storage.setAlarm?.(t0 + LINK_DEADLINE_MS + 5000); return 0; }
+    const wasRunning = !!this.container?.running;
+    await this.stop();
+    if (!t0) return 0;
+    await this.storage.delete("link_started_at");
+    return wasRunning ? Math.round((this.clock() - t0) / 1000) : 0;
   }
 
   // Liaison par QR code : démarre le container sans session. Renvoie { status: "qr", qr, expires_in } ou { status: "error" }.
@@ -205,7 +269,13 @@ export class CommRelay extends DurableObject {
   }
 
   sync(opts) { return this.core.sync(opts); }
-  ack() { return this.core.ack(); }
+  ack(batchId) { return this.core.ack(batchId); }
+
+  // Watchdog (voir RelayCore.start) : le temps d'une liaison abandonnée est ajouté au compteur du jour.
+  async alarm() {
+    const seconds = await this.core.watchdog();
+    if (seconds && this.env.DB) { try { await addUsage(this.env.DB, { container_seconds: seconds }); } catch { /* compteur indisponible */ } }
+  }
   state() { return this.core.state(); }
   linkStart() { return this.core.linkStart(); }
   linkPoll() { return this.core.linkPoll(); }

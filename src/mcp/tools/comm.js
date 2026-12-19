@@ -1,8 +1,8 @@
 import { findProject, ftsQuery } from "../../db/memories.js";
 import { OPEN_STATUSES, parisNow, shortDate, shortTime } from "../../db/tasks.js";
 import { now } from "../../util.js";
-import { CHANNEL_LABEL } from "../../comm/notify.js";
-import { ALERT_FROM, age, excerpt, pendingReplies, when } from "../../comm/briefing.js";
+import { CHANNEL_LABEL, handleAlerts } from "../../comm/notify.js";
+import { ALERT_FROM, age, excerpt, healthLines, pendingReplies, when } from "../../comm/briefing.js";
 import { CHANNELS, MSG_GROUP, PRIORITIES, idChannel } from "../../comm/store.js";
 import { readOnlyError } from "../placement.js";
 import { RO, WR, groupeArg, int, str } from "../tool-helpers.js";
@@ -13,6 +13,9 @@ import { RO, WR, groupeArg, int, str } from "../tool-helpers.js";
 // avec leurs sources (décision du 19/12) : Claude rédige lui-même la réponse, aucun appel d'API côté Worker.
 const canalArg = str(`Canal : ${CHANNELS.join(", ")}`);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_INSTRUCTION = 2000; // comme dans /admin : une consigne part dans chaque prompt d'analyse (coût)
+// Délai en heures donné par l'appelant : entier borné, sinon le réglage.
+const hoursArg = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(8760, Math.max(1, Math.round(Number(v)))) : null);
 const label = (c) => CHANNEL_LABEL[c] || c;
 const MSG_FROM = "FROM comm_messages x JOIN comm_chats ch ON ch.id = x.chat_id LEFT JOIN comm_contacts co ON co.id = x.contact_id";
 const like = (q) => `%${String(q).trim().replace(/[\\%_]/g, (c) => "\\" + c)}%`;
@@ -117,7 +120,7 @@ export const COMM_TOOLS = {
   },
 
   comm_alerts: {
-    description: "Alertes des canaux (par défaut non traitées). `traiter` : identifiants à marquer traités.",
+    description: "Alertes des canaux repérées par l'analyse (une ligne chacune : !! critique, ! important), par défaut celles non traitées. `traiter` : #id à marquer traités quand l'utilisateur dit s'en être occupé (leur message sort aussi des réponses en attente).",
     annotations: WR,
     inputSchema: { type: "object", properties: { statut: str("ouvertes (défaut), traitees, toutes"), canal: canalArg, limite: int("Nombre (défaut 20)"), traiter: { type: "array", items: { type: "integer" }, description: "Identifiants des alertes à marquer traitées" } } },
     async run(db, a, { acl }) {
@@ -126,7 +129,7 @@ export const COMM_TOOLS = {
         const rows = (await db.prepare(`SELECT a.id, ${MSG_GROUP} AS gid ${ALERT_FROM} WHERE a.id IN (${ids.join(",") || 0}) AND ${acl.sqlIn(MSG_GROUP)}`).all()).results;
         const ro = rows.find((r) => !acl.canWrite(r.gid));
         if (ro) return readOnlyError(acl, ro.gid);
-        if (rows.length) await db.prepare(`UPDATE comm_alerts SET handled_at = COALESCE(handled_at, ?) WHERE id IN (${rows.map((r) => r.id).join(",")})`).bind(now()).run();
+        await handleAlerts(db, rows.map((r) => r.id));
         return `ok ${rows.length} traitée(s)`;
       }
       const st = a.statut || "ouvertes";
@@ -142,23 +145,31 @@ export const COMM_TOOLS = {
   },
 
   comm_pending_replies: {
-    description: "Messages qui attendent une réponse de Nicolas (repérés par l'analyse, sans réponse de sa part depuis le délai réglé).",
-    annotations: RO,
-    inputSchema: { type: "object", properties: { canal: canalArg, personne: str("Nom de l'auteur"), delai_h: int("Délai en heures (défaut : réglage, 24 h)"), limite: int("Nombre (défaut 20)") } },
+    description: "Messages qui attendent une réponse de l'utilisateur (repérés par l'analyse, sans réponse de sa part dans la conversation depuis le délai réglé). `repondu` : #id des messages auxquels il a répondu autrement (SMS, appel, Outlook : le canal ne voit pas toujours la réponse) ou qui n'en demandent plus.",
+    annotations: WR,
+    inputSchema: { type: "object", properties: { canal: canalArg, personne: str("Nom de l'auteur"), delai_h: int("Délai en heures (défaut : réglage, 24 h)"), limite: int("Nombre (défaut 20)"), repondu: { type: "array", items: { type: "integer" }, description: "#id des messages à retirer de la liste" } } },
     async run(db, a, { acl }) {
+      if (Array.isArray(a.repondu) && a.repondu.length) {
+        const ids = a.repondu.map(Number).filter(Number.isInteger);
+        const rows = (await db.prepare(`SELECT x.id, ${MSG_GROUP} AS gid ${MSG_FROM} WHERE x.id IN (${ids.join(",") || 0}) AND ${acl.sqlIn(MSG_GROUP)}`).all()).results;
+        const ro = rows.find((r) => !acl.canWrite(r.gid));
+        if (ro) return readOnlyError(acl, ro.gid);
+        if (rows.length) await db.prepare(`UPDATE comm_messages SET needs_reply = 0 WHERE id IN (${rows.map((r) => r.id).join(",")})`).run();
+        return `ok ${rows.length} retiré(s)`;
+      }
       const f = filters({ canal: a.canal, personne: a.personne });
       if (f.error) return f.error;
-      const rows = await pendingReplies(db, acl, acl.readable, { hours: a.delai_h ?? null, extra: f.where.join(" AND ") || "1", params: f.params, limit: Math.min(100, Math.max(1, a.limite || 20)) });
+      const rows = await pendingReplies(db, acl, acl.readable, { hours: hoursArg(a.delai_h), extra: f.where.join(" AND ") || "1", params: f.params, limit: Math.min(100, Math.max(1, a.limite || 20)) });
       if (!rows.length) return "Aucune réponse en attente.";
       return rows.map((m) => `#${m.id} ${label(m.channel)} · ${m.chat_name} · ${m.author_name} · depuis ${age(m.sent_at)} : « ${excerpt(m.text)} »`).join("\n");
     },
   },
 
   comm_briefing: {
-    description: "Vue d'ensemble des canaux pour le mode coach, en un appel : alertes non traitées, réponses en attente, dates à venir, liens avec les projets qui ont des tâches ouvertes. À appeler au démarrage d'une session de travail.",
+    description: "Vue d'ensemble des canaux pour le mode coach, en un appel : pannes (canal à reconnecter, analyse arrêtée), alertes non traitées, réponses en attente, dates à venir, liens avec les projets qui ont des tâches ouvertes. À appeler au démarrage d'une session de travail ; signale d'abord les pannes.",
     annotations: RO,
     inputSchema: { type: "object", properties: { jours: int("Horizon des dates (défaut 7)"), canal: canalArg } },
-    async run(db, a, { acl }) {
+    async run(db, a, { acl, env }) {
       if (a.canal && !CHANNELS.includes(a.canal)) return `Erreur : canal inconnu (${CHANNELS.join(", ")}).`;
       const today = parisNow().date, horizon = addDays(today, Math.min(90, Math.max(1, a.jours || 7)));
       const canal = a.canal ? "AND ch.channel = ?" : "", cp = a.canal ? [a.canal] : [];
@@ -170,7 +181,8 @@ export const COMM_TOOLS = {
       const tasks = pids.length ? new Map((await db.prepare(`SELECT m.project_id, COUNT(*) n FROM tasks t JOIN memories m ON m.id = t.memory_id WHERE t.status IN (${OPEN_STATUSES.map((s) => `'${s}'`).join(",")}) AND m.project_id IN (${pids.join(",")}) AND ${acl.sqlIn("m.group_id")} GROUP BY m.project_id`).all()).results.map((r) => [r.project_id, r.n])) : new Map();
       const sec = (title, lines) => (lines.length ? `${title} :\n${lines.slice(0, 5).join("\n")}${lines.length > 5 ? `\n+ ${lines.length - 5} autres` : ""}` : "");
       const out = [
-        sec("Alertes", open.map((x) => `#${x.id}${x.priority === "critique" ? " !!" : ""} ${label(x.channel)} · ${x.chat_name} : ${x.summary}`)),
+        a.canal || !acl.readable.size ? "" : sec("Pannes", await healthLines(db, env)),
+        sec("Alertes", open.map((x) => `#${x.id}${x.priority === "critique" ? " !!" : x.priority === "important" ? " !" : ""} ${label(x.channel)} · ${x.chat_name} : ${x.summary}`)),
         sec("Réponses en attente", replies.map((m) => `#${m.id} ${label(m.channel)} · ${m.chat_name} · ${m.author_name} · depuis ${age(m.sent_at)} : « ${excerpt(m.text, 100)} »`)),
         sec("Dates", dates.map((x) => `${shortDate(x.event_date, today)}${x.event_time ? " " + shortTime(x.event_time) : ""} ${x.event_title || x.summary} (${label(x.channel)} · ${x.chat_name}, alerte #${x.id})`)),
         sec("Liens", open.filter((x) => tasks.get(x.project_id)).map((x) => `#${x.id} ↔ ${x.project} (${tasks.get(x.project_id)} tâche(s) ouverte(s))`)),
@@ -186,9 +198,10 @@ export const COMM_TOOLS = {
     async run(db, a, { acl }) {
       if (a.canal && !CHANNELS.includes(a.canal)) return `Erreur : canal inconnu (${CHANNELS.join(", ")}).`;
       if (a.action === "lister") {
-        const chats = (await db.prepare(`SELECT id, 'conversation' AS type, name, channel, priority, group_id, followed FROM comm_chats WHERE followed = 1 AND ${acl.sqlIn("group_id")} ${a.canal ? "AND channel = ?" : ""} ORDER BY name`).bind(...(a.canal ? [a.canal] : [])).all()).results;
-        const contacts = (await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.priority, c.followed, (SELECT GROUP_CONCAT(DISTINCT channel) FROM comm_identities i WHERE i.contact_id = c.id) AS canaux FROM comm_contacts c WHERE c.followed = 1 AND ${acl.sqlIn("c.group_id")} ORDER BY c.name`).all()).results;
-        const lines = [...contacts.map((c) => `contact #${c.id} ${c.name} (${c.priority})${c.canaux ? " — " + c.canaux.split(",").map(label).join(", ") : ""}`), ...chats.map((c) => `conversation #${c.id} ${label(c.channel)} · ${c.name} (${c.priority})`)];
+        const chats = (await db.prepare(`SELECT id, 'conversation' AS type, name, channel, priority, instruction, group_id, followed FROM comm_chats WHERE followed = 1 AND ${acl.sqlIn("group_id")} ${a.canal ? "AND channel = ?" : ""} ORDER BY name`).bind(...(a.canal ? [a.canal] : [])).all()).results;
+        const contacts = (await db.prepare(`SELECT c.id, 'contact' AS type, c.name, c.priority, c.followed, c.instruction, (SELECT GROUP_CONCAT(DISTINCT channel) FROM comm_identities i WHERE i.contact_id = c.id) AS canaux FROM comm_contacts c WHERE c.followed = 1 AND ${acl.sqlIn("c.group_id")} ORDER BY c.name`).all()).results;
+        const rule = (c) => (c.instruction ? ` : « ${excerpt(c.instruction, 80)} »` : "");
+        const lines = [...contacts.map((c) => `contact #${c.id} ${c.name} (${c.priority})${c.canaux ? " — " + c.canaux.split(",").map(label).join(", ") : ""}${rule(c)}`), ...chats.map((c) => `conversation #${c.id} ${label(c.channel)} · ${c.name} (${c.priority})${rule(c)}`)];
         return lines.length ? lines.join("\n") : "Rien n'est suivi.";
       }
       if (!["suivre", "ne_plus_suivre"].includes(a.action)) return "Erreur : action = suivre, ne_plus_suivre ou lister.";
@@ -205,6 +218,8 @@ export const COMM_TOOLS = {
       if (a.projet) {
         const p = await findProject(db, a.projet);
         if (!p || !acl.canRead(p.group_id)) return `Erreur : projet « ${a.projet} » introuvable.`;
+        // Lier un projet y fait écrire des souvenirs (infos « à ranger ») : le droit d'écriture sur son groupe est requis.
+        if (!acl.canWrite(p.group_id)) return readOnlyError(acl, p.group_id);
         projectId = p.id;
         if (!groupId) groupId = p.group_id;
       }
@@ -223,10 +238,10 @@ export const COMM_TOOLS = {
           const ts = now();
           const [c] = await db.batch([
             db.prepare("INSERT INTO comm_contacts(name, followed, instruction, priority, project_id, group_id, created_at, updated_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)")
-              .bind(cible, String(a.consigne || "").trim(), a.priorite || "normal", projectId ?? null, gid, ts, ts),
+              .bind(cible.slice(0, 200), String(a.consigne || "").trim().slice(0, MAX_INSTRUCTION), a.priorite || "normal", projectId ?? null, gid, ts, ts),
             db.prepare("INSERT OR IGNORE INTO comm_identities(contact_id, channel, address) VALUES (last_insert_rowid(), ?, ?)").bind(channel, addr),
           ]);
-          return `ok contact #${c.meta.last_row_id}`;
+          return `ok contact #${c.meta.last_row_id} (messages gardés à partir de maintenant)`;
         }
       }
       if (!targets.length) targets = await findTargets(db, acl, cible, a.canal);
@@ -237,11 +252,11 @@ export const COMM_TOOLS = {
       if (!acl.canWrite(t.group_id)) return readOnlyError(acl, t.group_id);
       if (!acl.canWrite(newGroup)) return readOnlyError(acl, newGroup);
       const f = { followed: a.action === "suivre" ? 1 : 0, group_id: newGroup, updated_at: now() };
-      if (a.consigne != null) f.instruction = String(a.consigne).trim();
+      if (a.consigne != null) f.instruction = String(a.consigne).trim().slice(0, MAX_INSTRUCTION);
       if (a.priorite) f.priority = a.priorite;
       if (projectId !== undefined) f.project_id = projectId;
       await db.prepare(`UPDATE ${t.type === "contact" ? "comm_contacts" : "comm_chats"} SET ${Object.keys(f).map((k) => k + " = ?").join(", ")} WHERE id = ?`).bind(...Object.values(f), t.id).run();
-      return `ok ${t.type} #${t.id}`;
+      return `ok ${t.type} #${t.id}${a.action === "suivre" && !t.followed ? " (messages gardés à partir de maintenant)" : ""}`;
     },
   },
 };
