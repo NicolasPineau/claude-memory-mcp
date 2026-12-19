@@ -116,25 +116,33 @@ describe("outils MCP des canaux", () => {
     expect(perso).toBeTruthy();
   });
 
-  it("comm_follow : suivre par nom, par adresse inconnue, lister, ne plus suivre ; droits", async () => {
+  it("comm_contacts : liste des fiches actives, recherche, fiche complète ; droits par groupe", async () => {
+    const { key } = await setup();
+    let out = await call(MASTER, "comm_contacts");
+    expect(out).toMatch(/^g\d+ Chefs scouts \(groupe\) · WhatsApp · \d+ msg\/30 j · toujours$/m);
+    expect(out).toMatch(/^p\d+ Léa · WhatsApp · 0 msg\/30 j · auto$/m);
+    expect(await call(key, "comm_contacts")).not.toMatch(/Équipe projet|Marc/);
+    out = await call(MASTER, "comm_contacts", { fiche: "Chefs scouts" });
+    expect(out).toMatch(/^g\d+ Chefs scouts \(groupe WhatsApp\) · suivi toujours · priorité normal\nProjet : auto\nRéponses attendues :/);
+    expect(await call(MASTER, "comm_contacts", { fiche: "personne@exemple.fr" })).toMatch(/Erreur : aucune fiche/);
+    expect(await call(MASTER, "comm_contacts", { fiche: "Paul" })).toMatch(/^p\d+ Paul · suivi auto[\s\S]*Identités : whatsapp 100@s.whatsapp.net/);
+    expect(await call(MASTER, "comm_contacts", { canal: "fax" })).toMatch(/^Erreur/);
+  });
+
+  it("comm_follow : suivi, priorité, consigne, projet, canaux coupés, nom ; numéro inconnu : nouvelle fiche ; lier, séparer ; droits", async () => {
     const { key, pro } = await setup();
-    expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Léa", priorite: "important", consigne: "dates seulement" })).toMatch(/^ok contact #\d+ \(messages gardés à partir de maintenant\)$/);
-    expect(await q("SELECT mode, priority, instruction FROM comm_contacts WHERE name = 'Léa'")).toEqual([{ mode: "toujours", priority: "important", instruction: "dates seulement" }]);
-    const r = await call(MASTER, "comm_follow", { action: "suivre", cible: "jean.dupont@exemple.fr", groupe: "Pro", priorite: "important" });
-    expect(r).toMatch(/^ok contact #\d+ \(messages gardés à partir de maintenant\)$/);
-    expect(await q("SELECT c.mode, c.group_id, i.channel, i.address, i.key FROM comm_contacts c JOIN comm_identities i ON i.contact_id = c.id WHERE c.name = 'jean.dupont@exemple.fr'")).toEqual([{ mode: "toujours", group_id: pro, channel: "gmail", address: "jean.dupont@exemple.fr", key: "jean.dupont@exemple.fr" }]);
-    // Ses mails suivants sont gardés, même hors onglet Principale (suivi « toujours »).
-    const out = await ingest(env.DB, [validateMessage({ channel: "gmail", source_id: "o1", from_me: false, sent_at: new Date().toISOString(), text: "Devis", categorie: "autre", chat: { source_id: "t1", name: "Devis", kind: "fil" }, author: { address: "jean.dupont@exemple.fr", name: "Jean Dupont" } }).msg]);
-    expect(out.accepted).toBe(1);
-    expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Chef" })).toMatch(/^ok conversation #\d+$/); // déjà suivie
-    expect(await call(MASTER, "comm_follow", { action: "lister" })).toMatch(/contact #\d+ Léa \(important\) — WhatsApp : « dates seulement »/);
-    expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "inconnu" })).toMatch(/^Erreur : aucune/);
-    expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Léa", priorite: "urgente" })).toMatch(/^Erreur : priorite/);
-    // Une clé sans droit sur Pro ne voit ni ne modifie Jean.
-    expect(await call(key, "comm_follow", { action: "ne_plus_suivre", cible: "jean.dupont@exemple.fr" })).toMatch(/^Erreur : aucune/);
-    expect(await call(key, "comm_follow", { action: "lister" })).not.toMatch(/jean|Équipe/);
-    expect(await call(MASTER, "comm_follow", { action: "ne_plus_suivre", cible: "jean.dupont@exemple.fr" })).toMatch(/^ok contact/);
-    expect((await q("SELECT c.mode FROM comm_contacts c JOIN comm_identities i ON i.contact_id = c.id WHERE i.address = 'jean.dupont@exemple.fr'"))[0].mode).toBe("jamais");
+    expect(await call(MASTER, "comm_follow", { fiche: "Léa", suivi: "toujours", priorite: "important", consigne: "dates seulement", canaux_coupes: ["tel"], nom: "Léa B." })).toMatch(/^ok p\d+$/);
+    expect(await q("SELECT name, mode, priority, instruction, channels_off FROM comm_contacts WHERE memory_name = 'Léa B.'")).toEqual([{ name: "Léa B.", mode: "toujours", priority: "important", instruction: "dates seulement", channels_off: "tel" }]);
+    expect(await call(MASTER, "comm_follow", { fiche: "Léa B.", suivi: "parfois" })).toMatch(/^Erreur : Suivi/);
+    expect(await call(MASTER, "comm_follow", { fiche: "06 12 34 56 78", suivi: "toujours", groupe: "Pro" })).toMatch(/^ok p\d+ \(nouvelle fiche\)$/);
+    expect(await q("SELECT c.mode, c.group_id, i.channel, i.key FROM comm_contacts c JOIN comm_identities i ON i.contact_id = c.id WHERE i.key = '+33612345678'")).toEqual([{ mode: "toujours", group_id: pro, channel: "tel", key: "+33612345678" }]);
+    // Lier ce numéro à Léa, puis le séparer.
+    expect(await call(key, "comm_follow", { fiche: "Léa B.", lier: "+33612345678" })).toMatch(/aucune identité|lecture seule/);
+    expect(await call(MASTER, "comm_follow", { fiche: "Léa B.", lier: "+33612345678" })).toMatch(/^ok p\d+ · lié$/);
+    expect(await call(MASTER, "comm_follow", { fiche: "Léa B.", separer: "06 12 34 56 78" })).toMatch(/^ok p\d+ · séparé dans p\d+$/);
+    expect(await call(MASTER, "comm_follow", { fiche: "Chefs scouts", projet: "auto", suivi: "jamais" })).toMatch(/^ok g\d+$/);
+    expect(await call(key, "comm_follow", { fiche: "Équipe projet", suivi: "jamais" })).toMatch(/^Erreur : aucune fiche/);
+    expect(await call(MASTER, "comm_follow", { fiche: "inconnu", suivi: "auto" })).toMatch(/^Erreur : aucune/);
   });
 
   it("comm_follow : lier un projet demande le droit d'écriture sur son groupe ; consigne bornée ; délai invalide ignoré", async () => {
@@ -143,11 +151,29 @@ describe("outils MCP des canaux", () => {
     await call(MASTER, "set_project", { nom: "Projet client", groupe: "Pro" });
     // Écriture sur Perso, lecture seule sur Pro : la clé ne peut pas faire ranger des infos dans un projet de Pro.
     const mixed = await apiKey("mixte", perso, { [perso]: "rw", [pro]: "ro" });
-    expect(await call(mixed, "comm_follow", { action: "suivre", cible: "Léa", projet: "Projet client", groupe: "Perso" })).toMatch(/lecture seule/i);
+    expect(await call(mixed, "comm_follow", { fiche: "Léa", projet: "Projet client" })).toMatch(/lecture seule/i);
     expect((await q("SELECT project_id FROM comm_contacts WHERE name = 'Léa'"))[0].project_id).toBeNull();
-    expect(await call(MASTER, "comm_follow", { action: "suivre", cible: "Léa", consigne: "x".repeat(5000) })).toMatch(/^ok contact/);
+    expect(await call(MASTER, "comm_follow", { fiche: "Léa", consigne: "x".repeat(5000) })).toMatch(/^ok p/);
     expect((await q("SELECT length(instruction) n FROM comm_contacts WHERE name = 'Léa'"))[0].n).toBe(2000);
     expect(await call(MASTER, "comm_pending_replies", { delai_h: "abc" })).not.toMatch(/Erreur|RangeError|Invalid/);
+  });
+
+  it("comm_settings, comm_unsubscribe, comm_google_cleanup : réglages globaux réservés au compte entier", async () => {
+    const { key } = await setup();
+    const out = await call(MASTER, "comm_settings");
+    expect(out).toMatch(/^Coût du mois : 0,00 € sur 3,00 €/);
+    expect(out).toMatch(/^comm_consigne_defaut = Les rendez-vous et leurs changements/m);
+    expect(out).toMatch(/^comm_modele = Claude Haiku 5.5/m);
+    expect(await call(MASTER, "comm_settings", { regler: { comm_canal_gmail: false, comm_consigne_defaut: "Seulement les dates." } })).toBe("ok comm_canal_gmail, comm_consigne_defaut");
+    expect(await call(MASTER, "comm_settings")).toMatch(/^comm_canal_gmail = non$/m);
+    expect(await call(MASTER, "comm_settings", { regler: { comm_budget_eur: -2 } })).toMatch(/^Erreur/);
+    expect(await call(key, "comm_settings", { regler: { comm_canal_gmail: true } })).toMatch(/réservé/);
+    expect(await call(key, "comm_unsubscribe")).toMatch(/réservé/);
+    expect(await call(MASTER, "comm_unsubscribe")).toBe("Aucun expéditeur noté.");
+    expect(await call(MASTER, "comm_google_cleanup", { action: "indicateurs" })).toMatch(/^0 contacts · 0 doublons sûrs/);
+    expect(await call(MASTER, "comm_google_cleanup", { action: "fusionner_surs" })).toBe("ok 0 fusion(s) (annulables : historique)");
+    expect(await call(MASTER, "comm_google_cleanup", { action: "supprimer", contacts: ["people/x"] })).toBe("ok 0 supprimé(s) (corbeille Google, annulable)");
+    expect(await call(MASTER, "comm_google_cleanup", { action: "nommer", contact: "people/x", nom: "A" })).toMatch(/^Erreur : Contact introuvable/);
   });
 
   it("une clé sans droit sur le groupe ne voit rien", async () => {

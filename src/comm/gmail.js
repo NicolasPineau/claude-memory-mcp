@@ -4,6 +4,7 @@ import { getAccount, setAccount, storeBatch } from "./collect.js";
 import { systemAlert } from "./notify.js";
 import { selectIn } from "./store.js";
 import { keepMessage } from "./policy.js";
+import { recordSenders } from "./unsubscribe.js";
 import { commSettings, setSetting } from "./settings.js";
 
 // ------------------------------------------------------------------ adaptateur Gmail (perso), lecture seule
@@ -157,6 +158,11 @@ async function readMessages(db, fetchFn, access, ids, me, at) {
     if (wanted && m.threadId) keptThreads.add(m.threadId);
     out.push(wanted ? normalizeGmail(await api(fetchFn, access, `/messages/${encodeURIComponent(m.id)}?format=full`), me, true) : meta);
   }
+  // Expéditeurs (volume, lien de désinscription) : pour la liste de ceux qui inondent la boîte.
+  await recordSenders(db, out.filter((x) => !x.from_me && x.author.address).map((x) => {
+    const m = kept.find((k) => k.id === x.source_id) || {};
+    return { address: x.author.address, name: x.author.name, unsubscribe: header(m, "List-Unsubscribe"), post: header(m, "List-Unsubscribe-Post"), other: x.categorie === "autre", sent_at: new Date(x.sent_at).toISOString() };
+  }));
   return storeBatch(db, "gmail", out, [], at);
 }
 

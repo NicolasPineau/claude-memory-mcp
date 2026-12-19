@@ -1,0 +1,32 @@
+name: Appli Android
+
+# Compile l'APK de debug de l'appli compagnon et lance ses tests JVM sur chaque PR qui la touche (hors déploiement du
+# Worker). L'APK est joint à l'exécution (artefact), sans publication de version.
+on:
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Licences du SDK Android (préinstallé sur le runner)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Tests JVM et compilation
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :core:test :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: memoire-compagnon-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14

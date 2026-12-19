@@ -4,7 +4,6 @@ import java.security.MessageDigest
 
 // Conversion des SMS, appels manqués et notifications en messages normalisés.
 object Convert {
-    const val OUTLOOK_PACKAGE = "com.microsoft.office.outlook"
 
     // Numéro au format E.164, France par défaut : « 06 12 34 56 78 » → « +33612345678 », « 0033… » → « +33… ».
     // Un expéditeur alphanumérique (« NETFLIX ») est gardé tel quel.
@@ -46,26 +45,14 @@ object Convert {
 
     /**
      * Notification → message. `title` : expéditeur ou titre ; `text` : texte court ; `bigText` : texte complet s'il existe.
-     * Outlook : canal « outlook », expéditeur = titre (nom affiché, en minuscules comme adresse), texte = « objet\n\naperçu ».
-     * Le Worker ne garde que les expéditeurs suivis et n'envoie que l'objet à l'API Claude (sauf réglage contraire).
-     * Autres applis : canal « notification », conversation = appli + titre.
+     * Canal « notification », conversation = appli + titre (V2 : plus de canal Outlook ; l'appli Outlook est exclue par
+     * défaut, et si on la réautorise ses notifications sont des notifications comme les autres).
      */
     fun fromNotification(pkg: String, appLabel: String, title: String?, text: String?, bigText: String?, postedAtMs: Long): Message? {
         val t = title?.trim().orEmpty()
         val short = text?.trim().orEmpty()
         val full = bigText?.trim().orEmpty().ifEmpty { short }
         if (t.isEmpty() && full.isEmpty()) return null
-        if (pkg == OUTLOOK_PACKAGE) {
-            if (t.isEmpty()) return null
-            val subject = short.ifEmpty { full.lineSequence().firstOrNull().orEmpty() }
-            val preview = full.removePrefix(subject).trim()
-            val sender = t.lowercase()
-            return Message(
-                channel = "outlook", sourceId = "outlook:" + hash(sender, subject, preview),
-                chat = Chat(sender, t), author = Author(sender, t), fromMe = false, sentAtMs = postedAtMs,
-                text = if (preview.isEmpty()) subject else "$subject\n\n$preview",
-            )
-        }
         val label = appLabel.ifBlank { pkg }
         return Message(
             channel = "notification", sourceId = "notif:$pkg:" + hash(t, full),

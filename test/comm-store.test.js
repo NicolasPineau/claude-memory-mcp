@@ -200,23 +200,6 @@ describe("synchro WhatsApp", () => {
 });
 
 describe("/admin : page Canaux", () => {
-  it("liste, cherche, coche, règle une conversation et un contact", async () => {
-    const pro = await group("Pro");
-    await ingest(env.DB, valid([msg(), msg({ chat: { source_id: "g2@g.us", name: "Foot U11", kind: "groupe" } })]));
-    let r = await admin("GET", "comm-chats?q=foot");
-    expect(r.chats.map((c) => c.name)).toEqual(["Foot U11"]);
-    const id = r.chats[0].id;
-    expect((await admin("PUT", `comm-chats/${id}`, { suivi: true, consigne: "dates des matchs", priorite: "important", groupe_id: pro })).ok).toBe(true);
-    expect((await admin("PUT", `comm-chats/${id}`, { priorite: "urgente" })).status).toBe(400);
-    expect((await admin("PUT", "comm-chats/9999", { suivi: true })).status).toBe(404);
-    r = await admin("GET", "comm-chats?suivi=1");
-    expect(r.chats).toMatchObject([{ name: "Foot U11", mode: "toujours", instruction: "dates des matchs", priority: "important", group_id: pro }]);
-    r = await admin("GET", "comm-contacts?q=100@");
-    expect(r.contacts).toMatchObject([{ name: "Paul", identites: [{ channel: "whatsapp", address: "100@s.whatsapp.net" }] }]);
-    expect((await admin("PUT", `comm-contacts/${r.contacts[0].id}`, { suivi: true, nom: "Paul Martin" })).ok).toBe(true);
-    expect((await admin("GET", "comm-contacts?suivi=1")).contacts[0].name).toBe("Paul Martin");
-  });
-
   it("réglages validés, état des canaux, alertes à traiter, groupe par défaut d'un canal", async () => {
     expect((await admin("PUT", "comm-reglages", { comm_heure_normal: "25:00" })).status).toBe(400);
     expect((await admin("PUT", "comm-reglages", { comm_inconnu: 1 })).status).toBe(400);

@@ -1,16 +1,20 @@
 # Memory compagnon (appli Android)
 
 Appli Android du module Communications de Memory. Elle lit les **SMS reçus**, les **appels manqués** et les
-**notifications** des applis (LinkedIn, Messenger, Instagram, **Outlook**…), puis les pousse au Worker
+**notifications** des applis (LinkedIn, Messenger, Instagram…), puis les pousse au Worker
 (`POST /comm/ingest`). Elle ne reçoit aucune commande et n'envoie rien d'autre.
 
 - Jamais envoyés : notifications de ntfy (sinon chaque alerte reviendrait), des applis déjà couvertes (WhatsApp, Gmail,
   SMS, téléphone), des applis bancaires, et tout SMS ou notification qui contient un **code de validation**. La liste
   d'exclusions se modifie dans l'appli.
-- Outlook (pas d'accès Microsoft Graph chez Nodevo) : les notifications de l'appli Outlook partent sur le canal
-  `outlook` (expéditeur, objet, aperçu). Le Worker ne garde que les **expéditeurs suivis** (à suivre depuis Claude :
-  `comm_follow`, canal `outlook`, nom tel qu'affiché dans les notifications) et n'envoie que l'expéditeur et l'objet à
-  l'API Claude, sauf réglage contraire.
+- V2 : Outlook est retiré (plus aucun canal pro) et **exclu par défaut**, y compris dans une liste d'exclusions
+  enregistrée avant la mise à jour (ajouté une fois ; on peut l'en retirer, ses notifications sont alors des
+  notifications comme les autres). Côté serveur, les SMS et appels des numéros actifs depuis 30 jours sont suivis
+  automatiquement (interrupteur « Téléphone ») ; les notifications ne sont gardées que pour une fiche suivie « toujours ».
+  Le nom du carnet du téléphone n'est jamais repris par le serveur (il peut venir d'un autre compte) : le nom vient du
+  carnet Google de Nicolas.
+- APK : construit et testé par le workflow « Appli Android » sur chaque PR qui touche `android/` (artefact à
+  télécharger depuis l'exécution GitHub Actions).
 - File locale : lots de 100 messages au plus, envoi dès réception si le réseau est là, sinon toutes les 15 min ;
   un message n'est retiré qu'après un 200 ; gardé 7 jours au plus.
 - Sécurité : HTTPS obligatoire (trafic en clair interdit), clé d'appareil chiffrée par le Keystore Android, envoyée
@@ -54,7 +58,7 @@ Il faut le SDK Android (le plus simple : Android Studio) et un JDK 17 ou plus.
 
 | Dossier | Rôle |
 |---|---|
-| `core/` | Kotlin pur (testé sur la JVM) : message normalisé et JSON, conversion SMS / appel / notification / Outlook, numéros E.164, filtres (exclusions, codes de validation), lots, reprises, lecture du QR code |
+| `core/` | Kotlin pur (testé sur la JVM) : message normalisé et JSON, conversion SMS / appel / notification, numéros E.164, filtres (exclusions, codes de validation), lots, reprises, lecture du QR code |
 | `app/` | Appli : `SmsReceiver`, `NotificationService`, appels manqués (`missedCalls`), file locale (`OutQueue`), envoi (`SyncWorker`, WorkManager), réglages chiffrés (`Prefs`), écran unique (`MainActivity`) |
 
 Écran unique : adresse du Worker, clé d'appareil, état des permissions, date du dernier envoi, messages en attente,

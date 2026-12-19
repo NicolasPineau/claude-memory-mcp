@@ -33,6 +33,11 @@ describe("page /admin", () => {
 
   it("page Canaux : mise en route, pannes, réponses en attente, configuration à copier pour l'appli", () => {
     const h = adminPage("test@exemple.fr");
-    for (const t of ["Mise en route", "comm-attentes", "Tout traiter", "Copier la configuration", "Chargement des canaux", "Europe/Paris", "Réglages avancés"]) expect(h).toContain(t);
+    for (const t of ["Mise en route", "comm-attentes", "Tout traiter", "Copier la configuration", "Chargement des canaux", "Europe/Paris"]) expect(h).toContain(t);
+  });
+
+  it("page Canaux V2 : onglets, fiches, ménage, réglages en tableau", () => {
+    const h = adminPage("test@exemple.fr");
+    for (const t of ["comm-fiches", "Voir les ", "Identités liées", "Réponses attendues", "Pas la même personne", "Fusionner les ", "Plus tard", "comm-expediteurs", "table class=\"rg\"", "Reconnecter Google", "#8b5cf6"]) expect(h).toContain(t);
   });
 });

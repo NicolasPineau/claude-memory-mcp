@@ -58,6 +58,10 @@ describe("Gmail", () => {
     expect(fulls(g)).toBe(1);
     expect((await q("SELECT name FROM comm_contacts ORDER BY name")).map((r) => r.name)).toEqual(["Forum", "News", "Paul Martin", "Promo"]);
     expect(await q("SELECT author_name FROM comm_messages")).toEqual([{ author_name: "Paul Martin" }]);
+    // Expéditeurs notés pour les désinscriptions (rappels d'agenda exclus).
+    expect(await q("SELECT address, unsubscribe, other_tab FROM comm_senders ORDER BY address")).toEqual([
+      { address: "forum@x.fr", unsubscribe: "", other_tab: 1 }, { address: "news@x.fr", unsubscribe: "<mailto:x@exemple.fr>", other_tab: 1 },
+      { address: "paul@exemple.fr", unsubscribe: "", other_tab: 0 }, { address: "promo@shop.fr", unsubscribe: "", other_tab: 1 }]);
     expect((await q("SELECT cursor FROM comm_accounts WHERE channel = 'gmail'"))[0].cursor).toBe("100");
     // Zoé réglée sur « jamais » : aucun texte ; Paul : lu en entier et trouvé par comm_search.
     g.add("z0", { from: "Zoé <zoe@exemple.fr>", text: "bonjour" });
@@ -123,26 +127,3 @@ describe("Gmail", () => {
   });
 });
 
-describe("fusion de contacts", () => {
-  it("rattache identités et messages au contact gardé, garde le suivi le plus large", async () => {
-    const m = (channel, address, name) => validateMessage({ channel, source_id: channel + address, from_me: false, sent_at: new Date(Date.now() - 3600_000).toISOString(), text: "x", chat: { source_id: "c" + channel, name: "C", kind: "prive" }, author: { address, name } }).msg;
-    await ingest(env.DB, [m("whatsapp", "100@s.whatsapp.net", "Paul"), m("gmail", "paul@exemple.fr", "Paul Martin")]);
-    const [wa, gm] = await q("SELECT id FROM comm_contacts ORDER BY id");
-    await env.DB.prepare("UPDATE comm_contacts SET mode = 'toujours', priority = 'critique', instruction = 'tout' WHERE id = ?").bind(gm.id).run();
-    expect((await admin("POST", "comm-fusion", { garder: wa.id, absorber: wa.id })).status).toBe(400);
-    expect((await admin("POST", "comm-fusion", { garder: wa.id, absorber: 999 })).status).toBe(404);
-    expect((await admin("POST", "comm-fusion", { garder: wa.id, absorber: gm.id })).ok).toBe(true);
-    expect(await q("SELECT id, name, mode, priority, instruction FROM comm_contacts")).toEqual([{ id: wa.id, name: "Paul", mode: "toujours", priority: "critique", instruction: "tout" }]);
-    expect((await q("SELECT channel FROM comm_identities WHERE contact_id = ? ORDER BY channel", wa.id)).map((r) => r.channel)).toEqual(["gmail", "whatsapp"]);
-    // Suivi partout : un nouveau mail de Paul est gardé.
-    expect((await ingest(env.DB, [{ ...m("gmail", "paul@exemple.fr", "Paul Martin"), source_id: "nouveau" }])).accepted).toBe(1);
-  });
-});
-
-describe("filtre amont", () => {
-  it("écarte les rappels de Google Agenda, garde un mail ordinaire", () => {
-    const m = (from) => ({ labelIds: ["INBOX"], payload: { headers: [{ name: "From", value: from }] } });
-    expect(isNoise(m("Google Agenda <calendar-notification@google.com>"))).toBe(true);
-    expect(isNoise(m("Paul Martin <paul@exemple.fr>"))).toBe(false);
-  });
-});
