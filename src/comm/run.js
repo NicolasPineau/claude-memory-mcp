@@ -2,6 +2,7 @@ import { sendNtfy } from "../alerts/ntfy.js";
 import { runAnalysis } from "./analyze.js";
 import { fileInfos } from "./file.js";
 import { containerBlocked, purgeOnce } from "./guard.js";
+import { gmailConfigured, syncGmail } from "./gmail.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
@@ -32,7 +33,10 @@ async function whatsapp(db, env, at, relay, send) {
   return r;
 }
 
-export async function runComm(db, env, { at = new Date(), relay = relayStub(env), fetchFn = fetch, send = sendNtfy, adapters = {} } = {}) {
+// Adaptateurs HTTP lus par le Worker (le relais WhatsApp et l'appli Android sont à part).
+export const defaultAdapters = (env) => (gmailConfigured(env) ? { gmail: syncGmail } : {});
+
+export async function runComm(db, env, { at = new Date(), relay = relayStub(env), fetchFn = fetch, send = sendNtfy, adapters = defaultAdapters(env) } = {}) {
   const out = {};
   const step = async (name, fn) => {
     try { out[name] = await fn(); } catch (e) { out[name] = { status: "erreur", error: e.message }; }

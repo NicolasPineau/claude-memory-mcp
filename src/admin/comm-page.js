@@ -30,6 +30,7 @@ function commClient(qrMatrix) {
     '<div style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto" data-follow="' + kind + ":" + x.id + '"' + (x.followed ? " checked" : "") + ' title="Suivre">' +
     '<div style="flex:1;min-width:0"><b>' + esc(x.name || "(sans nom)") + '</b> <span class="meta">' + meta + "</span></div>" +
     (x.followed ? '<span class="badge">' + esc(x.priority) + "</span>" : "") +
+    (kind === "contacts" ? '<button type="button" class="ib" data-merge="' + x.id + '" data-name="' + esc(x.name) + '" title="Fusionner avec un autre contact (même personne)">⇄</button>' : "") +
     '<button type="button" class="ib" data-edit="' + kind + ":" + x.id + '" title="Réglages">⚙</button></div>' + followForm(x, kind) + "</div>";
 
   // Coût et compteurs : budget API du mois, estimation de fin de mois, plafonds du jour (coupure dure), D1.
@@ -46,6 +47,14 @@ function commClient(qrMatrix) {
       '<p class="meta">Aujourd\'hui : ' + (c.messages || 0) + " message(s) stocké(s), " + (c.alerts || 0) + " alerte(s)" + d1l("d1_reads_day", "lignes D1 lues") + d1l("d1_writes_day", "écrites") + ". Au-delà d'un plafond, tout s'arrête jusqu'à minuit UTC (le budget, jusqu'au 1er du mois).</p>";
   }
 
+  function gmailHtml(j) {
+    const g = j.canaux.find((a) => a.channel === "gmail") || {};
+    if (!j.gmail_configure) return '<section class="card"><h3>Gmail</h3><p class="meta">Non configuré : GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET (client OAuth de l\'agenda) sur le Worker.</p></section>';
+    const on = g.status === "connecte" || g.status === "erreur";
+    return '<section class="card"><h3>Gmail</h3><p class="meta">' + (on ? "Connecté (lecture seule). Seuls les mails des expéditeurs suivis sont gardés ; promotions, réseaux sociaux et newsletters sont écartés." : g.status === "expire" ? "Autorisation expirée : reconnecte." : "Non connecté.") + "</p>" +
+      '<div class="acts">' + (on ? '<button type="button" data-a="gmsync">Synchroniser maintenant</button><button type="button" class="d" data-a="gmoff">Déconnecter</button>' : '<a href="/admin/gmail/connect"><button type="button" class="p">Connecter Gmail</button></a>') + "</div></section>";
+  }
+
   async function canauxPage() {
     state.cur = null; renderList();
     const j = await api("GET", "comm");
@@ -59,6 +68,7 @@ function commClient(qrMatrix) {
       '<table style="width:100%;font-size:.9rem"><tr class="meta"><td>Canal</td><td>État</td><td>Dernière synchro</td><td>Suivies</td><td>Messages</td><td>Groupe des découvertes</td></tr>' + j.canaux.map(chan).join("") + "</table>" +
       '<h3>WhatsApp</h3><p class="meta">' + (wa.linked ? "Lié." : "Non lié.") + (wa.pending ? " Un lot attend d'être stocké." : "") + (wa.erreur ? " " + esc(wa.erreur) : "") + "</p>" +
       '<div class="acts"><button type="button" class="p" data-a="walink">' + (wa.linked ? "Relier" : "Lier") + ' (QR code)</button><button type="button" data-a="wasync">Synchroniser maintenant</button>' + (wa.linked ? '<button type="button" class="d" data-a="waunlink">Délier</button>' : "") + "</div><div id=\"waqr\"></div></section>" +
+      gmailHtml(j) +
       '<section class="card"><div class="tb"><h3>Conversations</h3><span class="sp"></span><input id="cq" type="search" placeholder="Rechercher…"><select id="ccanal"><option value="">Tous canaux</option>' + Object.keys(CH).map((k) => '<option value="' + k + '">' + CH[k] + "</option>").join("") + '</select><select id="csuivi"><option value="">Toutes</option><option value="1">Suivies</option><option value="0">Non suivies</option></select></div><div id="clist"></div></section>' +
       '<section class="card"><div class="tb"><h3>Contacts</h3><span class="sp"></span><input id="kq" type="search" placeholder="Nom, numéro, adresse…"><select id="ksuivi"><option value="">Tous</option><option value="1">Suivis</option><option value="0">Non suivis</option></select></div><p class="meta">Une personne suivie l\'est partout : ses messages privés et ses messages dans tous les groupes.</p><div id="klist"></div></section>' +
       '<section class="card"><div class="tb"><h3>Alertes</h3><span class="sp"></span><select id="astat"><option value="ouvertes">Ouvertes</option><option value="traitees">Traitées</option><option value="toutes">Toutes</option></select></div><div id="alist"></div></section>' +
@@ -82,6 +92,9 @@ function commClient(qrMatrix) {
     const on = $('[data-a="apion"]');
     if (on) on.onclick = async () => { await api("PUT", "comm-reglages", { comm_api_suspendue: false }); toast("Analyse réactivée"); canauxPage(); };
     $('[data-a="wasync"]').onclick = async () => { toast("Synchro en cours (jusqu'à 2 min)…"); const x = await api("POST", "comm-synchro/whatsapp"); toast("WhatsApp : " + x.accepted + " nouveau(x) message(s), " + x.ignored + " hors suivi"); canauxPage(); };
+    const gs = $('[data-a="gmsync"]'), go = $('[data-a="gmoff"]');
+    if (gs) gs.onclick = async () => { toast("Synchro Gmail…"); const x = await api("POST", "comm-synchro/gmail"); toast("Gmail : " + x.accepted + " nouveau(x) mail(s) gardé(s), " + x.ignored + " hors suivi"); canauxPage(); };
+    if (go) go.onclick = async () => { if (!confirm("Déconnecter Gmail ? Le jeton est oublié ; les mails déjà gardés restent.")) return; await api("DELETE", "comm-lien/gmail"); toast("Gmail déconnecté"); canauxPage(); };
     const un = $('[data-a="waunlink"]');
     if (un) un.onclick = async () => { if (!confirm("Délier WhatsApp ? La session est oubliée ; il faudra scanner un nouveau QR code.")) return; await api("DELETE", "comm-lien/whatsapp"); toast("Délié"); canauxPage(); };
     const deb = (fn) => { let h; return () => { clearTimeout(h); h = setTimeout(fn, 250); }; };
@@ -101,6 +114,14 @@ function commClient(qrMatrix) {
       toast(cb.checked ? "Suivi" : "N'est plus suivi"); reload();
     });
     $$("[data-edit]", el).forEach((b) => b.onclick = () => { const f = b.closest(".crow").querySelector("form"); f.hidden = !f.hidden; });
+    // Fusion : premier clic = contact à garder, second clic = contact à absorber.
+    $$("[data-merge]", el).forEach((b) => b.onclick = async () => {
+      if (!cs.merge) { cs.merge = { id: b.dataset.merge, name: b.dataset.name }; toast("Garder « " + cs.merge.name + " » : clique ⇄ sur le contact à absorber"); return; }
+      const keep = cs.merge; cs.merge = null;
+      if (keep.id === b.dataset.merge) return;
+      if (!confirm("Fusionner : garder « " + keep.name + " » et lui rattacher les identités et messages de « " + b.dataset.name + " » ?")) return;
+      await api("POST", "comm-fusion", { garder: Number(keep.id), absorber: Number(b.dataset.merge) }); toast("Contacts fusionnés"); reload();
+    });
     $$("form.cf", el).forEach((f) => f.onsubmit = async (e) => {
       e.preventDefault();
       const o = { consigne: f.consigne.value, priorite: f.priorite.value, projet_id: f.projet_id.value ? Number(f.projet_id.value) : null, groupe_id: f.groupe_id.value ? Number(f.groupe_id.value) : null };

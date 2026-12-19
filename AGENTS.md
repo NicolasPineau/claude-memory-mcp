@@ -28,6 +28,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, ligne « Canaux » de `list_projects`) |
 | `src/comm/file.js` | Rangement des infos « à ranger » : un souvenir par conversation et par projet (tag `canaux`), une ligne par info |
 | `src/comm/guard.js` | Plafond de minutes de container (coupure dure), purge de rétention quotidienne |
+| `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly`), découverte, `history.list`, filtre amont (promotions, newsletters), corps lu seulement pour les suivis |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |
@@ -47,7 +48,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `scripts/lib/prune.js` | Nettoyage des copies de fichiers supprimés dans le bucket de sauvegarde (fonction pure, table `backup_orphans`) |
 | `scripts/migrate-files-to-r2.mjs` | Migration ponctuelle du contenu des fichiers de D1 vers R2 (lancée par `.github/workflows/migrate-files.yml`) |
 | `.github/workflows/backup.yml` | Lance la sauvegarde chaque dimanche à 02:00 UTC |
-| `src/admin/` | `/admin` : `index.js` (routage), `api.js` (API JSON), `page.js` (interface HTML) |
+| `src/admin/` | `/admin` : `index.js` (routage, OAuth Google Agenda et Gmail), `api.js` (API JSON), `page.js` (interface HTML) |
 | `public/admin/vendor/galaxie.js` | Bibliothèque 3D de la page Galaxie (3d-force-graph, three-spritetext, three), servie en fichier statique (`[assets]` de `wrangler.toml`) ; reconstruite avec `scripts/galaxie-entry.js` |
 | `test/` | Tests Vitest exécutés dans le runtime Workers, avec une D1 locale |
 
