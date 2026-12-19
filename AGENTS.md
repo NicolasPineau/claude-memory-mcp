@@ -18,7 +18,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
 | `src/comm/crypto.js` | Chiffrement des secrets des canaux (AES-GCM, clé dérivée de `MEMORY_SECRET` par HKDF) |
-| `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, lot en attente jusqu'à `ack`) |
+| `src/comm/relay.js` | Durable Object `CommRelay` : pilote le container du relais WhatsApp (synchro, liaison par QR code, session chiffrée en morceaux, session et lot écrits dans une même transaction, lot en attente jusqu'à `ack(batch_id)`, alarme qui arrête un container resté allumé) |
 | `src/comm/store.js` | Messages normalisés : validation, découverte des conversations et contacts, stockage des seuls éléments suivis (dédoublonnage, index FTS `comm_messages_fts`), groupe d'un message (`MSG_GROUP`) |
 | `src/comm/collect.js` | Collecte des canaux (WhatsApp via `CommRelay`), état des comptes (`comm_accounts`) |
 | `src/comm/analyze.js` | Analyse par l'IA : tour par priorité, lots (80 messages, 12 000 caractères, < 100 000 tokens), réponse JSON validée, alertes et réponses attendues, échecs |
