@@ -1,11 +1,12 @@
 import { sendNtfy } from "../alerts/ntfy.js";
 import { runAnalysis } from "./analyze.js";
+import { fileInfos } from "./file.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
 // ------------------------------------------------------------------ passage du module Communications (cron, minutes 00 et 30)
 // Collecte (chaque canal dans son propre try : un canal en panne n'arrête pas les autres), analyse des conversations dont
-// le tour est venu, envoi des alertes. Appelé par scheduled (src/index.js) après la synchro Google et les alertes de tâches,
+// le tour est venu, rangement des infos dans Memory, envoi des alertes. Appelé par scheduled (src/index.js) après la synchro Google et les alertes de tâches,
 // seulement si aucun seuil de quota n'est atteint.
 export const isCommMinute = (at) => new Date(at).getUTCMinutes() % 30 === 0;
 
@@ -34,6 +35,7 @@ export async function runComm(db, env, { at = new Date(), relay = relayStub(env)
   if (relay) await step("whatsapp", () => whatsapp(db, env, at, relay, send));
   for (const [name, fn] of Object.entries(adapters)) await step(name, () => fn(db, env, { at, fetchFn, send }));
   await step("analyse", () => runAnalysis(db, env, { at, fetchFn, send }));
+  await step("rangement", () => fileInfos(db, { at }));
   await step("alertes", () => sendCommAlerts(db, env, { at, send }));
   return out;
 }
