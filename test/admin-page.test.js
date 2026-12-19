@@ -21,6 +21,12 @@ describe("page /admin", () => {
     expect(h).toContain("window.canauxPage = canauxPage");
   });
 
+  it("réglages : tarifs et coût du plafond recalculés à l'écran quand on change de modèle", () => {
+    const h = adminPage("test@exemple.fr");
+    expect(h).toContain('id="x-tarifs"');
+    expect(h).toContain('["comm_modele", "comm_tokens_jour"].forEach');
+  });
+
   it("propose la déconnexion de Cloudflare Access", () => {
     expect(adminPage("test@exemple.fr")).toContain('href="/cdn-cgi/access/logout"');
   });

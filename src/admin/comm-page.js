@@ -264,8 +264,12 @@ function commClient(qrMatrix) {
   // ------------------------------------------------------------ Réglages : tableau libellé détaillé / valeur
   function reglagesTab() {
     const j = cs.j, r = j.reglages;
-    const extra = (k) => k === "comm_modele" ? '<div class="meta">Tarifs : ' + eur(j.modeles[r.comm_modele] ? j.modeles[r.comm_modele].entree * j.taux.valeur : 0) + " / " + eur(j.modeles[r.comm_modele] ? j.modeles[r.comm_modele].sortie * j.taux.valeur : 0) + " par million de tokens (entrée / sortie)</div>"
-      : k === "comm_tokens_jour" ? '<div class="meta">Coût s\'il est entièrement consommé : ' + eur(j.cout_plafond.jour) + " par jour, " + eur(j.cout_plafond.mois) + " par mois</div>"
+    // Tarifs et coût du plafond recalculés à l'écran dès qu'on change le modèle ou le plafond (même formule que capCost :
+    // 90 % d'entrée, 10 % de sortie).
+    const tarifs = (mod) => { const t = j.modeles[mod] || { entree: 0, sortie: 0 }; return "Tarifs : " + eur(t.entree * j.taux.valeur) + " / " + eur(t.sortie * j.taux.valeur) + " par million de tokens (entrée / sortie)"; };
+    const plafond = (mod, tokens) => { const t = j.modeles[mod] || { entree: 0, sortie: 0 }, d = ((Number(tokens) || 0) * (0.9 * t.entree + 0.1 * t.sortie) / 1e6) * j.taux.valeur; return "Coût s'il est entièrement consommé : " + eur(d) + " par jour, " + eur(d * 30) + " par mois"; };
+    const extra = (k) => k === "comm_modele" ? '<div class="meta" id="x-tarifs">' + tarifs(r.comm_modele) + "</div>"
+      : k === "comm_tokens_jour" ? '<div class="meta" id="x-plafond">' + plafond(r.comm_modele, r.comm_tokens_jour) + "</div>"
       : k === "comm_budget_eur" ? '<div class="meta">Ce mois-ci : ' + eur(j.budget.spent) + ", fin de mois estimée " + eur(j.budget.estimate) + "</div>"
       : k === "comm_taux_repli" ? '<div class="meta">Taux utilisé : ' + String(j.taux.valeur).replace(".", ",") + " € pour 1 $" + (j.taux.date ? " (BCE, " + date(j.taux.date) + ")" : " (repli)") + "</div>" : "";
     const ctrl = (m) => {
@@ -285,6 +289,10 @@ function commClient(qrMatrix) {
       sec = m.section;
       return head + "<tr><td>" + (pri[m.key] ? dot(pri[m.key]) : "") + esc(m.label) + extra(m.key) + "</td><td>" + ctrl(m) + "</td></tr>";
     }).join("") + '</table><div class="acts"><button class="p">Enregistrer</button></div></form></section>';
+    const live = () => { const f = $("#crf"), mod = f.comm_modele ? f.comm_modele.value : r.comm_modele, tok = f.comm_tokens_jour ? f.comm_tokens_jour.value : r.comm_tokens_jour;
+      if ($("#x-tarifs")) $("#x-tarifs").textContent = tarifs(mod);
+      if ($("#x-plafond")) $("#x-plafond").textContent = plafond(mod, tok); };
+    ["comm_modele", "comm_tokens_jour"].forEach((k) => { const x = $("#crf")[k]; if (x) { x.onchange = live; x.oninput = live; } });
     $("#crf").onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target, o = {};
