@@ -1,7 +1,7 @@
 import { findProject } from "../../db/memories.js";
 import { SWITCH_LABEL } from "../../comm/fiches.js";
 import { e164, identityKey } from "../../comm/identity.js";
-import { ficheDetail, listFiches, parseRef, status, updateFiche } from "../../comm/fiche-view.js";
+import { ficheDetail, listFiches, parseRef, status, updateFiche, volumesSince } from "../../comm/fiche-view.js";
 import { SETTINGS_META, commSettings, saveCommSettings, validateCommSettings } from "../../comm/settings.js";
 import { budgetState } from "../../comm/claude.js";
 import { MODELS, capCost, fmtEur } from "../../comm/money.js";
@@ -78,7 +78,8 @@ export const COMM_FICHES_TOOLS = {
       if (r.error) return "Erreur : " + r.error;
       if (!r.fiches.length) return "Aucune fiche.";
       const rest = r.total - (a.depuis_le || 0) - r.fiches.length;
-      return r.fiches.map(line).join("\n") + (rest > 0 ? `\n+ ${rest} autres (depuis_le: ${(a.depuis_le || 0) + r.fiches.length})` : "");
+      const since = await volumesSince(db);
+      return (since ? `Volumes comptés depuis le ${since.slice(0, 16).replace("T", " ")} UTC seulement.\n` : "") + r.fiches.map(line).join("\n") + (rest > 0 ? `\n+ ${rest} autres (depuis_le: ${(a.depuis_le || 0) + r.fiches.length})` : "");
     },
   },
 

@@ -13,7 +13,7 @@ import { handleAlerts } from "../comm/notify.js";
 import { generateKey, sha256hex } from "../auth/keys.js";
 import { MODES } from "../comm/fiches.js";
 import { addFicheToGoogle, contactsState, linkWithGoogle, splitWithGoogle, syncContacts } from "../google/people.js";
-import { TOP, ficheDetail, listFiches, searchIdentities, updateFiche } from "../comm/fiche-view.js";
+import { TOP, ficheDetail, listFiches, searchIdentities, updateFiche, volumesSince } from "../comm/fiche-view.js";
 import { activitySince, decidePair, deleteContacts, historyList, inactiveContacts, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../google/cleanup.js";
 import { flooders, unsubscribe } from "../comm/unsubscribe.js";
 
@@ -100,14 +100,14 @@ export async function commApi(request, db, path, url, env, quota = null) {
   // Fiches (personnes tous canaux, groupes WhatsApp) : les 30 plus actives sur 30 jours, puis « Voir les N autres ».
   if (res === "comm-fiches" && !id && m === "GET") {
     const tout = q.get("tout") === "1";
-    const r = await listFiches(db, { q: q.get("q") || "", canal: q.get("canal") || "", limit: tout ? 500 : TOP, offset: Math.max(0, Number(q.get("offset")) || 0) });
+    const r = await listFiches(db, { q: q.get("q") || "", canal: q.get("canal") || "", limit: tout ? 2000 : TOP, offset: Math.max(0, Number(q.get("offset")) || 0) });
     if (r.error) fail(400, r.error);
-    return jsonOk({ ...r, autres: Math.max(0, r.total - r.fiches.length) });
+    return jsonOk({ ...r, autres: Math.max(0, r.total - r.fiches.length), since: await volumesSince(db) });
   }
   if (res === "comm-fiches" && id && m === "GET") {
     const f = await ficheDetail(db, id);
     if (!f) fail(404, "Fiche introuvable.");
-    return jsonOk({ fiche: f });
+    return jsonOk({ fiche: f, since: await volumesSince(db) });
   }
   if (res === "comm-fiches" && id && m === "PUT") {
     const r = await updateFiche(db, id, await body(request));
