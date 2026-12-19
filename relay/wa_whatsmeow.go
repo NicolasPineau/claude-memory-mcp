@@ -76,10 +76,36 @@ func content(m *waE2E.Message) (text, media, reply string) {
 	return
 }
 
-func raw(e *events.Message) RawMessage {
+// pn ramène une adresse masquée (@lid) au numéro de téléphone (@s.whatsapp.net) : WhatsApp adresse une même
+// personne tantôt par l'une, tantôt par l'autre, ce qui créait deux conversations pour un seul contact.
+// alt est l'adresse alternative livrée avec le message, sinon la correspondance gardée par whatsmeow.
+func (w *waClient) pn(j, alt types.JID) types.JID {
+	if j.Server != types.HiddenUserServer {
+		return j
+	}
+	if alt.Server == types.DefaultUserServer {
+		return alt.ToNonAD()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if p, err := w.client.Store.LIDs.GetPNForLID(ctx, j.ToNonAD()); err == nil && !p.IsEmpty() {
+		return p.ToNonAD()
+	}
+	return j
+}
+
+func (w *waClient) raw(e *events.Message) RawMessage {
 	text, media, reply := content(e.Message)
+	chat, sender := e.Info.Chat, w.pn(e.Info.Sender, e.Info.SenderAlt)
+	if !e.Info.IsGroup {
+		alt := e.Info.SenderAlt
+		if e.Info.IsFromMe {
+			alt = e.Info.RecipientAlt
+		}
+		chat = w.pn(chat, alt)
+	}
 	return RawMessage{
-		ID: e.Info.ID, ChatJID: e.Info.Chat.String(), SenderJID: e.Info.Sender.String(), SenderName: e.Info.PushName,
+		ID: e.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(), SenderName: e.Info.PushName,
 		FromMe: e.Info.IsFromMe, Timestamp: e.Info.Timestamp, Text: text, Media: media, ReplyTo: reply,
 	}
 }
@@ -96,7 +122,7 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessag
 		defer mu.Unlock()
 		switch v := evt.(type) {
 		case *events.Message:
-			msgs = append(msgs, raw(v))
+			msgs = append(msgs, w.raw(v))
 			touch()
 		case *events.HistorySync:
 			for _, conv := range v.Data.GetConversations() {
@@ -105,11 +131,12 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessag
 					continue
 				}
 				if conv.GetName() != "" {
-					chats[jid.String()] = RawChat{JID: jid.String(), Name: conv.GetName()}
+					cj := w.pn(jid, types.EmptyJID)
+					chats[cj.String()] = RawChat{JID: cj.String(), Name: conv.GetName()}
 				}
 				for _, hm := range conv.GetMessages() {
 					if e, err := w.client.ParseWebMessage(jid, hm.GetMessage()); err == nil {
-						m := raw(e)
+						m := w.raw(e)
 						m.History = true
 						msgs = append(msgs, m)
 					}
@@ -154,6 +181,7 @@ wait:
 	}
 	if contacts, err := w.client.Store.Contacts.GetAllContacts(gctx); err == nil {
 		for jid, c := range contacts {
+			jid = w.pn(jid, types.EmptyJID)
 			name := c.FullName
 			if name == "" {
 				name = c.PushName
