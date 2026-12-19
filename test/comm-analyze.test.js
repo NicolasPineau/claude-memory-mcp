@@ -1,3 +1,4 @@
+import { fixedPrompt } from "../src/comm/analyze.js";
 import { SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { env, schema } from "./helpers.js";
@@ -119,15 +120,15 @@ describe("coût et budget", () => {
   it("aucun prompt au-delà de la limite : lot découpé, message seul trop long refusé", async () => {
     await followed("critique", 6, { text: "x".repeat(600) });
     const api = fakeApi((b) => ok([]));
-    // Limite artificielle : le prompt fixe (≈ 500 tokens) + 2 messages (≈ 200 tokens chacun).
-    const r = await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn, maxPromptTokens: 1000 });
+    // Limite artificielle : le prompt fixe (≈ 900 tokens avec le contexte) + 1 message (≈ 200 tokens).
+    const r = await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn, maxPromptTokens: 1250 });
     expect(api.calls.length).toBeGreaterThan(1);
     for (const c of api.calls) expect(idsIn(c.body).length).toBeLessThan(6);
     expect(r.failed).toBe(0);
     expect((await q("SELECT COUNT(*) n FROM comm_messages WHERE analyzed = 1"))[0].n).toBe(6);
     await schema();
     await followed("critique", 1, { text: "x".repeat(3000) });
-    const r2 = await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn, maxPromptTokens: 1000 });
+    const r2 = await runAnalysis(env.DB, ENV(), { at: AT, fetchFn: api.fetchFn, maxPromptTokens: 1250 });
     expect(r2.failed).toBe(1);
     expect((await q("SELECT analyzed FROM comm_messages"))[0].analyzed).toBe(2);
   });
@@ -229,7 +230,7 @@ describe("alertes ntfy", () => {
     expect(await sendCommAlerts(env.DB, ENV(), { at: night, send: s.send })).toBe(0);
     await alert("normal", "Photo de classe");
     expect(await sendCommAlerts(env.DB, ENV(), { at: AT, send: s.send })).toBe(2);
-    expect(s.list).toEqual([expect.objectContaining({ title: "Canaux : 2 infos", priority: 4, message: "• WhatsApp · Parents CM2 : Match samedi\n• WhatsApp · Parents CM2 : Photo de classe" })]);
+    expect(s.list).toEqual([expect.objectContaining({ title: "Canaux : 2 alertes", priority: 4, click: "https://memory.test/admin?vue=canaux", message: "• WhatsApp · Parents CM2 : Match samedi\n• WhatsApp · Parents CM2 : Photo de classe" })]);
   });
 
   it("échec ntfy : nouvel essai au passage suivant", async () => {
@@ -281,5 +282,16 @@ describe("passage complet (runComm)", () => {
     for (let i = 0; i < 2; i++) await runComm(env.DB, ENV(), { at: t(2000 + i * 30), relay: out, fetchFn: fakeApi(() => ok([])).fetchFn, send: s.send });
     expect(out.calls).toBe(1);
     expect(s.list[1].message).toMatch(/relie WhatsApp/);
+  });
+});
+
+describe("prompt de tri", () => {
+  it("consignes contre le bruit et les oublis : français, dates relatives, réponse déjà donnée, profil", () => {
+    const p = fixedPrompt({ comm_profil: "Chef scout" });
+    expect(p).toMatch(/en français/);
+    expect(p).toMatch(/dates relatives/);
+    expect(p).toMatch(/codes de vérification/);
+    expect(p).toMatch(/n'a pas déjà répondu plus loin dans le lot/);
+    expect(p).toMatch(/Profil de Nicolas : Chef scout$/);
   });
 });
