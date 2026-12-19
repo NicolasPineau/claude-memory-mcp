@@ -1,0 +1,15 @@
+name: Relais WhatsApp
+
+# Construit l'image du relais (comme Workers Builds) sur chaque PR qui le touche, avant fusion.
+on:
+  pull_request:
+    paths: ["relay/**", ".github/workflows/relay.yml"]
+  workflow_dispatch:
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construction de l'image (tests Go compris)
+        run: docker build relay/
