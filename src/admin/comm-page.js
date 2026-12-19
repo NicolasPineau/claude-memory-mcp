@@ -32,6 +32,20 @@ function commClient(qrMatrix) {
     (x.followed ? '<span class="badge">' + esc(x.priority) + "</span>" : "") +
     '<button type="button" class="ib" data-edit="' + kind + ":" + x.id + '" title="Réglages">⚙</button></div>' + followForm(x, kind) + "</div>";
 
+  // Coût et compteurs : budget API du mois, estimation de fin de mois, plafonds du jour (coupure dure), D1.
+  function costHtml(j) {
+    const b = j.budget, c = j.compteurs || {}, r = j.reglages;
+    const pct = (v, max) => (max > 0 ? Math.min(100, Math.round((v / max) * 100)) : 0);
+    const bar = (v, max) => '<div style="height:6px;border-radius:3px;background:var(--bd);margin:2px 0 8px"><div style="height:6px;border-radius:3px;width:' + pct(v, max) + '%;background:' + (v >= max ? "var(--ko)" : v >= 0.8 * max ? "#b26a00" : "var(--acc)") + '"></div></div>';
+    const usd = (x) => x.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+    const tok = (c.tokens_in || 0) + (c.tokens_out || 0), cmin = Math.round((c.container_seconds || 0) / 60);
+    const d1 = j.d1 || {}, d1l = (k, label) => (d1[k] ? " · " + label + " " + Number(d1[k].valeur).toLocaleString("fr-FR") + " / " + Number(d1[k].limite).toLocaleString("fr-FR") : "");
+    return '<div class="row"><div><b>API Claude ce mois-ci : ' + usd(b.spent) + " / " + usd(b.budget) + '</b><span class="meta"> · fin de mois estimée ' + usd(b.estimate) + "</span>" + bar(b.spent, b.budget) + "</div>" +
+      "<div><b>Tokens aujourd'hui : " + tok.toLocaleString("fr-FR") + " / " + Number(r.comm_tokens_jour).toLocaleString("fr-FR") + "</b>" + bar(tok, Number(r.comm_tokens_jour)) + "</div>" +
+      "<div><b>Container aujourd'hui : " + cmin + " / " + r.comm_container_min_jour + " min</b>" + bar(cmin, Number(r.comm_container_min_jour)) + "</div></div>" +
+      '<p class="meta">Aujourd\'hui : ' + (c.messages || 0) + " message(s) stocké(s), " + (c.alerts || 0) + " alerte(s)" + d1l("d1_reads_day", "lignes D1 lues") + d1l("d1_writes_day", "écrites") + ". Au-delà d'un plafond, tout s'arrête jusqu'à minuit UTC (le budget, jusqu'au 1er du mois).</p>";
+  }
+
   async function canauxPage() {
     state.cur = null; renderList();
     const j = await api("GET", "comm");
@@ -41,7 +55,7 @@ function commClient(qrMatrix) {
       '<td><select data-cgroup="' + a.channel + '">' + groupOpts(a.group_id, "— par défaut —") + "</select></td></tr>" +
       (a.last_error ? '<tr><td></td><td colspan="5" style="color:var(--ko)">' + esc(a.last_error) + "</td></tr>" : "");
     $("#main").innerHTML = (r.comm_api_suspendue === "1" ? '<section class="card" style="border-color:var(--ko)"><b>Analyse suspendue</b> : l\'API Claude a refusé la clé (401/403). Vérifie le secret ANTHROPIC_API_KEY, puis <button type="button" data-a="apion">Réactiver</button></section>' : "") +
-      '<section class="card"><h2>Canaux</h2><p class="meta">Aujourd\'hui : ' + Math.round((c.container_seconds || 0) / 60) + " min de container, " + ((c.tokens_in || 0) + (c.tokens_out || 0)).toLocaleString("fr-FR") + " tokens, " + (c.messages || 0) + " message(s) stocké(s), " + (c.alerts || 0) + " alerte(s). " + j.alertes_ouvertes + " alerte(s) ouverte(s), " + j.contacts_suivis + " contact(s) suivi(s).</p>" +
+      '<section class="card"><h2>Canaux</h2>' + costHtml(j) + '<p class="meta">' + j.alertes_ouvertes + " alerte(s) ouverte(s), " + j.contacts_suivis + " contact(s) suivi(s).</p>" +
       '<table style="width:100%;font-size:.9rem"><tr class="meta"><td>Canal</td><td>État</td><td>Dernière synchro</td><td>Suivies</td><td>Messages</td><td>Groupe des découvertes</td></tr>' + j.canaux.map(chan).join("") + "</table>" +
       '<h3>WhatsApp</h3><p class="meta">' + (wa.linked ? "Lié." : "Non lié.") + (wa.pending ? " Un lot attend d'être stocké." : "") + (wa.erreur ? " " + esc(wa.erreur) : "") + "</p>" +
       '<div class="acts"><button type="button" class="p" data-a="walink">' + (wa.linked ? "Relier" : "Lier") + ' (QR code)</button><button type="button" data-a="wasync">Synchroniser maintenant</button>' + (wa.linked ? '<button type="button" class="d" data-a="waunlink">Délier</button>' : "") + "</div><div id=\"waqr\"></div></section>" +
@@ -51,7 +65,8 @@ function commClient(qrMatrix) {
       '<section class="card"><h2>Réglages du module</h2><form id="crf"><div class="row">' +
       [["comm_freq_critique", "Analyse Critique (min)", "number"], ["comm_freq_important", "Analyse Important (min)", "number"], ["comm_heure_normal", "Analyse Normal (heure de Paris)", "time"]].map(fld).join("") + '</div><div class="row">' +
       [["comm_alerte_debut", "Alertes Important/Normal : début", "time"], ["comm_alerte_fin", "fin", "time"], ["comm_delai_reponse_h", "Réponse en attente après (h)", "number"], ["comm_retention_jours", "Rétention des messages (jours)", "number"]].map(fld).join("") + '</div><div class="row">' +
-      [["comm_modele", "Modèle d'analyse", "text"], ["comm_tokens_jour", "Plafond de tokens par jour", "number"], ["comm_container_min_jour", "Plafond de minutes de container par jour", "number"]].map(fld).join("") + "</div>" +
+      [["comm_modele", "Modèle d'analyse", "text"], ["comm_tokens_jour", "Plafond de tokens par jour", "number"], ["comm_container_min_jour", "Plafond de minutes de container par jour", "number"]].map(fld).join("") + '</div><div class="row">' +
+      [["comm_budget_usd", "Budget API par mois ($)", "text"], ["comm_prix_entree", "Tarif entrée ($/M)", "text"], ["comm_prix_sortie", "Tarif sortie ($/M)", "text"], ["comm_prix_cache_lecture", "Lecture de cache ($/M)", "text"], ["comm_prix_cache_ecriture", "Écriture de cache ($/M)", "text"]].map(fld).join("") + "</div>" +
       '<label>Profil (qui est Nicolas, son rôle : donné à l\'IA)</label><textarea name="comm_profil">' + esc(r.comm_profil) + "</textarea>" +
       '<label style="display:flex;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" name="comm_outlook_apercu" style="width:auto"' + (r.comm_outlook_apercu === "1" ? " checked" : "") + "> Envoyer aussi l'aperçu des notifications Outlook à l'analyse (sinon expéditeur et objet seuls)</label>" +
       '<div class="acts"><button class="p">Enregistrer</button></div></form></section>';

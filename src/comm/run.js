@@ -1,6 +1,7 @@
 import { sendNtfy } from "../alerts/ntfy.js";
 import { runAnalysis } from "./analyze.js";
 import { fileInfos } from "./file.js";
+import { containerBlocked, purgeOnce } from "./guard.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
@@ -19,6 +20,10 @@ export function retryDelayMs(failCount) {
 async function whatsapp(db, env, at, relay, send) {
   const acc = await getAccount(db, "whatsapp");
   if (!acc || acc.status === "deconnecte" || acc.status === "expire") return { status: "ignore" };
+  if (await containerBlocked(db, at)) {
+    await systemAlert(db, env, "container", "Plafond de minutes de container atteint aujourd'hui : synchro WhatsApp arrêtée jusqu'à minuit UTC.", { at, send });
+    return { status: "plafond" };
+  }
   if (acc.status === "erreur" && acc.last_attempt && at.getTime() - Date.parse(acc.last_attempt) < retryDelayMs(acc.fail_count) - 60_000) return { status: "attente" };
   const r = await collectWhatsApp(db, env, { at, relay });
   if (r.status === "expire") await systemAlert(db, env, "whatsapp-expire", "WhatsApp est délié ou la session a expiré : relie WhatsApp dans /admin › Canaux.", { at, period: "once", send, priority: 5 });
@@ -37,5 +42,6 @@ export async function runComm(db, env, { at = new Date(), relay = relayStub(env)
   await step("analyse", () => runAnalysis(db, env, { at, fetchFn, send }));
   await step("rangement", () => fileInfos(db, { at }));
   await step("alertes", () => sendCommAlerts(db, env, { at, send }));
+  await step("purge", () => purgeOnce(db, at));
   return out;
 }

@@ -27,6 +27,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/run.js` | Passage du cron (minutes 00 et 30) : collecte, analyse, alertes ; reprises du relais après échec |
 | `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, ligne « Canaux » de `list_projects`) |
 | `src/comm/file.js` | Rangement des infos « à ranger » : un souvenir par conversation et par projet (tag `canaux`), une ligne par info |
+| `src/comm/guard.js` | Plafond de minutes de container (coupure dure), purge de rétention quotidienne |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |
@@ -61,6 +62,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 - Toute nouvelle route qui consomme D1 ou R2 passe par `checkQuota()` et refuse l'appel quand un seuil est atteint.
 - Le Worker ne fait aucun traitement lourd (10 ms de CPU par requête en gratuit) : pas de décodage ni de compression de gros volumes. Le contenu des fichiers circule en flux (`ReadableStream`) ; les traitements lourds passent par un workflow GitHub.
 - Économie de tokens : tout ce que les outils renvoient à Claude reste aussi court que possible (réponses `ok #id`, une ligne par tâche, sections vides omises).
+- Module Communications : aucun service payant à l'usage sans accord explicite de Nicolas ; tout appel à l'API Claude passe par `apiBlocked()` (budget mensuel, plafond de tokens) et reste sous 100 000 tokens de prompt.
 - Les tests fixent la consommation avec `usage()` (`test/helpers.js`) : ils ne doivent jamais appeler l'API Analytics réelle.
 
 ## Commandes

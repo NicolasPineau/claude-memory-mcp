@@ -3,6 +3,8 @@ import { commSettings, saveCommSettings, validateCommSettings } from "../comm/se
 import { PRIORITIES } from "../comm/store.js";
 import { addUsage, usageOf } from "../comm/usage.js";
 import { collectWhatsApp, getAccount, relayStub, setAccount } from "../comm/collect.js";
+import { budgetState } from "../comm/claude.js";
+import { containerBlocked } from "../comm/guard.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
 // Appelé par adminApi (src/admin/api.js) ; les écritures sont déjà filtrées (origine, quota) par src/admin/index.js.
@@ -51,7 +53,7 @@ async function update(db, table, id, f) {
   if (!r.meta.changes) fail(404, "Élément introuvable.");
 }
 
-export async function commApi(request, db, path, url, env) {
+export async function commApi(request, db, path, url, env, quota = null) {
   const m = request.method, [res, id] = path, q = url.searchParams;
   const page = Math.max(1, parseInt(q.get("page")) || 1);
 
@@ -64,7 +66,9 @@ export async function commApi(request, db, path, url, env) {
     let whatsapp = null;
     const relay = relayStub(env);
     if (relay) { try { whatsapp = await relay.state(); } catch (e) { whatsapp = { erreur: e.message }; } }
-    return jsonOk({ canaux, whatsapp, compteurs: await usageOf(db), reglages: await commSettings(db),
+    const reglages = await commSettings(db);
+    const d1 = Object.fromEntries((quota?.rows || []).filter((r) => r.metric.startsWith("d1_")).map((r) => [r.metric, { valeur: r.value, limite: r.limit }]));
+    return jsonOk({ canaux, whatsapp, compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
       contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE followed = 1").first()).n,
       alertes_ouvertes: (await db.prepare("SELECT COUNT(*) n FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").first()).n });
   }
@@ -161,6 +165,7 @@ export async function commApi(request, db, path, url, env) {
     return jsonOk({ ok: true, ...r });
   }
   if (res === "comm-synchro" && id === "whatsapp" && m === "POST") {
+    if (await containerBlocked(db)) fail(429, "Plafond de minutes de container atteint aujourd'hui (réglable).");
     const r = await collectWhatsApp(db, env);
     if (r.status === "erreur" || r.status === "expire" || r.status === "ignore") fail(r.status === "ignore" ? 409 : 502, `Synchro impossible : ${r.error || r.reason}.`);
     return jsonOk({ ok: true, ...r });
