@@ -39,7 +39,8 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, `SETTINGS_META` : libellés détaillés, listes de choix, sections ; validation) |
 | `src/comm/money.js` | Montants en euros : taux de la BCE (une fois par jour, repli réglable), modèles d'analyse et leurs tarifs, coût du plafond de tokens |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
-| `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |
+| `src/comm/fiche-view.js` | Fiches vues par /admin et les outils MCP : liste des plus actives (30 jours), détail (blocs de l'écran), réglages, recherche d'identités à lier |
+| `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » à onglets : Fiches, Alertes, Ménage, Réglages (tableau), Connexions (code client sérialisé dans la page ; vérifier sa syntaxe avec `node` après modification) |
 | `src/admin/qr.js` | Générateur de QR code sans dépendance (liaison WhatsApp, clés d'appareil) |
 | `android/` | Appli Android compagnon (Kotlin, hors déploiement) : `core/` testable sur la JVM, `app/` ; voir `android/README.md` |
 | `relay/` | Relais WhatsApp en Go (whatsmeow), image du Cloudflare Container ; tests `go test ./...` |
