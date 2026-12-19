@@ -13,7 +13,7 @@ const V2 = [
   "INSERT INTO files VALUES ('abc123def456', 'plan.pdf', 'application/pdf', 10, '', NULL, 1, '2026-01-01')",
 ];
 
-describe("migration v2 → v10", () => {
+describe("migration v2 → v11", () => {
   it("rattache tout à Perso sans perte, et un second passage ne change rien", async () => {
     for (const q of V2) await env.DB.prepare(q).run();
     resetSchemaCache();
@@ -38,7 +38,7 @@ describe("migration v2 → v10", () => {
       ],
       files: [{ id: "abc123def456", group_id: perso.id, storage: "d1" }], // contenu encore dans D1, à migrer vers R2
       kinds: ["note", "decision", "fait", "idee", "resume", "tache", "evenement", "recette"], // types par défaut + ceux déjà utilisés
-      version: "10",
+      version: "11",
     });
 
     resetSchemaCache();
@@ -47,5 +47,19 @@ describe("migration v2 → v10", () => {
     resetSchemaCache();
     await ensureSchema(env.DB);
     expect(await snapshot()).toEqual(first);
+  });
+
+  it("v11 : retire les conversations WhatsApp en @lid inutilisées, garde celles qui servent", async () => {
+    resetSchemaCache();
+    await ensureSchema(env.DB);
+    const add = (src, followed) => env.DB.prepare("INSERT INTO comm_chats(channel, source_id, name, kind, followed, created_at, updated_at) VALUES ('whatsapp', ?, 'Amélie', 'prive', ?, 'x', 'x')").bind(src, followed).run();
+    await add("33600000000@s.whatsapp.net", 1);
+    await add("111@lid", 0);
+    await add("222@lid", 1);
+    await env.DB.prepare("UPDATE schema_meta SET value = '10' WHERE key = 'version'").run();
+    resetSchemaCache();
+    await ensureSchema(env.DB);
+    const rows = (await env.DB.prepare("SELECT source_id FROM comm_chats ORDER BY source_id").all()).results.map((r) => r.source_id);
+    expect(rows).toEqual(["222@lid", "33600000000@s.whatsapp.net"]);
   });
 });

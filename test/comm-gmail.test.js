@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MASTER, admin, call, env, schema } from "./helpers.js";
-import { bodyText, connectGmail, parseFrom, syncGmail } from "../src/comm/gmail.js";
+import { bodyText, connectGmail, isNoise, parseFrom, syncGmail } from "../src/comm/gmail.js";
 import { ingest, validateMessage } from "../src/comm/store.js";
 
 beforeEach(schema);
@@ -130,5 +130,13 @@ describe("fusion de contacts", () => {
     expect((await q("SELECT channel FROM comm_identities WHERE contact_id = ? ORDER BY channel", wa.id)).map((r) => r.channel)).toEqual(["gmail", "whatsapp"]);
     // Suivi partout : un nouveau mail de Paul est gardé.
     expect((await ingest(env.DB, [{ ...m("gmail", "paul@exemple.fr", "Paul Martin"), source_id: "nouveau" }])).accepted).toBe(1);
+  });
+});
+
+describe("filtre amont", () => {
+  it("écarte les rappels de Google Agenda, garde un mail ordinaire", () => {
+    const m = (from) => ({ labelIds: ["INBOX"], payload: { headers: [{ name: "From", value: from }] } });
+    expect(isNoise(m("Google Agenda <calendar-notification@google.com>"))).toBe(true);
+    expect(isNoise(m("Paul Martin <paul@exemple.fr>"))).toBe(false);
   });
 });

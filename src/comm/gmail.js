@@ -8,7 +8,7 @@ import { selectIn } from "./store.js";
 // Même client OAuth que Google Agenda (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET), scope gmail.readonly, retour sur
 // /admin/gmail/callback. Jeton de rafraîchissement chiffré dans comm_accounts.secret_enc (avec l'adresse du compte).
 // Lecture incrémentale : history.list depuis le dernier historyId (comm_accounts.cursor) ; 404 → resynchro des 7 derniers
-// jours. Filtre amont sans IA : promotions, réseaux sociaux, spam et newsletters (List-Unsubscribe) écartés ; le corps n'est
+// jours. Filtre amont sans IA : promotions, réseaux sociaux, spam et newsletters (List-Unsubscribe) et rappels de Google Agenda (déjà synchronisé) écartés ; le corps n'est
 // demandé que pour un expéditeur suivi ou un fil suivi. Le reste sert à la découverte (expéditeur, objet), sans texte.
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -107,7 +107,7 @@ export function normalizeGmail(m, me, withBody) {
   };
 }
 
-export const isNoise = (m) => (m.labelIds || []).some((l) => SKIP_LABELS.includes(l)) || !!header(m, "List-Unsubscribe") || /^(no-?reply|ne-?pas-?repondre)/i.test(parseFrom(header(m, "From")).address);
+export const isNoise = (m) => (m.labelIds || []).some((l) => SKIP_LABELS.includes(l)) || !!header(m, "List-Unsubscribe") || /^(no-?reply|ne-?pas-?repondre)|^calendar-notification@google\.com$/i.test(parseFrom(header(m, "From")).address);
 
 // Lit les messages `ids`, ne demande le corps que pour les éléments suivis, et les stocke.
 async function readMessages(db, fetchFn, access, ids, me) {

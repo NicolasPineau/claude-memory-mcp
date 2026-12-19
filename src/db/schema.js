@@ -2,7 +2,7 @@ import { now } from "../util.js";
 import { seedKinds } from "./kinds.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -154,6 +154,15 @@ async function migrate(db) {
     const ts = now();
     await db.batch(["whatsapp", "gmail", "sms", "call", "notification", "outlook"].map((c) =>
       db.prepare("INSERT OR IGNORE INTO comm_accounts(channel, status, updated_at) VALUES (?, 'deconnecte', ?)").bind(c, ts)));
+  }
+
+  // v11 : le relais ramène désormais les adresses WhatsApp masquées (@lid) au numéro de téléphone. Les conversations
+  // privées en @lid déjà découvertes faisaient doublon : celles qui ne sont ni suivies ni liées à un message ou une alerte
+  // sont retirées (celles qui servent restent, à fusionner à la main).
+  if (version < 11) {
+    await db.prepare(`DELETE FROM comm_chats WHERE channel = 'whatsapp' AND kind = 'prive' AND source_id LIKE '%@lid' AND followed = 0
+      AND NOT EXISTS (SELECT 1 FROM comm_messages m WHERE m.chat_id = comm_chats.id)
+      AND NOT EXISTS (SELECT 1 FROM comm_alerts a WHERE a.chat_id = comm_chats.id)`).run();
   }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
