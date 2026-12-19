@@ -56,14 +56,14 @@ class ConvertTest {
     }
 
     @Test
-    fun outlook() {
-        val o = Convert.fromNotification(Convert.OUTLOOK_PACKAGE, "Outlook", "Jean Dupont", "Devis projet", "Devis projet\nVoici le devis demandé…", t)!!
-        assertEquals("outlook", o.channel)
-        assertEquals(Author("jean dupont", "Jean Dupont"), o.author)
-        assertEquals("jean dupont", o.chat.sourceId)
-        assertEquals("Devis projet\n\nVoici le devis demandé…", o.text)
-        assertEquals("Devis projet", Convert.fromNotification(Convert.OUTLOOK_PACKAGE, "Outlook", "Jean Dupont", "Devis projet", null, t)!!.text)
-        assertNotEquals(o.sourceId, Convert.fromNotification(Convert.OUTLOOK_PACKAGE, "Outlook", "Jean Dupont", "Autre", null, t)!!.sourceId)
+    fun outlookRetire() {
+        // V2 : plus de canal « outlook » ; l'appli est exclue par défaut, y compris dans une liste enregistrée avant.
+        val o = Convert.fromNotification(OUTLOOK_PACKAGE, "Outlook", "Jean Dupont", "Devis projet", null, t)!!
+        assertEquals("notification", o.channel)
+        assertTrue(Filters.isExcluded(OUTLOOK_PACKAGE, Filters.DEFAULT_EXCLUDED, "fr.memoire.compagnon"))
+        val old = "io.heckel.ntfy\ncom.whatsapp"
+        assertTrue(Filters.parse(Filters.withV2Defaults(old)).contains(OUTLOOK_PACKAGE))
+        assertEquals(Filters.withV2Defaults(old), Filters.withV2Defaults(Filters.withV2Defaults(old)))
     }
 
     @Test
@@ -75,7 +75,6 @@ class ConvertTest {
         assertTrue(Filters.isExcluded("com.google.android.gm", ex, own))
         assertTrue(Filters.isExcluded("fr.mabanque.mobile", ex, own))
         assertTrue(Filters.isExcluded(own, ex, own))
-        assertFalse(Filters.isExcluded(Convert.OUTLOOK_PACKAGE, ex, own))
         assertFalse(Filters.isExcluded("com.linkedin.android", ex, own))
         assertTrue(Filters.containsValidationCode("Votre code de vérification est 483920"))
         assertTrue(Filters.containsValidationCode("G-123456 est votre code de validation Google"))
