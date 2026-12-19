@@ -43,7 +43,9 @@ Il faut le SDK Android (le plus simple : Android Studio) et un JDK 17 ou plus.
    - « Autoriser SMS, journal d'appels, contacts » ;
    - « Accès aux notifications » : activer Memory compagnon ;
    - « Ne pas optimiser la batterie » (sinon Android peut arrêter l'appli) ;
-   - sur l'ordinateur, /admin › Canaux › Appareils › « Créer une clé » ; dans l'appli, « Scanner le QR code ».
+   - /admin › Canaux › Appareils › « Créer une clé » : ouvert sur le téléphone, « Copier la configuration » puis, dans
+     l'appli, « Coller la configuration » (le presse-papiers est vidé ensuite) ; ouvert sur un ordinateur, « Scanner le
+     QR code » dans l'appli.
 4. « Envoyer maintenant », puis vérifier dans /admin › Canaux : l'appareil passe au vert, les canaux SMS, Appels et
    Notifications passent à « connecté » dès le premier envoi, les contacts apparaissent (à suivre pour que leurs
    messages soient gardés).
