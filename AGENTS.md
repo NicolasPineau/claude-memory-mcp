@@ -25,6 +25,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/claude.js` | Appel à l'API Claude (sortie JSON, cache de prompt), coût par réponse, budget mensuel et plafond de tokens |
 | `src/comm/notify.js` | Alertes ntfy des canaux (plage horaire, envoi groupé), alertes système une seule fois, liens `/c/<jeton>` |
 | `src/comm/run.js` | Passage du cron (minutes 00 et 30) : collecte, analyse, alertes ; reprises du relais après échec |
+| `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, ligne « Canaux » de `list_projects`) |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |
@@ -34,7 +35,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/mcp/protocol.js` | JSON-RPC MCP (Streamable HTTP sans état) : `initialize`, `tools/list`, `tools/call` |
 | `src/mcp/tool-helpers.js` | Annotations (`RO`, `WR`, `DE`) et aides pour les schémas d'entrée |
 | `src/mcp/placement.js` | Où ranger un souvenir ou un fichier (projet, groupe, création de projet) selon les droits |
-| `src/mcp/tools/*.js` | Outils MCP par domaine : `memories`, `projects`, `tasks`, `groups`, `files` ; `index.js` fixe l'ordre d'exposition |
+| `src/mcp/tools/*.js` | Outils MCP par domaine : `memories`, `projects`, `tasks`, `groups`, `files`, `comm` (canaux) ; `index.js` fixe l'ordre d'exposition |
 | `src/auth/access.js` | Vérification du JWT Cloudflare Access pour `/admin` |
 | `src/auth/keys.js` | Clés d'accès (hash SHA-256), clé maîtresse, construction de l'`Acl` d'une requête |
 | `src/quota/limits.js` | Limites gratuites Cloudflare, seuils par défaut (50 %) et variables `QUOTA_*` |
