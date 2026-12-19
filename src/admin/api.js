@@ -7,6 +7,7 @@ import { deleteFile, storeFile } from "../files/storage.js";
 import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, getSetting, parseReports, recurrenceLabel } from "../db/tasks.js";
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
+import { CommApiError, commApi } from "./comm-api.js";
 
 export const likeArg = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
 
@@ -176,6 +177,17 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
   const m = request.method;
   const [res, idRaw] = path;
   const id = idRaw;
+
+  // --- module Communications (page « Canaux ») : src/admin/comm-api.js
+  if (res.startsWith("comm")) {
+    try {
+      const r = await commApi(request, db, path, url, env);
+      if (r) return r;
+    } catch (e) {
+      if (e instanceof CommApiError) throw new ApiError(e.status, e.message);
+      throw e;
+    }
+  }
 
   // --- consommation et sauvegardes
   if (res === "conso" && !id && m === "GET") {

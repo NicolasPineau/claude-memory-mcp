@@ -1,3 +1,4 @@
+import { COMM_NAV, COMM_SCRIPT } from "./comm-page.js";
 import { MAX_BYTES } from "../config.js";
 
 // ------------------------------------------------------------------ page d'administration
@@ -284,6 +285,7 @@ main#main.full{max-width:none;padding:0;height:100vh;position:relative;overflow:
 <button type="button" id="nqs" data-v="qs"><svg viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg>Aller à…<span class="kbd">⇧⇧</span></button>
 <button type="button" id="ntaches" data-v="taches"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>Tâches</button>
 <button type="button" id="ngalaxie" data-v="galaxie"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(-25 12 12)"/><circle cx="19.5" cy="6.5" r="1"/></svg>Galaxie</button>
+${COMM_NAV}
 <button type="button" id="nfichiers" data-v="fichiers"><svg viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z"/><path d="M14 3v5h5"/></svg>Fichiers</button>
 </nav>
 <div class="sbsec"><span>Projets</span><button type="button" id="pfbtn" class="ib sm" title="Filtrer les projets"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></button><button type="button" id="newp" class="ib sm" title="Nouveau projet"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
@@ -787,10 +789,11 @@ $("#nqs").onclick=()=>{document.body.classList.remove("nav");qsShow()};
 $("#sf").onsubmit=(e)=>{e.preventDefault();const q=$("#sq").value.trim();if(q)search(q)};
 $("#pfilter").oninput=(e)=>{state.filter=e.target.value;renderList()};
 $("#pfilter").onkeydown=(e)=>{if(e.key==="Escape"){e.target.value="";state.filter="";e.target.hidden=true;renderList()}else if(e.key==="Enter"){const l=$$("#plist li[data-k]");if(l.length===1)l[0].click()}};
-$("#home").onclick=go("home",home);$("#nhome").onclick=go("home",home);$("#nfichiers").onclick=go("fichiers",()=>fichiersPage());$("#ngroupes").onclick=go("groupes",groupesPage);$("#ncles").onclick=go("cles",()=>clesPage());$("#ntaches").onclick=go("taches",tachesPage);$("#ntypes").onclick=go("types",typesPage);$("#ngalaxie").onclick=go("galaxie",galaxiePage);state.view="home";
+$("#home").onclick=go("home",home);$("#nhome").onclick=go("home",home);$("#nfichiers").onclick=go("fichiers",()=>fichiersPage());$("#ngroupes").onclick=go("groupes",groupesPage);$("#ncles").onclick=go("cles",()=>clesPage());$("#ntaches").onclick=go("taches",tachesPage);$("#ntypes").onclick=go("types",typesPage);$("#ngalaxie").onclick=go("galaxie",galaxiePage);$("#ncanaux").onclick=go("canaux",()=>canauxPage());state.view="home";
 $("#newp").onclick=()=>{state.cur=null;renderList();$("#main").innerHTML='<section class="card"><h2>Nouveau projet</h2><form id="np"><label>Nom</label><input name="nom" required><div class="row"><div><label>Groupe</label><select name="groupe_id" required>'+groupOpts(null,"— choisir —")+'</select></div><div><label>Projet parent</label><select name="parent_id">'+parentOpts(null,null)+'</select></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,"actif")+'</select></div></div><label>Description</label><textarea name="description" class="big"></textarea><div class="acts"><button class="p">Créer</button></div></form></section>';
 $("#np").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","projets",{nom:f.nom.value,groupe_id:Number(f.groupe_id.value),parent_id:f.parent_id.value?Number(f.parent_id.value):null,statut:f.statut.value,description:f.description.value});toast("Projet créé");await loadProjets();openProjet(r.id)}};
 const gq=new URLSearchParams(location.search).get("google");
 loadProjets().then(()=>{if(gq!==null){history.replaceState(null,"","/admin");toast(gq==="ok"?"Google connecté : choisis l'agenda dédié.":gq,gq!=="ok");tachesPage()}else home()}).catch(()=>{});
+${COMM_SCRIPT}
 </script></body></html>`;
 }
