@@ -4,6 +4,7 @@ import { ensureSchema, resetSchemaCache } from "../src/db/schema.js";
 import { ingest, validateMessage } from "../src/comm/store.js";
 import { collectWhatsApp, storeBatch } from "../src/comm/collect.js";
 import { linkIdentity, splitIdentity } from "../src/comm/fiches.js";
+import { listFiches } from "../src/comm/fiche-view.js";
 import { qrMatrix } from "../src/admin/qr.js";
 import { adminPage } from "../src/admin/page.js";
 
@@ -104,8 +105,11 @@ describe("stockage et suivi automatique", () => {
     expect(r).toMatchObject({ accepted: 1, ignored: 1 });
     const notif = (o = {}) => validateMessage({ channel: "notification", source_id: "n" + Math.random(), from_me: false, sent_at: H1, text: "Nouveau like", chat: { source_id: "com.linkedin/LinkedIn", name: "LinkedIn", kind: "prive" }, author: { address: "com.linkedin", name: "LinkedIn" }, ...o }).msg;
     expect(await ingest(env.DB, [notif()])).toMatchObject({ accepted: 0, ignored: 1 });
+    const names = async () => (await listFiches(env.DB, { at: new Date(H1) })).fiches.map((f) => f.name);
+    expect(await names()).not.toContain("com.linkedin"); // une appli n'est pas une personne : hors de la liste
     await env.DB.prepare("UPDATE comm_contacts SET mode = 'toujours' WHERE id IN (SELECT contact_id FROM comm_identities WHERE channel = 'notification')").run();
     expect(await ingest(env.DB, [notif()])).toMatchObject({ accepted: 1 });
+    expect(await names()).toContain("com.linkedin"); // réglée par Nicolas : elle revient dans la liste
   });
 
   it("même numéro sur WhatsApp et par SMS : une seule fiche ; nom vu sur WhatsApp, jamais celui du carnet du téléphone", async () => {
