@@ -6,7 +6,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 
 | Fichier | Rôle |
 |---|---|
-| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/<clé>/mcp` ; `scheduled` (Cron : synchro Google, alertes, puis module Communications aux minutes 00 et 30) |
+| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/comm/ingest`, `/<clé>/mcp` ; `scheduled` (Cron : synchro Google, alertes, puis module Communications aux minutes 00 et 30) |
 | `src/config.js` | Constantes (version, tailles, durées) et `INSTRUCTIONS` envoyées à Claude |
 | `src/util.js` | Utilitaires purs : dates, tags, base64, réponses JSON, comparaison à temps constant |
 | `src/db/schema.js` | Schéma SQL et migrations, appliqués à la première requête (`ensureSchema`) |
@@ -25,16 +25,22 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/claude.js` | Appel à l'API Claude (sortie JSON, cache de prompt), coût par réponse, budget mensuel et plafond de tokens |
 | `src/comm/notify.js` | Alertes ntfy des canaux (plage horaire, envoi groupé), alertes système une seule fois, liens `/c/<jeton>` |
 | `src/comm/run.js` | Passage du cron (minutes 00 et 30) : collecte, analyse, alertes ; reprises du relais après échec |
+| `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, ligne « Canaux » de `list_projects`) |
+| `src/comm/file.js` | Rangement des infos « à ranger » : un souvenir par conversation et par projet (tag `canaux`), une ligne par info |
+| `src/comm/guard.js` | Plafond de minutes de container (coupure dure), purge de rétention quotidienne |
+| `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly`), découverte, `history.list`, filtre amont (promotions, newsletters), corps lu seulement pour les suivis |
+| `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification, outlook) |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |
 | `src/admin/qr.js` | Générateur de QR code sans dépendance (liaison WhatsApp, clés d'appareil) |
+| `android/` | Appli Android compagnon (Kotlin, hors déploiement) : `core/` testable sur la JVM, `app/` ; voir `android/README.md` |
 | `relay/` | Relais WhatsApp en Go (whatsmeow), image du Cloudflare Container ; tests `go test ./...` |
 | `src/files/storage.js` | Contenu des fichiers dans R2 (`FILES`, objets `f/<id>`) ; lecture des anciens fichiers restés dans D1 (`storage = 'd1'`) ; jetons de téléchargement et d'envoi |
 | `src/mcp/protocol.js` | JSON-RPC MCP (Streamable HTTP sans état) : `initialize`, `tools/list`, `tools/call` |
 | `src/mcp/tool-helpers.js` | Annotations (`RO`, `WR`, `DE`) et aides pour les schémas d'entrée |
 | `src/mcp/placement.js` | Où ranger un souvenir ou un fichier (projet, groupe, création de projet) selon les droits |
-| `src/mcp/tools/*.js` | Outils MCP par domaine : `memories`, `projects`, `tasks`, `groups`, `files` ; `index.js` fixe l'ordre d'exposition |
+| `src/mcp/tools/*.js` | Outils MCP par domaine : `memories`, `projects`, `tasks`, `groups`, `files`, `comm` (canaux) ; `index.js` fixe l'ordre d'exposition |
 | `src/auth/access.js` | Vérification du JWT Cloudflare Access pour `/admin` |
 | `src/auth/keys.js` | Clés d'accès (hash SHA-256), clé maîtresse, construction de l'`Acl` d'une requête |
 | `src/quota/limits.js` | Limites gratuites Cloudflare, seuils par défaut (50 %) et variables `QUOTA_*` |
@@ -44,7 +50,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `scripts/lib/prune.js` | Nettoyage des copies de fichiers supprimés dans le bucket de sauvegarde (fonction pure, table `backup_orphans`) |
 | `scripts/migrate-files-to-r2.mjs` | Migration ponctuelle du contenu des fichiers de D1 vers R2 (lancée par `.github/workflows/migrate-files.yml`) |
 | `.github/workflows/backup.yml` | Lance la sauvegarde chaque dimanche à 02:00 UTC |
-| `src/admin/` | `/admin` : `index.js` (routage), `api.js` (API JSON), `page.js` (interface HTML) |
+| `src/admin/` | `/admin` : `index.js` (routage, OAuth Google Agenda et Gmail), `api.js` (API JSON), `page.js` (interface HTML) |
 | `public/admin/vendor/galaxie.js` | Bibliothèque 3D de la page Galaxie (3d-force-graph, three-spritetext, three), servie en fichier statique (`[assets]` de `wrangler.toml`) ; reconstruite avec `scripts/galaxie-entry.js` |
 | `test/` | Tests Vitest exécutés dans le runtime Workers, avec une D1 locale |
 
@@ -59,11 +65,13 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 - Toute nouvelle route qui consomme D1 ou R2 passe par `checkQuota()` et refuse l'appel quand un seuil est atteint.
 - Le Worker ne fait aucun traitement lourd (10 ms de CPU par requête en gratuit) : pas de décodage ni de compression de gros volumes. Le contenu des fichiers circule en flux (`ReadableStream`) ; les traitements lourds passent par un workflow GitHub.
 - Économie de tokens : tout ce que les outils renvoient à Claude reste aussi court que possible (réponses `ok #id`, une ligne par tâche, sections vides omises).
+- Module Communications : aucun service payant à l'usage sans accord explicite de Nicolas ; tout appel à l'API Claude passe par `apiBlocked()` (budget mensuel, plafond de tokens) et reste sous 100 000 tokens de prompt.
 - Les tests fixent la consommation avec `usage()` (`test/helpers.js`) : ils ne doivent jamais appeler l'API Analytics réelle.
 
 ## Commandes
 
 - `npm test` : lance les tests (le relais n'est pas construit : `[dev] enable_containers = false`).
 - `cd relay && go test ./...` : tests du relais WhatsApp.
+- `cd android && ./gradlew :core:test` : tests JVM de l'appli Android (`:app:assembleDebug` avec le SDK Android).
 - `npm run dev` : lance le Worker en local.
 - Déploiement : un push sur `main` déclenche Workers Builds (`wrangler deploy`).

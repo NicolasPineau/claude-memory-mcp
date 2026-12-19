@@ -6,6 +6,8 @@ import { downloadResponse } from "../files/storage.js";
 import { blockedMessage, checkQuota } from "../quota/guard.js";
 import { NO_STORE, jsonErr, randomToken } from "../util.js";
 import { authUrl, exchangeCode, getSync, googleConfigured, setSync } from "../google/calendar.js";
+import { connectGmail, gmailAuthUrl, gmailConfigured } from "../comm/gmail.js";
+import { getAccount, setAccount } from "../comm/collect.js";
 
 export async function handleAdmin(request, env, url, parts) {
   const auth = await verifyAccess(request, env);
@@ -57,6 +59,33 @@ export async function handleAdmin(request, env, url, parts) {
       try {
         const refresh = await exchangeCode(env, url.origin, url.searchParams.get("code") || "");
         await setSync(db, { refresh_token: refresh, last_error: null });
+        return back("ok");
+      } catch (e) {
+        return back(e.message);
+      }
+    }
+  }
+  // Connexion à Gmail (module Communications) : même client OAuth que Google Agenda, scope gmail.readonly.
+  if (parts[1] === "gmail" && parts.length === 3 && request.method === "GET") {
+    if (!gmailConfigured(env)) return new Response("Gmail non configuré : ajoute GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET sur le Worker.", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", ...NO_STORE } });
+    if (parts[2] === "connect") {
+      if (quota.blocked.length) return jsonErr(429, blockedMessage(quota));
+      const state = randomToken();
+      await setAccount(db, "gmail", { oauth_state: state, oauth_state_exp: Date.now() + 10 * 60_000 });
+      return new Response(null, { status: 302, headers: { Location: gmailAuthUrl(env, url.origin, state), ...NO_STORE } });
+    }
+    if (parts[2] === "callback") {
+      const back = (msg) => new Response(null, { status: 302, headers: { Location: `/admin?gmail=${encodeURIComponent(msg)}`, ...NO_STORE } });
+      const acc = await getAccount(db, "gmail");
+      const state = url.searchParams.get("state") || "";
+      if (!acc?.oauth_state || state !== acc.oauth_state || Date.now() > acc.oauth_state_exp) return back("Lien de connexion expiré, recommence.");
+      await setAccount(db, "gmail", { oauth_state: null, oauth_state_exp: null });
+      if (url.searchParams.get("error")) {
+        await setAccount(db, "gmail", { status: "deconnecte", last_error: "Connexion refusée." });
+        return back("Connexion refusée.");
+      }
+      try {
+        await connectGmail(db, env, url.origin, url.searchParams.get("code") || "");
         return back("ok");
       } catch (e) {
         return back(e.message);
