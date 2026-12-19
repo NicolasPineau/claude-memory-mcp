@@ -31,6 +31,8 @@ export async function schema() {
   while ((await env.DB.prepare("DELETE FROM groups WHERE id NOT IN (SELECT parent_id FROM groups WHERE parent_id IS NOT NULL)").run()).meta.changes);
   resetSchemaCache();
   await ensureSchema(env.DB);
+  // Taux de change marqué comme déjà relu (date lointaine) : les tests n'appellent jamais la BCE.
+  await env.DB.prepare("INSERT INTO settings(key, value) VALUES ('comm_taux_maj', '9999-12-31')").run();
   await usage({});
 }
 

@@ -1,5 +1,6 @@
 import { jsonOk, now } from "../util.js";
-import { commSettings, saveCommSettings, validateCommSettings } from "../comm/settings.js";
+import { SETTINGS_META, commSettings, saveCommSettings, validateCommSettings } from "../comm/settings.js";
+import { MODELS, capCost, usdToEur } from "../comm/money.js";
 import { PRIORITIES } from "../comm/store.js";
 import { addUsage, usageOf } from "../comm/usage.js";
 import { collectWhatsApp, getAccount, relayStub, setAccount } from "../comm/collect.js";
@@ -82,6 +83,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const d1 = Object.fromEntries((quota?.rows || []).filter((r) => r.metric.startsWith("d1_")).map((r) => [r.metric, { valeur: r.value, limite: r.limit }]));
     return jsonOk({ canaux, whatsapp, gmail_configure: gmailConfigured(env), relais_configure: !!relay, cle_api: !!env.ANTHROPIC_API_KEY, ntfy: !!env.NTFY_TOPIC,
       pannes: await healthLines(db, env), appareils_actifs: (await db.prepare("SELECT COUNT(*) n FROM comm_devices WHERE revoked_at IS NULL").first()).n, compteurs: await usageOf(db), reglages, budget: await budgetState(db, reglages), d1,
+      meta: SETTINGS_META.filter((x) => !x.hidden), modeles: MODELS, cout_plafond: capCost(reglages), taux: { valeur: usdToEur(reglages), date: reglages.comm_taux_date || null },
       contacts_google: await contactsState(db),
       contacts_suivis: (await db.prepare("SELECT COUNT(*) n FROM comm_contacts WHERE mode = 'toujours'").first()).n,
       alertes_ouvertes: (await db.prepare("SELECT COUNT(*) n FROM comm_alerts WHERE handled_at IS NULL AND level = 'alerte'").first()).n });

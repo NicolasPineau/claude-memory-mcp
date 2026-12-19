@@ -34,7 +34,8 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/guard.js` | Plafond de minutes de container (coupure dure), purge de rétention quotidienne |
 | `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly` + `contacts`), découverte, `history.list`, onglet Principale seul en suivi auto, corps lu seulement pour les mails gardés |
 | `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification) |
-| `src/comm/settings.js` | Réglages `comm_*` (défauts, validation) |
+| `src/comm/settings.js` | Réglages `comm_*` (défauts, `SETTINGS_META` : libellés détaillés, listes de choix, sections ; validation) |
+| `src/comm/money.js` | Montants en euros : taux de la BCE (une fois par jour, repli réglable), modèles d'analyse et leurs tarifs, coût du plafond de tokens |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » (code client sérialisé dans la page) |
 | `src/admin/qr.js` | Générateur de QR code sans dépendance (liaison WhatsApp, clés d'appareil) |

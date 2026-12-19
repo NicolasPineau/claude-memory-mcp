@@ -1,8 +1,9 @@
 import { COMM_DEFAULTS, settingNum } from "./settings.js";
 import { utcDay } from "./usage.js";
+import { usdToEur } from "./money.js";
 
 // ------------------------------------------------------------------ appel à l'API Claude, coût et budget
-// Facturation (décision du 19/12) : budget mensuel en dollars, calculé sur le champ `usage` de chaque réponse et le tarif
+// Facturation (décision du 19/12) : budget mensuel (en euros depuis la V2), calculé sur le champ `usage` de chaque réponse et le tarif
 // du modèle (réglages comm_prix_*) ; plafond journalier de tokens ; aucun prompt au-delà de 100 000 tokens (tarif ×5 au-delà).
 export const API_URL = "https://api.anthropic.com/v1/messages";
 export const API_VERSION = "2026-10-21";
@@ -30,12 +31,13 @@ export const tokensOf = (usage = {}) => (usage.input_tokens || 0) + (usage.outpu
 const monthOf = (at) => utcDay(at).slice(0, 7);
 const daysIn = (month) => new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
 
-// Coût du mois en cours (UTC), budget, et estimation de fin de mois (rythme moyen des jours écoulés).
+// Coût du mois en cours (UTC) en euros (converti depuis le dollar), budget en euros, estimation de fin de mois (rythme
+// moyen des jours écoulés), taux utilisé.
 export async function budgetState(db, s, at = new Date()) {
   const month = monthOf(at);
   const r = await db.prepare("SELECT COALESCE(SUM(value), 0) AS v FROM comm_usage WHERE metric = 'cost_microusd' AND day LIKE ?").bind(month + "-%").first();
-  const spent = r.v / 1e6, budget = settingNum(s, "comm_budget_usd"), day = new Date(at).getUTCDate();
-  return { month, spent, budget, ratio: budget > 0 ? spent / budget : spent > 0 ? Infinity : 0, estimate: (spent / day) * daysIn(month) };
+  const rate = usdToEur(s, at), spent_usd = r.v / 1e6, spent = spent_usd * rate, budget = settingNum(s, "comm_budget_eur"), day = new Date(at).getUTCDate();
+  return { month, spent, budget, ratio: budget > 0 ? spent / budget : spent > 0 ? Infinity : 0, estimate: (spent / day) * daysIn(month), spent_usd, rate };
 }
 
 // Appel autorisé ? Renvoie null, ou la raison du refus (« budget », « tokens », « suspendue », « cle »).

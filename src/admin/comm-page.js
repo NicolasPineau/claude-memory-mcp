@@ -39,7 +39,7 @@ function commClient(qrMatrix) {
     const b = j.budget, c = j.compteurs || {}, r = j.reglages;
     const pct = (v, max) => (max > 0 ? Math.min(100, Math.round((v / max) * 100)) : 0);
     const bar = (v, max) => '<div style="height:6px;border-radius:3px;background:var(--bd);margin:2px 0 8px"><div style="height:6px;border-radius:3px;width:' + pct(v, max) + '%;background:' + (v >= max ? "var(--ko)" : v >= 0.8 * max ? "#b26a00" : "var(--acc)") + '"></div></div>';
-    const usd = (x) => x.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+    const usd = (x) => x.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
     const tok = (c.tokens_in || 0) + (c.tokens_out || 0), cmin = Math.round((c.container_seconds || 0) / 60);
     const d1 = j.d1 || {}, d1l = (k, label) => (d1[k] ? " · " + label + " " + Number(d1[k].valeur).toLocaleString("fr-FR") + " / " + Number(d1[k].limite).toLocaleString("fr-FR") : "");
     return '<div class="row"><div><b>API Claude ce mois-ci : ' + usd(b.spent) + " / " + usd(b.budget) + '</b><span class="meta"> · fin de mois estimée ' + usd(b.estimate) + "</span>" + bar(b.spent, b.budget) + "</div>" +
@@ -111,9 +111,9 @@ function commClient(qrMatrix) {
       '<div class="row">' + [["comm_alerte_debut", "Alertes à partir de", "time"], ["comm_alerte_fin", "jusqu'à", "time"], ["comm_delai_reponse_h", "Réponse en attente après (h)", "number"]].map(fld).join("") + "</div>" +
       "<details><summary>Réglages avancés (fréquences, budget, plafonds, modèle)</summary>" +
       '<div class="row">' + [["comm_freq_critique", "Analyse Critique (min)", "number"], ["comm_freq_important", "Analyse Important (min)", "number"], ["comm_heure_normal", "Analyse Normal (heure de Paris)", "time"], ["comm_retention_jours", "Rétention des messages (jours)", "number"]].map(fld).join("") + '</div><div class="row">' +
-      [["comm_budget_usd", "Budget API par mois ($)", "text"], ["comm_tokens_jour", "Plafond de tokens par jour", "number"], ["comm_container_min_jour", "Plafond de minutes de container par jour", "number"]].map(fld).join("") + '</div><div class="row">' +
-      [["comm_modele", "Modèle d'analyse", "text"], ["comm_prix_entree", "Tarif entrée ($/M)", "text"], ["comm_prix_sortie", "Tarif sortie ($/M)", "text"], ["comm_prix_cache_lecture", "Lecture de cache ($/M)", "text"], ["comm_prix_cache_ecriture", "Écriture de cache ($/M)", "text"]].map(fld).join("") + "</div>" +
-      '<p class="meta">Les tarifs servent à calculer le coût affiché et à arrêter l\'analyse au budget : garde-les à jour si tu changes de modèle.</p></details>' +
+      [["comm_budget_eur", "Budget API par mois (€)", "text"], ["comm_tokens_jour", "Plafond de tokens par jour", "number"], ["comm_container_min_jour", "Plafond de minutes de container par jour", "number"]].map(fld).join("") + '</div><div class="row">' +
+      '<div><label>Modèle d\'analyse</label><select name="comm_modele">' + Object.keys(j.modeles).map((k) => '<option value="' + k + '"' + (k === r.comm_modele ? " selected" : "") + ">" + esc(j.modeles[k].label) + "</option>").join("") + "</select></div></div>" +
+      '<p class="meta">Tarifs remplis d\'après le modèle. Plafond de tokens entièrement consommé : ' + usd(j.cout_plafond.jour) + " par jour, " + usd(j.cout_plafond.mois) + " par mois.</p></details>" +
       '<div class="acts"><button class="p">Enregistrer</button></div></form></section></div>';
     function fld([k, label, type]) { return '<div><label>' + label + '</label><input name="' + k + '" type="' + type + '" value="' + esc(r[k]) + '"' + (type === "number" ? ' inputmode="numeric"' : type === "text" && k !== "comm_modele" ? ' inputmode="decimal"' : "") + "></div>"; }
     $("#crf").onsubmit = async (e) => {
