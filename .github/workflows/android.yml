@@ -1,15 +1,22 @@
 name: Appli Android
 
 # Compile l'APK de debug de l'appli compagnon et lance ses tests JVM sur chaque PR qui la touche (hors déploiement du
-# Worker). L'APK est joint à l'exécution (artefact), sans publication de version.
+# Worker). Sur main, l'APK est publié en version « android-debug », téléchargeable depuis le téléphone.
+# Signature : clé fixe tirée des secrets ANDROID_KEYSTORE_B64 et ANDROID_KEYSTORE_PASSWORD, pour que chaque nouvelle
+# version s'installe par-dessus la précédente.
 on:
   pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  push:
+    branches: [main]
     paths: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: android
@@ -21,7 +28,19 @@ jobs:
           java-version: "17"
       - name: Licences du SDK Android (préinstallé sur le runner)
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Clé de signature
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/memoire.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/memoire.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret ANDROID_KEYSTORE_B64 absent : APK signé avec une clé temporaire."
+          fi
       - name: Tests JVM et compilation
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :core:test :app:assembleDebug
@@ -30,3 +49,13 @@ jobs:
           name: memoire-compagnon-debug
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
+      - name: Publication en version « android-debug »
+        if: github.event_name != 'pull_request' && env.ANDROID_KEYSTORE_PATH != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk memoire-compagnon.apk
+          gh release delete android-debug -y --cleanup-tag || true
+          gh release create android-debug memoire-compagnon.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Appli Android compagnon" \
+            --notes "APK à installer à la main. Aucune clé dedans : la configuration se colle depuis /admin › Canaux."

@@ -11,8 +11,23 @@ android {
         applicationId = "fr.memoire.compagnon"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // Numéro de version incrémenté à chaque compilation par GitHub Actions : une mise à jour s'installe par-dessus.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+
+    // Clé de signature fixe (secrets GitHub ANDROID_KEYSTORE_B64 et ANDROID_KEYSTORE_PASSWORD) : sans elle, chaque
+    // compilation aurait sa propre clé et Android refuserait d'installer la mise à jour par-dessus l'ancienne version.
+    signingConfigs {
+        getByName("debug") {
+            val ks = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (!ks.isNullOrEmpty()) {
+                storeFile = file(ks)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "memoire"
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
