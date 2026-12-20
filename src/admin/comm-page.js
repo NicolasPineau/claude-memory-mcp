@@ -78,7 +78,7 @@ function commClient(qrMatrix) {
       return;
     }
     const j = cs.j;
-    const T = [["fiches", "Fiches"], ["alertes", "Alertes" + (j.alertes_ouvertes ? " (" + j.alertes_ouvertes + ")" : "")], ["menage", "Ménage"], ["reglages", "Réglages"], ["connexions", "Connexions"]];
+    const T = [["fiches", "Fiches"], ["alertes", "Alertes" + (j.alertes_ouvertes ? " (" + j.alertes_ouvertes + ")" : "")], ["mails", "Mails"], ["menage", "Ménage"], ["reglages", "Réglages"], ["connexions", "Connexions"]];
     const pannes = (j.pannes || []).length ? '<section class="card" style="border-color:var(--ko)"><b>À vérifier</b><ul>' + j.pannes.map((p) => "<li>" + esc(p.replace(" (/admin › Canaux)", "")) + "</li>").join("") + "</ul></section>" : "";
     $("#main").innerHTML = CSS + '<div id="cn"><div class="tabs">' + T.map((t) => '<button type="button" data-tab="' + t[0] + '"' + (t[0] === cs.tab ? ' class="on"' : "") + ">" + esc(t[1]) + "</button>").join("") + "</div>" +
       (j.reglages.comm_api_suspendue === "1" ? '<section class="card" style="border-color:var(--ko)"><b>Analyse suspendue</b> : l\'API Claude a refusé la clé (401/403). Vérifie le secret ANTHROPIC_API_KEY, puis <button type="button" id="apion">Réactiver</button></section>' : "") +
@@ -86,7 +86,35 @@ function commClient(qrMatrix) {
     $$("[data-tab]").forEach((b) => b.onclick = () => canauxPage(b.dataset.tab));
     const on = $("#apion");
     if (on) on.onclick = async () => { await api("PUT", "comm-reglages", { comm_api_suspendue: false }); toast("Analyse réactivée"); canauxPage(); };
-    ({ fiches: fichesTab, alertes: alertesTab, menage: menageTab, reglages: reglagesTab, connexions: connexionsTab })[cs.tab]();
+    ({ fiches: fichesTab, alertes: alertesTab, mails: mailsTab, menage: menageTab, reglages: reglagesTab, connexions: connexionsTab })[cs.tab]();
+  }
+
+  // ------------------------------------------------------------ Mails : recherche directe dans toute la boîte Gmail
+  async function mailsTab() {
+    const el = $("#ctab");
+    el.innerHTML = '<section class="card"><form id="mf2" class="tb"><input id="mq2" type="search" placeholder="Chercher dans Gmail : from:edf facture, after:2026/11/01…" value="' + esc(cs.mq || "") + '" style="flex:1;min-width:10em"><button class="p">Chercher</button></form>' +
+      '<p class="meta">Toute la boîte, avec la syntaxe de la barre de recherche Gmail (from:, to:, subject:, after:, before:, has:attachment…). Rien n\'est enregistré.</p><div id="mres"></div></section>';
+    $("#mf2").onsubmit = (e) => { e.preventDefault(); cs.mq = $("#mq2").value.trim(); if (cs.mq) loadMails(); };
+    if (cs.mq) loadMails(); else $("#mq2").focus();
+  }
+  async function loadMails() {
+    const el = $("#mres");
+    el.innerHTML = '<p class="meta">Recherche…</p>';
+    let j;
+    try { j = await api("GET", "comm-mails?" + new URLSearchParams({ q: cs.mq, n: "20" })); } catch (e) { el.innerHTML = '<p class="ko">' + esc(e.message || "Erreur") + "</p>"; return; }
+    el.innerHTML = (j.rows.length ? j.rows.map((m) => '<div class="msg" data-mid="' + esc(m.id) + '" style="cursor:pointer"><span class="meta">' + esc(date(m.date) + " · " + m.from) + "</span><b>" + esc(m.subject) + "</b>" +
+      (m.snippet ? '<div class="meta">' + esc(m.snippet) + "</div>" : "") + "</div>").join("") : '<p class="meta">Aucun mail.</p>') +
+      (j.estimate > j.rows.length ? '<p class="meta">Environ ' + j.estimate + " résultats : affine la recherche.</p>" : "");
+    $$("[data-mid]", el).forEach((d) => d.onclick = () => openMail(d.dataset.mid));
+  }
+  async function openMail(id) {
+    const el = $("#mres");
+    el.innerHTML = '<p class="meta">Ouverture…</p>';
+    let m;
+    try { m = await api("GET", "comm-mails/" + encodeURIComponent(id)); } catch (e) { el.innerHTML = '<p class="ko">' + esc(e.message || "Erreur") + "</p>"; return; }
+    el.innerHTML = '<div class="tb"><button type="button" id="mback">‹ Résultats</button><span class="sp"></span><a href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(m.id) + '" target="_blank" rel="noopener">Ouvrir dans Gmail</a></div>' +
+      "<h3>" + esc(m.subject) + '</h3><p class="meta">' + esc(date(m.date) + " · " + m.from) + '</p><pre style="white-space:pre-wrap;font:inherit;margin:0">' + esc(m.text || "(pas de texte)") + "</pre>";
+    $("#mback").onclick = () => loadMails();
   }
 
   // ------------------------------------------------------------ Fiches : liste

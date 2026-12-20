@@ -1,3 +1,4 @@
+import { readGmail, searchGmail } from "../comm/mailsearch.js";
 import { attachProbable, probableList, refuseProbable, resolveCandidate } from "../comm/probable.js";
 import { activeWatches, stopWatch } from "../comm/watch.js";
 import { jsonOk, now } from "../util.js";
@@ -167,6 +168,17 @@ export async function commApi(request, db, path, url, env, quota = null) {
     return jsonOk({ ok: true, traitees: ids.length });
   }
   // Réponses en attente (calcul de comm_pending_replies) ; PUT retire un message de la liste (répondu autrement).
+  // Recherche directe dans Gmail (src/comm/mailsearch.js) : liste, puis un mail ; rien n'est stocké.
+  if (res === "comm-mails" && !id && m === "GET") {
+    const r = await searchGmail(db, env, q.get("q") || "", { limit: Number(q.get("n")) || 20 });
+    if (r.error) fail(r.error === "requete vide." ? 400 : 409, r.error);
+    return jsonOk(r);
+  }
+  if (res === "comm-mails" && id && m === "GET") {
+    const r = await readGmail(db, env, id);
+    if (r.error) fail(r.error === "Mail introuvable." ? 404 : 409, r.error);
+    return jsonOk(r);
+  }
   // Suivis temporaires (src/comm/watch.js) : liste et arrêt ; l'ajout passe par l'outil comm_watch.
   if (res === "comm-suivis" && !id && m === "GET") return jsonOk({ suivis: await activeWatches(db) });
   if (res === "comm-suivis" && id && m === "DELETE") {
