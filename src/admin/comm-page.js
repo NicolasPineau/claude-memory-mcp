@@ -68,6 +68,7 @@ function commClient(qrMatrix) {
   // ------------------------------------------------------------ cadre commun : onglets, pannes
   async function canauxPage(tab) {
     if (tab) cs.tab = tab;
+    setRoute("canaux/" + cs.tab);
     state.cur = null; renderList();
     clearInterval(cs.poll);
     $("#main").innerHTML = '<section class="card"><p class="meta">Chargement des canaux…</p></section>';
@@ -90,6 +91,7 @@ function commClient(qrMatrix) {
 
   // ------------------------------------------------------------ Fiches : liste
   async function fichesTab() {
+    setRoute("canaux/fiches");
     const el = $("#ctab");
     el.innerHTML = '<section class="card"><div class="tb"><input id="fq" type="search" placeholder="Nom, numéro, adresse…" value="' + esc(cs.q) + '" style="flex:1;min-width:10em"><span class="sp"></span>' +
       seg("fcanal", [["", "Tous"]].concat(SW), cs.canal) + '</div><p class="meta">Suivi automatique : les personnes et groupes actifs dans les 30 jours sont suivis sans rien régler. ⚙ ou un appui : la fiche.</p><div id="flist"></div></section>';
@@ -127,6 +129,7 @@ function commClient(qrMatrix) {
   // ------------------------------------------------------------ Fiche : blocs dans l'ordre (suivi, priorité, consigne, projet,
   // groupe, canaux, identités, réponses attendues et derniers messages)
   async function ficheView(ref) {
+    setRoute("canaux/fiche/" + ref);
     const j = await api("GET", "comm-fiches/" + ref), f = j.fiche, el = $("#ctab");
     const person = f.type === "p", r = cs.j.reglages;
     const ids = person ? f.identities : [];
@@ -419,6 +422,7 @@ function commClient(qrMatrix) {
     }, 3000);
   }
   window.canauxPage = canauxPage;
+  window.commFiche = ficheView;
 }
 /* eslint-enable no-undef */
 
