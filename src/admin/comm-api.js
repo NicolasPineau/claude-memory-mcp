@@ -13,6 +13,7 @@ import { handleAlerts } from "../comm/notify.js";
 import { generateKey, sha256hex } from "../auth/keys.js";
 import { MODES } from "../comm/fiches.js";
 import { addFicheToGoogle, contactsState, linkWithGoogle, splitWithGoogle, syncContacts } from "../google/people.js";
+import { backfillLine } from "../comm/backfill.js";
 import { TOP, ficheDetail, listFiches, searchIdentities, updateFiche, volumesSince } from "../comm/fiche-view.js";
 import { activitySince, decidePair, deleteContacts, historyList, inactiveContacts, inactiveReadyAt, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../google/cleanup.js";
 import { flooders, unsubscribe } from "../comm/unsubscribe.js";
@@ -102,7 +103,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const tout = q.get("tout") === "1";
     const r = await listFiches(db, { q: q.get("q") || "", canal: q.get("canal") || "", limit: tout ? 2000 : TOP, offset: Math.max(0, Number(q.get("offset")) || 0) });
     if (r.error) fail(400, r.error);
-    return jsonOk({ ...r, autres: Math.max(0, r.total - r.fiches.length), since: await volumesSince(db) });
+    return jsonOk({ ...r, autres: Math.max(0, r.total - r.fiches.length), since: await volumesSince(db), rattrapage: await backfillLine(db) });
   }
   if (res === "comm-fiches" && id && m === "GET") {
     const f = await ficheDetail(db, id);

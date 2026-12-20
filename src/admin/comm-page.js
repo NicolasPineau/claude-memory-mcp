@@ -117,7 +117,8 @@ function commClient(qrMatrix) {
       (f.type === "g" ? icon("groupe", "Groupe WhatsApp") : "") + f.channels.map((c) => '<span title="' + esc(CH[c] || c) + (f.off.includes(c) ? " (coupé)" : "") + '">' + icon(c, CH[c]).replace('class="ci"', 'class="ci' + (f.off.includes(c) ? " off" : "") + '"') + "</span>").join("") +
       '<span class="vb" title="' + f.volume + ' messages ' + periode(j.since) + '"><i style="width:' + Math.round((f.volume / max) * 100) + '%"></i></span><span class="meta" style="margin-left:6px">' + f.volume + "</span></div></div>" +
       badge(f) + '<button type="button" class="ib" title="Réglages de la fiche">⚙</button></div>').join("") || '<p class="empty">Aucune fiche' + (cs.q ? " pour cette recherche" : " : elles apparaissent après la première synchro") + ".</p>") +
-      (j.autres ? '<div class="acts"><button type="button" id="fmore">Voir les ' + j.autres + " autres</button></div>" : "");
+      (j.autres ? '<div class="acts"><button type="button" id="fmore">Voir les ' + j.autres + " autres</button></div>" : "") +
+      (j.rattrapage ? '<p class="meta">' + esc(j.rattrapage) + "</p>" : "");
     $$("[data-ref]", el).forEach((r) => r.onclick = () => ficheView(r.dataset.ref));
     const more = $("#fmore");
     if (more) more.onclick = () => { cs.tout = true; loadFiches(); };

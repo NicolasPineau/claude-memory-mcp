@@ -82,7 +82,7 @@ export async function googleAccess(db, env, fetchFn = fetch) {
   return { access: t.access_token, email: sec.email, scopes: sec.scopes || GMAIL_SCOPE };
 }
 
-const header = (msg, name) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
+export const header = (msg, name) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
 
 // « Paul Martin <paul@exemple.fr> » → { name, address }.
 export function parseFrom(v) {
