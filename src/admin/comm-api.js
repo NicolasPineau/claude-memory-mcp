@@ -1,3 +1,4 @@
+import { activeWatches, stopWatch } from "../comm/watch.js";
 import { jsonOk, now } from "../util.js";
 import { SETTINGS_META, commSettings, saveCommSettings, validateCommSettings } from "../comm/settings.js";
 import { MODELS, capCost, usdToEur } from "../comm/money.js";
@@ -153,6 +154,12 @@ export async function commApi(request, db, path, url, env, quota = null) {
     return jsonOk({ ok: true, traitees: ids.length });
   }
   // Réponses en attente (calcul de comm_pending_replies) ; PUT retire un message de la liste (répondu autrement).
+  // Suivis temporaires (src/comm/watch.js) : liste et arrêt ; l'ajout passe par l'outil comm_watch.
+  if (res === "comm-suivis" && !id && m === "GET") return jsonOk({ suivis: await activeWatches(db) });
+  if (res === "comm-suivis" && id && m === "DELETE") {
+    if (!(await stopWatch(db, id))) fail(404, "Suivi introuvable ou déjà arrêté.");
+    return jsonOk({ ok: true });
+  }
   if (res === "comm-attentes" && !id && m === "GET") {
     const s = await commSettings(db);
     const attentes = (await db.prepare(pendingRepliesSql() + " LIMIT 50").bind(replyCutoff(s)).all()).results

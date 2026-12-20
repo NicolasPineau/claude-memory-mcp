@@ -17,6 +17,8 @@ export const AUTO_DAYS = 30;
 export function keepMessage(m, { s, at = new Date(), chat, counterpart = null, author = null, threadKept = false }) {
   const sw = switchOf(m.channel);
   if (!channelOn(s, sw)) return false;
+  // Suivi temporaire (domaine ou adresse) : gardé tant qu'il court.
+  if (m.watch) return true;
   const old = Date.parse(m.sent_at) < at.getTime() - AUTO_DAYS * 86400_000;
   const off = (c) => parseOff(c?.channels_off).includes(sw);
   if (chat.kind === "groupe" || chat.kind === "salon") {

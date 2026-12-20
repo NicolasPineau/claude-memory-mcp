@@ -9,6 +9,11 @@ import { MODELS, capCost, fmtEur } from "../../comm/money.js";
 import { addFicheToGoogle, linkWithGoogle, splitWithGoogle } from "../../google/people.js";
 import { decidePair, deleteContacts, historyList, inactiveContacts, inactiveReadyAt, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../../google/cleanup.js";
 import { flooders, unsubscribe } from "../../comm/unsubscribe.js";
+import { activeWatches, addWatch, stopWatch, watchLine } from "../../comm/watch.js";
+import { syncGmail } from "../../comm/gmail.js";
+import { collectWhatsApp, setAccount } from "../../comm/collect.js";
+import { containerBlocked } from "../../comm/guard.js";
+import { syncContacts } from "../../google/people.js";
 import { now } from "../../util.js";
 import { readOnlyError } from "../placement.js";
 import { DE, RO, WR, groupeArg, int, str, strList } from "../tool-helpers.js";
@@ -167,11 +172,49 @@ export const COMM_FICHES_TOOLS = {
     },
   },
 
-  comm_settings: {
-    description: "Réglages du module Canaux, sur demande : sans `regler`, la liste (clé = valeur, coût du mois en euros). `regler` : { clé: valeur }, par ex. comm_consigne_defaut (consigne par défaut), comm_canal_whatsapp / comm_canal_gmail / comm_canal_tel (true/false : suivi automatique du canal), comm_budget_eur, comm_modele, fréquences des priorités, plage des alertes.",
+  comm_watch: {
+    description: "Suivi temporaire d'un expéditeur mail, sur demande (ex. « je viens de commander sur Amazon ») : jusqu'à l'échéance, ses mails sont gardés et analysés même s'ils viennent d'un robot, avec la consigne et le projet donnés. `action` : ajouter (cible : domaine amazon.fr ou adresse ; jours, défaut 15, ou jusqu_au AAAA-MM-JJ ; consigne ; priorite, défaut important ; projet), liste, arreter (id).",
     annotations: WR,
-    inputSchema: { type: "object", properties: { regler: { type: "object", description: "Réglages à changer { clé: valeur }" } } },
+    inputSchema: { type: "object", required: ["action"], properties: {
+      action: str("ajouter, liste ou arreter"), cible: str("Domaine (amazon.fr) ou adresse mail"), jours: int("Durée en jours (défaut 15, max 90)"),
+      jusqu_au: str("Échéance AAAA-MM-JJ"), consigne: str("Ce qu'il faut signaler (ex. annulation, échec de paiement, retard)"),
+      priorite: str("critique, important ou normal"), projet: str("Projet Memory (nom)"), id: int("Suivi à arrêter"),
+    } },
     async run(db, a, { acl }) {
+      if (a.action === "liste") {
+        const l = await activeWatches(db);
+        return l.length ? l.map(watchLine).join("\n") : "Aucun suivi temporaire.";
+      }
+      if (!isOwner(acl)) return OWNER_ONLY;
+      if (a.action === "arreter") return (await stopWatch(db, a.id)) ? "ok" : "Erreur : suivi introuvable ou déjà arrêté.";
+      if (a.action !== "ajouter") return "Erreur : action ajouter, liste ou arreter.";
+      let projet_id = null;
+      if (a.projet) {
+        const p = await findProject(db, a.projet);
+        if (!p || !acl.canRead(p.group_id)) return `Erreur : projet « ${a.projet} » introuvable.`;
+        if (!acl.canWrite(p.group_id)) return readOnlyError(acl, p.group_id);
+        projet_id = p.id;
+      }
+      const r = await addWatch(db, { cible: a.cible, consigne: a.consigne || "", priorite: a.priorite || "important", projet_id, jours: a.jours, jusqu_au: a.jusqu_au });
+      return r.error ? "Erreur : " + r.error : `ok #${r.id} ${r.target} jusqu'au ${r.until}${r.updated ? " (suivi existant prolongé)" : ""}`;
+    },
+  },
+  comm_settings: {
+    description: "Réglages du module Canaux, sur demande : sans `regler`, la liste (clé = valeur, coût du mois en euros). `synchroniser` : whatsapp, gmail ou contacts (synchro immédiate). `regler` : { clé: valeur }, par ex. comm_consigne_defaut (consigne par défaut), comm_canal_whatsapp / comm_canal_gmail / comm_canal_tel (true/false : suivi automatique du canal), comm_budget_eur, comm_modele, fréquences des priorités, plage des alertes.",
+    annotations: WR,
+    inputSchema: { type: "object", properties: { regler: { type: "object", description: "Réglages à changer { clé: valeur }" }, synchroniser: str("whatsapp, gmail ou contacts") } },
+    async run(db, a, { acl, env }) {
+      if (a.synchroniser) {
+        if (!isOwner(acl)) return OWNER_ONLY;
+        const k = String(a.synchroniser).trim().toLowerCase();
+        let r;
+        if (k === "contacts") r = await syncContacts(db, env, { force: true });
+        else if (k === "gmail") { await setAccount(db, "gmail", { retry_after: null }); r = await syncGmail(db, env); }
+        else if (k === "whatsapp") r = (await containerBlocked(db)) ? { status: "erreur", error: "plafond de minutes de container atteint aujourd'hui" } : await collectWhatsApp(db, env);
+        else return "Erreur : synchroniser whatsapp, gmail ou contacts.";
+        if (!["ok", "resynchro"].includes(r.status)) return `Erreur : synchro impossible (${r.error || r.reason || r.status}).`;
+        return k === "contacts" ? `ok ${r.contacts ?? 0} contact(s) lu(s)` : `ok ${r.accepted ?? 0} message(s) gardé(s)`;
+      }
       if (a.regler && Object.keys(a.regler).length) {
         if (!isOwner(acl)) return OWNER_ONLY;
         const v = validateCommSettings(a.regler);

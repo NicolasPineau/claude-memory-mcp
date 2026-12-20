@@ -29,7 +29,7 @@ describe("migration v9 → v10", () => {
       await ensureSchema(env.DB);
       if (i === 0) await env.DB.prepare("UPDATE schema_meta SET value = '9' WHERE key = 'version'").run();
     }
-    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("14");
+    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("15");
     expect((await q("SELECT channel, status FROM comm_accounts ORDER BY channel")).map((r) => r.channel)).toEqual(["call", "gmail", "notification", "sms", "whatsapp"]);
   });
 });

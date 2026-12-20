@@ -183,11 +183,18 @@ function commClient(qrMatrix) {
   function alertesTab() {
     const r = cs.j.reglages;
     $("#ctab").innerHTML = '<section class="card"><div class="tb"><h3>Alertes</h3><span class="sp"></span><select id="astat"><option value="ouvertes">Ouvertes</option><option value="traitees">Traitées</option><option value="toutes">Toutes</option></select><button type="button" id="aall">Tout traiter</button></div><div id="alist"></div></section>' +
-      '<section class="card"><h3>Réponses en attente</h3><p class="meta">Messages qui attendent ta réponse depuis plus de ' + esc(r.comm_delai_reponse_h) + " h. « Répondu » les retire (utile quand tu as répondu par un autre moyen : SMS, appel).</p><div id=\"rlist\"></div></section>";
+      '<section class="card"><h3>Réponses en attente</h3><p class="meta">Messages qui attendent ta réponse depuis plus de ' + esc(r.comm_delai_reponse_h) + " h. « Répondu » les retire (utile quand tu as répondu par un autre moyen : SMS, appel).</p><div id=\"rlist\"></div></section>" +
+      '<section class="card"><h3>Suivis temporaires</h3><p class="meta">Expéditeurs suivis jusqu\'à une date (ex. une commande en cours) : leurs mails sont gardés et analysés, même envoyés par un robot. On les ajoute depuis Claude (outil comm_watch).</p><div id="wlist"></div></section>';
     $("#astat").value = cs.alertes;
     $("#astat").onchange = () => { cs.alertes = $("#astat").value; loadAlertes(); };
     $("#aall").onclick = async () => { if (!confirm("Marquer toutes les alertes ouvertes comme traitées ?")) return; const x = await api("PUT", "comm-alertes", { toutes: true }); toast(x.traitees + " alerte(s) traitée(s)"); loadAlertes(); loadReplies(); };
-    loadAlertes(); loadReplies();
+    loadAlertes(); loadReplies(); loadWatches();
+  }
+  async function loadWatches() {
+    const j = await api("GET", "comm-suivis"), el = $("#wlist");
+    if (!el) return;
+    el.innerHTML = j.suivis.map((w) => '<div class="idr"><span><b>' + esc(w.target) + '</b> <span class="meta">jusqu\'au ' + esc(w.until) + " · " + esc(w.priority) + (w.instruction ? " · " + esc(w.instruction) : "") + '</span></span><button type="button" data-wstop="' + w.id + '">Arrêter</button></div>').join("") || '<p class="meta">Aucun.</p>';
+    $$("[data-wstop]", el).forEach((b) => b.onclick = () => busy(b, async () => { await api("DELETE", "comm-suivis/" + b.dataset.wstop); toast("Suivi arrêté"); loadWatches(); }));
   }
   async function loadAlertes() {
     const j = await api("GET", "comm-alertes?statut=" + cs.alertes), el = $("#alist");
