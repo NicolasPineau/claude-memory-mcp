@@ -50,7 +50,7 @@ export function parseBatch(text, contentType) {
   return out.sort((x, y) => x.id - y.id);
 }
 
-async function batchGet(fetchFn, access, ids) {
+export async function batchGet(fetchFn, access, ids) {
   const boundary = "memory_batch";
   const body = ids.map((id, i) => `--${boundary}\r\nContent-Type: application/http\r\nContent-ID: <${i}>\r\n\r\nGET /gmail/v1/users/me/messages/${encodeURIComponent(id)}?${FIELDS}\r\n\r\n`).join("") + `--${boundary}--`;
   const res = await fetchFn(BATCH_URL, { method: "POST", headers: { Authorization: `Bearer ${access}`, "Content-Type": `multipart/mixed; boundary=${boundary}` }, body });
