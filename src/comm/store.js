@@ -192,7 +192,8 @@ export const isRobot = (m) => m.channel === "gmail" && m.categorie === "autre";
 
 // Stocke un lot de messages normalisés (déjà validés). `chats` : conversations vues sans message (découverte).
 // Renvoie { accepted (nouveaux messages gardés), duplicates (déjà en base), ignored (écartés par le suivi), last }.
-export async function ingest(db, messages, { chats = [], at = new Date() } = {}) {
+// `volumeOnly` (rattrapage) : rien n'est gardé, tout compte dans les volumes (l'appelant écarte ce qui est déjà compté).
+export async function ingest(db, messages, { chats = [], at = new Date(), volumeOnly = false } = {}) {
   const s = await commSettings(db);
   const groupOf = await defaultGroups(db);
   const allChats = [...chats.map((c) => ({ ...c, last: c.last_message_at || null })), ...messages.map((m) => ({ channel: m.channel, ...m.chat, last: m.sent_at }))];
@@ -237,7 +238,7 @@ export async function ingest(db, messages, { chats = [], at = new Date() } = {})
     const chat = chatRows.get(m.channel + SEP + m.chat.source_id);
     const author = m.from_me ? null : ids.get(idChannel(m.channel) + SEP + m.author.address) || null;
     const counterpart = chat.kind === "prive" ? ids.get(idChannel(m.channel) + SEP + chat.source_id) || null : null;
-    const keep = keepMessage(m, { s, at, chat, author, counterpart, threadKept: withMessages.has(chat.id) });
+    const keep = !volumeOnly && keepMessage(m, { s, at, chat, author, counterpart, threadKept: withMessages.has(chat.id) });
     if (keep) withMessages.add(chat.id);
     decided.set(m, { keep, chat, author, counterpart });
   }
@@ -257,7 +258,7 @@ export async function ingest(db, messages, { chats = [], at = new Date() } = {})
     // pour la fiche du groupe, celui d'une conversation privée pour la fiche de la personne.
     const person = d.author || d.counterpart;
     if (person && (!lastSeen.get(person.id) || m.sent_at > lastSeen.get(person.id))) lastSeen.set(person.id, m.sent_at);
-    if (m.sent_at <= (seenUntil.get(m.channel + SEP + m.chat.source_id) || "")) continue;
+    if (!volumeOnly && m.sent_at <= (seenUntil.get(m.channel + SEP + m.chat.source_id) || "")) continue;
     if (d.chat.kind === "groupe" || d.chat.kind === "salon") bump("chat", d.chat.id, m.channel, m.sent_at);
     else if (person) bump("contact", person.id, m.channel, m.sent_at);
   }
