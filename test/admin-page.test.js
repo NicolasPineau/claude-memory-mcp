@@ -37,6 +37,14 @@ describe("page /admin", () => {
     expect(h).toContain("data-theme=dark");
   });
 
+  it("routeur : chaque écran inscrit sa route, Précédent la rejoue, script valide", () => {
+    const h = adminPage("test@exemple.fr");
+    for (const t of ['addEventListener("popstate",route)', 'setRoute("taches")', 'setRoute("accueil")', '"projet/"', 'setRoute("canaux/" + cs.tab)', 'setRoute("canaux/fiche/" + ref)', "window.commFiche = ficheView"]) expect(h).toContain(t);
+    const scripts = [...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const js of scripts) expect(() => new Function(js)).not.toThrow();
+  });
+
   it("page Canaux : mise en route, pannes, réponses en attente, configuration à copier pour l'appli", () => {
     const h = adminPage("test@exemple.fr");
     for (const t of ["Mise en route", "comm-attentes", "Tout traiter", "Copier la configuration", "Chargement des canaux", "Europe/Paris"]) expect(h).toContain(t);

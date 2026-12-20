@@ -407,7 +407,7 @@ return '<div class="item" data-fid="'+esc(f.id)+'"><div class="file"><span class
 
 const openProjet=(pid)=>openView("p:"+pid,"projets/"+pid);
 const openOrphans=(gid)=>openView("o:"+gid,"projets/0?groupe="+gid);
-async function openView(key,path){state.cur=key;renderList();const j=await api("GET",path);const p=j.projet,gid=j.groupe_id,reload=()=>openView(key,path);
+async function openView(key,path){setRoute(key.startsWith("p:")?"projet/"+key.slice(2):"sans-projet/"+key.slice(2));state.cur=key;renderList();const j=await api("GET",path);const p=j.projet,gid=j.groupe_id,reload=()=>openView(key,path);
 const kids=p?state.projets.filter((c)=>c.parent_id===p.id):[],nm=j.souvenirs.length,nfi=j.fichiers.length;
 let h='<section class="card hero">';
 const acts='<span class="sp"></span><button type="button" class="p" data-open="mf">+ Souvenir</button><button type="button" data-open="ff">+ Fichier</button>';
@@ -466,7 +466,7 @@ $('[data-a="fdel"]',el).onclick=async()=>{if(!confirm("Supprimer définitivement
 $$("#main .tag").forEach((t)=>t.onclick=()=>search("",t.dataset.tag))}
 
 const hl=(s)=>esc(s).replace(/\\u0001/g,"<mark>").replace(/\\u0002/g,"</mark>");
-async function search(q,tag){state.cur=null;state.view=null;state.projTags=[];renderList();const qs=new URLSearchParams();if(q)qs.set("q",q);if(tag)qs.set("tag",tag);
+async function search(q,tag){setRoute(tag?"tag/"+encodeURIComponent(tag):"recherche/"+encodeURIComponent(q||""));state.cur=null;state.view=null;state.projTags=[];renderList();const qs=new URLSearchParams();if(q)qs.set("q",q);if(tag)qs.set("tag",tag);
 const j=await api("GET","recherche?"+qs);
 let h='<section class="card"><h2>Recherche : '+esc(q||"")+(tag?' <span class="tag">'+esc(tag)+"</span>":"")+"</h2>";
 if(j.projets.length)h+="<h3>Projets ("+j.projets.length+")</h3>"+j.projets.map((p)=>'<div class="item"><a href="#" data-p="'+p.id+'" class="t">'+esc(p.name)+'</a> <span class="meta">'+esc(p.status)+" · "+esc(gpath(p.group_id))+"</span>"+(p.description?'<div class="meta">'+esc(p.description.slice(0,200))+"</div>":"")+"</div>").join("");
@@ -481,7 +481,7 @@ function kind(f){const m=f.mime||"",n=(f.filename||"").toLowerCase();if(m.starts
 if(/word|excel|powerpoint|opendocument|officedocument|msword|rtf/.test(m)||/\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf)$/.test(n))return"doc";
 if(m.startsWith("text/")||/json|xml|javascript/.test(m))return"texte";if(m.startsWith("audio/")||m.startsWith("video/"))return"media";return"autre"}
 let fstate={tri:"taille",ordre:"desc",q:"",groupe:"",projet:"",type:"",sel:new Set()};
-async function fichiersPage(){state.cur=null;renderList();const j=await api("GET","fichiers");const all=j.fichiers;fstate.sel=new Set([...fstate.sel].filter((id)=>all.some((f)=>f.id===id)));
+async function fichiersPage(){setRoute("fichiers");state.cur=null;renderList();const j=await api("GET","fichiers");const all=j.fichiers;fstate.sel=new Set([...fstate.sel].filter((id)=>all.some((f)=>f.id===id)));
 const sub=(gid)=>{const out=new Set([gid]);let grew=true;while(grew){grew=false;for(const g of state.groupes)if(out.has(g.parent_id)&&!out.has(g.id)){out.add(g.id);grew=true}}return out};
 const total=all.reduce((n,f)=>n+f.size,0),inD1=all.filter((f)=>f.storage!=="r2");
 $("#main").innerHTML='<section class="card"><h2>Fichiers</h2><p class="meta">'+all.length+" fichier(s), "+fmt(total)+" au total"+(inD1.length?" · <b>"+inD1.length+" encore dans D1</b> ("+fmt(inD1.reduce((n,f)=>n+f.size,0))+") : lance le workflow « Migrer les fichiers vers R2 »":" · tous dans R2")+"</p>"+
@@ -508,7 +508,7 @@ if(!confirm("Supprimer définitivement "+ids.length+" fichier(s) ("+fmt(size)+")
 render()}
 
 // --- groupes
-function groupesPage(){state.cur=null;renderList();const G=state.groupes;
+function groupesPage(){setRoute("groupes");state.cur=null;renderList();const G=state.groupes;
 const parents=(self)=>'<option value="">— racine —</option>'+G.filter((g)=>g.niveau<state.maxDepth&&(!self||!(g.chemin===self.chemin||g.chemin.startsWith(self.chemin+" › ")))).map((g)=>'<option value="'+g.id+'"'+(self&&self.parent_id===g.id?" selected":"")+">"+esc(g.chemin)+"</option>").join("");
 let h='<section class="card"><h2>Groupes</h2><p class="meta">Arbre de '+state.maxDepth+' niveaux maximum. Chaque projet appartient à un groupe ; les clés d\\'accès donnent des droits par groupe, hérités par les sous-groupes.</p>'+
 G.map((g)=>'<div class="item" data-gid="'+g.id+'" style="margin-left:'+(g.niveau-1)*20+'px"><div class="t">'+esc(g.nom)+' <span class="meta">'+esc(g.chemin)+'</span></div><div class="meta">'+g.n_projets+" projet(s) · "+g.n_souvenirs+" souvenir(s) · "+g.n_fichiers+" fichier(s)"+(g.n_enfants?" · "+g.n_enfants+" sous-groupe(s)":"")+"</div>"+(g.description?'<div class="meta">'+esc(g.description)+"</div>":"")+
@@ -529,7 +529,7 @@ state.groupes.map((g)=>'<tr><td style="padding:4px 0 4px '+(g.niveau-1)*16+'px">
 function bindRules(root){const upd=()=>{const r=readRules(root),e=effective(r);$$("[data-eff]",root).forEach((td)=>td.textContent=RIGHTS[e[td.dataset.eff]])};$$("[data-rule]",root).forEach((s)=>s.onchange=upd);upd()}
 const readRules=(root)=>Object.fromEntries($$("[data-rule]",root).filter((s)=>s.value).map((s)=>[s.dataset.rule,s.value]));
 function keyForm(k){k=k||{regles:{}};return '<label>Nom (ex. « Claude perso »)</label><input name="nom" value="'+esc(k.name||"")+'" required><label>Groupe par défaut (souvenirs sans projet ; doit être en lecture-écriture)</label><select name="defaut">'+groupOpts(k.default_group_id)+'</select><label style="display:flex;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" name="rappels" style="width:auto"'+(k.show_reminders===0?"":" checked")+'> Affiche les rappels de tâches en début de conversation</label><label style="display:flex;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" name="creer_groupes" style="width:auto"'+(k.can_create_groups===1?" checked":"")+'> Peut créer des groupes et sous-groupes (sous-groupes seulement dans ses groupes en lecture-écriture)</label><label>Droits</label>'+rulesEditor(k.regles)}
-async function clesPage(created){state.cur=null;renderList();const j=await api("GET","cles");
+async function clesPage(created){setRoute("cles");state.cur=null;renderList();const j=await api("GET","cles");
 let h=created?'<section class="card" style="border-color:var(--acc)"><h2>Clé créée</h2><p>Copie cette URL dans le connecteur du compte Claude concerné. <b>Elle ne sera plus jamais affichée.</b></p><input readonly value="'+esc(created.url)+'" onclick="this.select()"></section>':"";
 h+='<section class="card"><h2>Clés d\\'accès</h2><p class="meta">Une clé par compte Claude. L\\'URL du connecteur est <code>'+esc(location.origin)+'/&lt;clé&gt;/mcp</code>. Clé maîtresse (MEMORY_SECRET, accès à tout) : <b>'+(j.cle_maitresse_active?"active":"désactivée")+"</b>"+(j.cle_maitresse_active?" — mets MASTER_KEY_ENABLED à « false » une fois tes comptes passés sur leurs propres clés.":"")+"</p>"+
 (j.cles.map((k)=>{const e=effective(k.regles),vis=state.groupes.filter((g)=>e[g.id]!=="none").map((g)=>esc(g.chemin)+(e[g.id]==="ro"?" (lecture)":""));
@@ -555,7 +555,7 @@ return '<form class="item" data-kind="'+kind+'" data-id="'+(x.id||"")+'"><div cl
 '<div class="acts"><button class="p">'+(x.id?"Enregistrer":"Ajouter")+"</button>"+(x.id?'<button type="button" class="d" data-a="del">Supprimer</button><span class="meta">'+x.n_taches+" tâche(s)</span>":"")+"</div></form>"}
 const confData=(f)=>{const o={nom:f.nom.value,position:Number(f.position.value),par_defaut:f.par_defaut.checked};
 if(f.dataset.kind==="niveaux")Object.assign(o,{marqueur:f.marqueur.value,horizon_jours:Number(f.horizon_jours.value),alerte:f.alerte.value,plage_debut:f.plage_debut.value,plage_fin:f.plage_fin.value,relance_minutes:Number(f.relance_minutes.value)});else o.synchro=f.synchro.value;return o};
-async function tachesPage(){state.cur=null;renderList();const j=await api("GET","taches-config");
+async function tachesPage(){setRoute("taches");state.cur=null;renderList();const j=await api("GET","taches-config");
 const sec=(kind,title,list,help)=>'<section class="card"><h2>'+title+'</h2><p class="meta">'+help+"</p>"+list.map((x)=>confRow(kind,x,j)).join("")+"<h3>Ajouter</h3>"+confRow(kind,null,j)+"</section>";
 $("#main").innerHTML=sec("niveaux","Niveaux de criticité",j.niveaux,"Ordre 1 = le plus critique. « Visible » : combien de jours avant l'échéance la tâche apparaît dans les rappels de début de conversation. Alerte : notification ou alarme ntfy, envoyée seulement dans la plage horaire (sinon au début de la suivante), puis relancée toutes les N minutes tant qu'elle n'est ni « Vu » ni faite (0 = jamais).")+
 sec("types-taches","Types de tâche",j.types,"Le type décide de la synchronisation (Google Agenda pour les rendez-vous).")+
@@ -607,7 +607,7 @@ return '<section class="card"><div class="tb"><h3>Consommation</h3><span class="
 c.metriques.map((r)=>{const acct=r.base==="memory";return '<div class="meter"><div class="l"><span>'+esc(r.label)+'</span><span class="meta">'+(r.period?PER[r.period]:"")+'</span><span class="v">'+nf(r.value)+esc(r.unit)+' <span class="meta">/ '+nf(r.limit)+esc(r.unit)+" · "+Math.round(r.ratio*100)+" %</span></span></div>"+
 '<div class="bar'+cls(r)+'"><i style="width:'+pct(r.ratio)+'"></i></div>'+(acct?'<div class="bar acct" title="Compte entier : '+nf(r.compte)+esc(r.unit)+'"><i style="width:'+pct(r.ratio_compte)+'"></i></div><div class="meta" style="margin-top:3px">compte : '+nf(r.compte)+esc(r.unit)+"</div>":"")+"</div>"}).join("")+
 '<h3>Sauvegardes</h3>'+(c.sauvegardes===null?'<p class="meta">'+(c.bloque.length?"Consultation suspendue : quota atteint.":"Bucket R2 non lié (binding BACKUPS).")+"</p>":c.sauvegardes.length?'<div class="fgrid">'+c.sauvegardes.map((x)=>'<div class="item"><div class="file"><span class="ext" style="--h:150">sql</span><div><a class="fn" href="/admin/sauvegardes/'+encodeURIComponent(x.nom)+'">'+esc(x.nom.slice(x.nom.indexOf("/")+1))+'</a><div class="meta">'+fmt(x.taille)+" · "+esc(ago(x.date))+"</div></div></div></div>").join("")+"</div>":'<p class="empty">Aucune sauvegarde pour l\\'instant.</p>')+"</section>"}
-async function home(){state.cur=null;renderList();const [t,c]=await Promise.all([api("GET","tags"),api("GET","conso")]);banner(c);
+async function home(){setRoute("accueil");state.cur=null;renderList();const [t,c]=await Promise.all([api("GET","tags"),api("GET","conso")]);banner(c);
 const act=state.projets.filter((p)=>p.status!=="archive"),sum=(k)=>state.projets.reduce((n,p)=>n+(p[k]||0),0)+state.sans.reduce((n,o)=>n+(o[k]||0),0);
 const hr=new Date().getHours(),hello=hr<5?"Bonne nuit":hr<18?"Bonjour":"Bonsoir";
 const recent=[...act].sort((a,b)=>String(b.updated_at||"").localeCompare(String(a.updated_at||""))).slice(0,6);
@@ -620,7 +620,7 @@ $$("#main .pcard").forEach((x)=>{x.onclick=()=>openProjet(Number(x.dataset.p));x
 $$("#main .tag").forEach((x)=>x.onclick=()=>search("",x.dataset.tag))}
 
 // --- types de souvenir
-async function typesPage(){state.cur=null;renderList();const j=await api("GET","types-souvenirs");state.types=j.types;
+async function typesPage(){setRoute("types");state.cur=null;renderList();const j=await api("GET","types-souvenirs");state.types=j.types;
 const row=(t)=>'<div class="item" data-kind="'+esc(t.name)+'"><div class="t">'+esc(t.name)+(t.fixe?' <span class="meta">(lié aux tâches)</span>':"")+'</div><div class="meta">'+t.n_souvenirs+" souvenir(s) · ordre "+t.position+(t.description?" · "+esc(t.description):"")+'</div><div class="acts"><button data-a="kedit">Modifier</button>'+(t.fixe?"":'<button data-a="kdel" class="d">Supprimer</button>')+"</div></div>";
 $("#main").innerHTML='<section class="card"><h2>Types de souvenir</h2><p class="meta">Claude voit la liste et les descriptions dans ses outils (à jour à la prochaine connexion du connecteur). Nom court sans espace ; renommer un type renomme ses souvenirs.</p>'+j.types.map(row).join("")+
 '</section><section class="card"><h3 style="margin-top:0">Nouveau type</h3><form id="kf"><div class="row"><div><label>Nom (ex. « recette »)</label><input name="nom" required maxlength="30"></div><div style="max-width:120px"><label>Ordre</label><input name="position" type="number" min="0" max="999" placeholder="auto"></div></div><label>Description (aide Claude à choisir)</label><input name="description" placeholder="Facultatif"><div class="acts"><button class="p">Créer</button></div></form></section>';
@@ -707,7 +707,7 @@ if(e.key==="/"){e.preventDefault();$("#sq").focus()}else if(e.key==="n"&&$("#pmf
 // --- galaxie 3D : groupes = soleils, projets = planètes, sous-projets = lunes (3d-force-graph, chargé à la demande)
 let GX=null;
 function loadGalaxie(){return window.Galaxie?Promise.resolve():new Promise((ok,ko)=>{const sc=document.createElement("script");sc.src="/admin/vendor/galaxie.js";sc.onload=ok;sc.onerror=()=>ko(new Error("Bibliothèque 3D introuvable"));document.head.appendChild(sc)})}
-async function galaxiePage(){if(GX)GX._destructor();state.cur=null;renderList();const m=$("#main");m.classList.add("full");
+async function galaxiePage(){setRoute("galaxie");if(GX)GX._destructor();state.cur=null;renderList();const m=$("#main");m.classList.add("full");
 m.innerHTML='<div id="gx"></div><div class="gxui gxload">Chargement de la galaxie…</div>';
 try{await loadGalaxie()}catch(e){m.innerHTML='<div class="gxui gxload">'+esc(e.message)+"</div>";return}
 if(!$("#gx"))return; // l'utilisateur est parti entre-temps
@@ -780,6 +780,22 @@ addEventListener("keydown",kd);addEventListener("keyup",ku);addEventListener("bl
 GX=G;GX._destructor=()=>{removeEventListener("keydown",kd);removeEventListener("keyup",ku);removeEventListener("blur",blur);cancelAnimationFrame(raf);ro.disconnect();try{G._destructor()}catch(_){}GX=null};
 setTimeout(()=>{if(GX===G)G.zoomToFit(1500,80)},2200)}
 
+// --- routeur : chaque écran inscrit sa route dans l'ancre de l'URL (#taches, #projet/12, #canaux/fiche/p3…), ce qui
+// fait marcher les boutons Précédent / Suivant du navigateur et les liens directs. Pendant un routage, la route est
+// remplacée (pas d'entrée d'historique en plus).
+let routing=false;
+function setRoute(h){if(decodeURIComponent(location.hash.slice(1))===decodeURIComponent(h))return;history[routing?"replaceState":"pushState"](null,"","#"+h)}
+const ROUTE_VIEWS={accueil:"home",taches:"taches",galaxie:"galaxie",fichiers:"fichiers",groupes:"groupes",types:"types",cles:"cles"};
+async function route(){const [a,b,c]=location.hash.slice(1).split("/");routing=true;document.body.classList.remove("nav");
+try{if(a==="projet"&&b){state.view=null;await openProjet(Number(b))}
+else if(a==="sans-projet"&&b){state.view=null;await openOrphans(Number(b))}
+else if(a==="recherche"&&b)await search(decodeURIComponent(b));
+else if(a==="tag"&&b)await search("",decodeURIComponent(b));
+else if(a==="canaux"&&window.canauxPage){state.view="canaux";if(b==="fiche"&&c){await window.canauxPage("fiches");await window.commFiche(c)}else await window.canauxPage(b||undefined)}
+else{const v=ROUTE_VIEWS[a]||"home",btn=$('#sb [data-v="'+v+'"]');if(btn)btn.click();else{state.view="home";await home()}}}
+catch(_){}finally{routing=false}}
+addEventListener("popstate",route);
+
 // --- navigation de la barre latérale : bouton actif, menu mobile
 function markNav(){const v=state.cur?null:state.view;$$("#sb [data-v]").forEach((b)=>b.classList.toggle("on",b.dataset.v===v))}
 const go=(v,fn)=>()=>{state.view=v;document.body.classList.remove("nav");fn()};
@@ -793,7 +809,7 @@ $("#home").onclick=go("home",home);$("#nhome").onclick=go("home",home);$("#nfich
 $("#newp").onclick=()=>{state.cur=null;renderList();$("#main").innerHTML='<section class="card"><h2>Nouveau projet</h2><form id="np"><label>Nom</label><input name="nom" required><div class="row"><div><label>Groupe</label><select name="groupe_id" required>'+groupOpts(null,"— choisir —")+'</select></div><div><label>Projet parent</label><select name="parent_id">'+parentOpts(null,null)+'</select></div><div><label>Statut</label><select name="statut">'+opts(STATUTS,"actif")+'</select></div></div><label>Description</label><textarea name="description" class="big"></textarea><div class="acts"><button class="p">Créer</button></div></form></section>';
 $("#np").onsubmit=async(e)=>{e.preventDefault();const f=e.target;const r=await api("POST","projets",{nom:f.nom.value,groupe_id:Number(f.groupe_id.value),parent_id:f.parent_id.value?Number(f.parent_id.value):null,statut:f.statut.value,description:f.description.value});toast("Projet créé");await loadProjets();openProjet(r.id)}};
 const gq=new URLSearchParams(location.search).get("google"),gmq=new URLSearchParams(location.search).get("gmail"),vq=new URLSearchParams(location.search).get("vue");
-loadProjets().then(()=>{if(gmq!==null){history.replaceState(null,"","/admin");toast(gmq==="ok"?"Gmail connecté : la découverte des expéditeurs se fait au prochain passage.":gmq,gmq!=="ok");state.view="canaux";canauxPage()}else if(vq==="canaux"){history.replaceState(null,"","/admin");state.view="canaux";canauxPage()}else if(gq!==null){history.replaceState(null,"","/admin");toast(gq==="ok"?"Google connecté : choisis l'agenda dédié.":gq,gq!=="ok");tachesPage()}else home()}).catch(()=>{});
+loadProjets().then(()=>{if(gmq!==null){history.replaceState(null,"","/admin");toast(gmq==="ok"?"Gmail connecté : la découverte des expéditeurs se fait au prochain passage.":gmq,gmq!=="ok");state.view="canaux";canauxPage()}else if(vq==="canaux"){history.replaceState(null,"","/admin");state.view="canaux";canauxPage()}else if(gq!==null){history.replaceState(null,"","/admin");toast(gq==="ok"?"Google connecté : choisis l'agenda dédié.":gq,gq!=="ok");tachesPage()}else if(location.hash.length>1)route();else{routing=true;home().finally(()=>{routing=false})}}).catch(()=>{});
 ${COMM_SCRIPT}
 </script></body></html>`;
 }
