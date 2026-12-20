@@ -1,3 +1,4 @@
+import { attachProbable, probableLine, refuseProbable, resolveCandidate } from "../../comm/probable.js";
 import { findProject } from "../../db/memories.js";
 import { SWITCH_LABEL } from "../../comm/fiches.js";
 import { e164, identityKey } from "../../comm/identity.js";
@@ -63,6 +64,7 @@ function ficheText(f) {
   if (f.type === "p") {
     out.push(`Google : ${f.google ? f.google.name || "(sans nom)" : "absent du carnet"}${f.memory_name ? " · nom donné : " + f.memory_name : ""}`);
     out.push(`Identités : ${f.identities.map((i) => `${i.channel === "tel" ? "tel" : i.channel} ${i.key || i.address}${i.in_google ? " (Google)" : ""}`).join(" ; ")}`);
+    if (f.probables?.length) out.push(`Contact probable : ${f.probables.map(probableLine).join(" ; ")} (comm_follow rattacher, ou pas_lui)`);
   }
   if (f.replies.length) out.push("Réponses attendues :", ...f.replies.map((m) => `#${m.id} « ${m.text.slice(0, 120)} »`));
   if (f.recent.length) out.push("Derniers messages :", ...f.recent.slice(0, 5).map((m) => `#${m.id} ${m.author} : « ${m.text.slice(0, 120)} »`));
@@ -91,13 +93,14 @@ export const COMM_FICHES_TOOLS = {
   },
 
   comm_follow: {
-    description: "Règle une fiche, seulement sur demande de l'utilisateur : `suivi` auto (modéré, par défaut) / toujours / jamais, `priorite` critique / important / normal, `consigne` (s'ajoute à la consigne par défaut), `projet` (nom, ou « auto » : l'IA choisit), `groupe`, `canaux_coupes`, `nom` (nom donné dans Memory). `lier` : numéro ou adresse d'une autre fiche à rattacher (ajouté au contact Google) ; `separer` : numéro ou adresse à détacher (retiré du contact Google) ; `ajouter_google` : crée le contact dans le carnet Google. Un numéro ou une adresse inconnus créent la fiche.",
+    description: "Règle une fiche, seulement sur demande de l'utilisateur : `suivi` auto (modéré, par défaut) / toujours / jamais, `priorite` critique / important / normal, `consigne` (s'ajoute à la consigne par défaut), `projet` (nom, ou « auto » : l'IA choisit), `groupe`, `canaux_coupes`, `nom` (nom donné dans Memory). `lier` : numéro ou adresse d'une autre fiche à rattacher (ajouté au contact Google) ; `rattacher` : contact Google ou fiche (nom, people/…, p12) auquel rattacher cette fiche (ses numéros et adresses sont ajoutés au contact Google) ; `pas_lui` : contact probable à ne plus proposer ; `separer` : numéro ou adresse à détacher (retiré du contact Google) ; `ajouter_google` : crée le contact dans le carnet Google. Un numéro ou une adresse inconnus créent la fiche.",
     annotations: WR,
     inputSchema: { type: "object", required: ["fiche"], properties: {
       fiche: ficheArg, suivi: str("auto, toujours ou jamais"), priorite: str("critique, important ou normal"), consigne: str("Consigne en langage naturel (vide : aucune)"),
       projet: str("Projet Memory (nom) ou « auto »"), groupe: groupeArg(), canaux_coupes: strList("Canaux coupés pour cette fiche : whatsapp, gmail, tel ([] : aucun)"),
       nom: str("Nom donné dans Memory (vide : nom du carnet Google)"), lier: str("Numéro ou adresse à rattacher à la fiche"), separer: str("Numéro ou adresse à détacher dans une nouvelle fiche"),
       ajouter_google: { type: "boolean", description: "Ajouter la fiche au carnet Google" },
+      rattacher: str("Contact Google ou fiche (nom, people/…, p12) auquel rattacher cette fiche"), pas_lui: str("Contact probable à ne plus proposer (people/… ou p12)"),
     } },
     async run(db, a, { acl, env }) {
       let r = await resolveFiche(db, acl, a.fiche);
@@ -168,7 +171,31 @@ export const COMM_FICHES_TOOLS = {
         try { const g = await addFicheToGoogle(db, env, f.id); notes.push(g.existing ? "déjà dans Google" : "ajouté à Google"); }
         catch (e) { return "Erreur : " + e.message; }
       }
-      return `ok ${ref}${r.created ? " (nouvelle fiche)" : ""}${notes.length ? " · " + notes.join(" · ") : ""}`;
+      if (a.pas_lui) {
+        if (f.type !== "p") return "Erreur : contact probable d'une fiche personne seulement.";
+        const c = await resolveCandidate(db, f.id, a.pas_lui);
+        if (c.error) return "Erreur : " + c.error;
+        await refuseProbable(db, f.id, c.ref);
+        notes.push(`${c.ref} ne sera plus proposé`);
+      }
+      let final = ref;
+      if (a.rattacher) {
+        if (f.type !== "p") return "Erreur : on rattache une fiche personne.";
+        const c = await resolveCandidate(db, f.id, a.rattacher);
+        if (c.error) return "Erreur : " + c.error;
+        if (c.type === "fiche") {
+          const o = await db.prepare(`SELECT group_id FROM comm_contacts WHERE id = ? AND ${scope("group_id")}`).bind(c.id).first();
+          if (!o) return "Erreur : fiche candidate introuvable.";
+          if (!acl.canWrite(o.group_id)) return readOnlyError(acl, o.group_id);
+        }
+        try {
+          const x = await attachProbable(db, env, f.id, c);
+          if (x.error) return "Erreur : " + x.error;
+          final = x.ref;
+          notes.push(c.type === "google" ? "rattachée au contact Google (numéros et adresses ajoutés)" : "fusionnée");
+        } catch (e) { return "Erreur : " + e.message; }
+      }
+      return `ok ${final}${r.created ? " (nouvelle fiche)" : ""}${notes.length ? " · " + notes.join(" · ") : ""}`;
     },
   },
 

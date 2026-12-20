@@ -37,6 +37,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/gmail.js` | Adaptateur Gmail : OAuth (client de l'agenda, `gmail.readonly` + `contacts`), découverte, `history.list`, onglet Principale seul en suivi auto, corps lu seulement pour les mails gardés |
 | `src/comm/backfill.js` | Rattrapage des volumes Gmail sur 30 jours, une fois (lancé par le cron après la découverte) : métadonnées par lots (endpoint batch), sans texte ni analyse, fils déjà connus écartés ; état `comm_gmail_backfill` |
 | `src/comm/watch.js` | Suivis temporaires d'un domaine ou d'une adresse mail (`comm_watches`, outil `comm_watch`) : jusqu'à l'échéance, mails gardés même d'un robot, fil réglé « toujours » avec la consigne, la priorité et le projet du suivi |
+| `src/comm/probable.js` | Contacts probables d'une fiche absente du carnet Google (mots du nom vu et des adresses) : liste (/admin › Ménage, fiche), rattacher (adresse ajoutée au contact Google, ou fusion de fiches), refus retenus (`comm_probable_no`) |
 | `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification) |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, `SETTINGS_META` : libellés détaillés, listes de choix, sections ; validation) |
 | `src/comm/money.js` | Montants en euros : taux de la BCE (une fois par jour, repli réglable), modèles d'analyse et leurs tarifs, coût du plafond de tokens |
