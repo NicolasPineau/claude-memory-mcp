@@ -38,7 +38,7 @@ describe("migration v2 → v12", () => {
       ],
       files: [{ id: "abc123def456", group_id: perso.id, storage: "d1" }], // contenu encore dans D1, à migrer vers R2
       kinds: ["note", "decision", "fait", "idee", "resume", "tache", "evenement", "recette"], // types par défaut + ceux déjà utilisés
-      version: "13",
+      version: "14",
     });
 
     resetSchemaCache();
@@ -61,5 +61,28 @@ describe("migration v2 → v12", () => {
     await ensureSchema(env.DB);
     const rows = (await env.DB.prepare("SELECT source_id FROM comm_chats ORDER BY source_id").all()).results.map((r) => r.source_id);
     expect(rows).toEqual(["222@lid", "33600000000@s.whatsapp.net"]);
+  });
+
+  it("v14 : retire les fiches de robots Gmail sans réglage, garde les personnes et les fiches réglées", async () => {
+    resetSchemaCache();
+    await ensureSchema(env.DB);
+    const fiche = async (name, address, { mode = "auto", channel = "gmail", robot = true } = {}) => {
+      const id = (await env.DB.prepare("INSERT INTO comm_contacts(name, mode, created_at, updated_at) VALUES (?, ?, 'x', 'x')").bind(name, mode).run()).meta.last_row_id;
+      await env.DB.prepare("INSERT INTO comm_identities(contact_id, channel, address) VALUES (?, ?, ?)").bind(id, channel, address).run();
+      if (channel === "gmail") await env.DB.prepare("INSERT INTO comm_senders(address, other_tab) VALUES (?, ?)").bind(address, robot ? 1 : 0).run();
+      await env.DB.prepare("INSERT INTO comm_activity(kind, ref_id, channel, day, n) VALUES ('contact', ?, ?, '2026-12-19', 1)").bind(id, channel).run();
+      return id;
+    };
+    const gh = await fiche("GitHub", "notifications@github.com");
+    await fiche("Paul", "paul@exemple.fr", { robot: false });
+    await fiche("Newsletter suivie", "news@x.fr", { mode: "toujours" });
+    await fiche("Zoé", "33600000000@s.whatsapp.net", { channel: "whatsapp" });
+    await env.DB.prepare("UPDATE schema_meta SET value = '13' WHERE key = 'version'").run();
+    resetSchemaCache();
+    await ensureSchema(env.DB);
+    const names = (await env.DB.prepare("SELECT name FROM comm_contacts ORDER BY name").all()).results.map((r) => r.name);
+    expect(names).toEqual(["Newsletter suivie", "Paul", "Zoé"]);
+    expect((await env.DB.prepare("SELECT COUNT(*) n FROM comm_activity WHERE ref_id = ?").bind(gh).first()).n).toBe(0);
+    expect((await env.DB.prepare("SELECT COUNT(*) n FROM comm_identities WHERE address = 'notifications@github.com'").first()).n).toBe(0);
   });
 });

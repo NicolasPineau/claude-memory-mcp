@@ -56,7 +56,8 @@ describe("Gmail", () => {
     expect(acc.secret_enc).not.toMatch(/ref/);
     expect(await syncGmail(env.DB, ENV, { at: AT, fetchFn: g.fetch })).toMatchObject({ status: "ok", mode: "decouverte", accepted: 1, ignored: 3 });
     expect(fulls(g)).toBe(1);
-    expect((await q("SELECT name FROM comm_contacts ORDER BY name")).map((r) => r.name)).toEqual(["Forum", "News", "Paul Martin", "Promo"]);
+    // Robots (autres onglets, newsletters) : pas de fiche, seulement dans les expéditeurs.
+    expect((await q("SELECT name FROM comm_contacts ORDER BY name")).map((r) => r.name)).toEqual(["Paul Martin"]);
     expect(await q("SELECT author_name FROM comm_messages")).toEqual([{ author_name: "Paul Martin" }]);
     // Expéditeurs notés pour les désinscriptions (rappels d'agenda exclus).
     expect(await q("SELECT address, unsubscribe, other_tab FROM comm_senders ORDER BY address")).toEqual([
@@ -125,5 +126,20 @@ describe("Gmail", () => {
     expect((await admin("POST", "comm-synchro/gmail")).status).toBe(503);
     expect((await admin("GET", "comm")).gmail_configure).toBe(false);
   });
-});
 
+  it("robot : pas de fiche (notifications@, noreply) ; une fiche créée à la main « toujours » garde ses mails", async () => {
+    const g = fakeGmail();
+    g.add("r1", { from: "GitHub <notifications@github.com>", text: "PR fusionnée" });
+    g.add("r2", { from: "Google <no-reply@accounts.google.com>", text: "Alerte de sécurité" });
+    await connectGmail(env.DB, ENV, "https://memory.test", "code", g.fetch);
+    expect(await syncGmail(env.DB, ENV, { at: AT, fetchFn: g.fetch })).toMatchObject({ status: "ok", accepted: 0, ignored: 2 });
+    expect(await q("SELECT id FROM comm_contacts")).toEqual([]);
+    expect((await q("SELECT address FROM comm_senders ORDER BY address")).map((r) => r.address)).toEqual(["no-reply@accounts.google.com", "notifications@github.com"]);
+    const id = (await env.DB.prepare("INSERT INTO comm_contacts(name, mode, created_at, updated_at) VALUES ('GitHub', 'toujours', 'x', 'x')").run()).meta.last_row_id;
+    await env.DB.prepare("INSERT INTO comm_identities(contact_id, channel, address, key) VALUES (?, 'gmail', 'notifications@github.com', 'notifications@github.com')").bind(id).run();
+    g.add("r3", { from: "GitHub <notifications@github.com>", text: "Build en échec" });
+    g.history = { history: [{ id: "105", messagesAdded: [{ message: { id: "r3" } }] }], historyId: "106" };
+    expect(await syncGmail(env.DB, ENV, { at: AT, fetchFn: g.fetch })).toMatchObject({ status: "ok", accepted: 1 });
+    expect(await q("SELECT contact_id FROM comm_messages")).toEqual([{ contact_id: id }]);
+  });
+});

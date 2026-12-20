@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -221,6 +221,25 @@ async function migrate(db) {
   // v13 : début du comptage des volumes par fiche (avant, rien n'était compté) : l'écran dit « depuis 1 h » au lieu de
   // laisser croire à 0 message sur 30 jours.
   if (version < 13) await db.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES ('comm_volumes_since', ?)").bind(now()).run();
+  // v14 : les robots (mails hors onglet Principale) n'ont plus de fiche. Retire celles déjà créées, si elles n'ont aucun
+  // réglage, aucun lien (Google, Memory, conversation) ni message gardé, et seulement des adresses Gmail de robots.
+  if (version < 14) {
+    const robots = `SELECT c.id FROM comm_contacts c WHERE c.mode = 'auto' AND c.priority = 'normal' AND c.instruction = '' AND c.project_id IS NULL
+      AND c.google_id IS NULL AND c.memory_name = '' AND c.channels_off = ''
+      AND EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id)
+      AND NOT EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND (i.channel <> 'gmail' OR (i.address <> 'calendar-notification@google.com'
+        AND NOT EXISTS (SELECT 1 FROM comm_senders s WHERE s.address = i.address AND s.other_tab = 1))))
+      AND NOT EXISTS (SELECT 1 FROM comm_messages m WHERE m.contact_id = c.id) AND NOT EXISTS (SELECT 1 FROM comm_chats ch WHERE ch.contact_id = c.id)`;
+    const ids = (await db.prepare(robots).all()).results.map((r) => r.id);
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90), q = part.map(() => "?").join(",");
+      await db.batch([
+        db.prepare(`DELETE FROM comm_activity WHERE kind = 'contact' AND ref_id IN (${q})`).bind(...part),
+        db.prepare(`DELETE FROM comm_identities WHERE contact_id IN (${q})`).bind(...part),
+        db.prepare(`DELETE FROM comm_contacts WHERE id IN (${q})`).bind(...part),
+      ]);
+    }
+  }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

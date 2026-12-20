@@ -10,7 +10,8 @@ import { channelOn } from "./settings.js";
 //   il est ignoré de fait, et repart tout seul quand il se réveille. Les alertes d'un groupe en suivi de base sont
 //   limitées par l'analyse (mention de Nicolas, réponse à ses messages, demande à tout le groupe).
 // - Personne : « jamais » écarte, « toujours » garde ; « auto » garde WhatsApp, SMS, appels et les mails de l'onglet
-//   Principale, et écarte les notifications des autres applis.
+//   Principale, et écarte les notifications des autres applis. Un robot (mail hors Principale) n'a pas de fiche : son mail
+//   n'est gardé que dans un fil déjà gardé.
 export const AUTO_DAYS = 30;
 
 export function keepMessage(m, { s, at = new Date(), chat, counterpart = null, author = null, threadKept = false }) {
@@ -24,7 +25,8 @@ export function keepMessage(m, { s, at = new Date(), chat, counterpart = null, a
     return chat.mode !== "jamais" && !old;
   }
   const person = m.from_me ? (chat.kind === "prive" ? counterpart : null) : author || counterpart;
-  if (!person) return m.from_me && threadKept && !old;
+  // Sans fiche : ma réponse dans un fil gardé, ou un robot (mail sans fiche) qui écrit dans un fil gardé.
+  if (!person) return (m.from_me || m.channel === "gmail") && threadKept && !old;
   if (off(person) || person.mode === "jamais") return false;
   if (person.mode === "toujours") return true;
   if (old || m.channel === "notification") return false;
