@@ -35,6 +35,8 @@ type RawChat struct {
 	JID     string
 	Name    string
 	Members int
+	// Participants : pour un groupe sans sujet seulement (nommé alors par ses membres, comme dans WhatsApp), sans le compte lié.
+	Participants []string
 }
 
 // PairEvent : étape de la liaison par QR code.
