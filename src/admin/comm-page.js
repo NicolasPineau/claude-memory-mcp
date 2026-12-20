@@ -149,9 +149,11 @@ function commClient(qrMatrix) {
         (ids.length > 1 ? '<button type="button" data-split="' + i.id + '">Séparer</button>' : "") + "</div>").join("") +
         '<div class="tb" style="margin-top:6px"><input id="lq" type="search" placeholder="Lier une identité : nom, numéro, adresse…" style="flex:1"></div><div id="lres"></div>' +
         (f.google ? "" : '<div class="acts"><button type="button" id="gadd">Ajouter au carnet Google</button></div>') + "</div>" : "") +
+      (person && f.probables && f.probables.length ? '<div class="blk" id="fprob"><b>Contact probable</b>' + f.probables.map((p) => probRow(f.id, p)).join("") + "</div>" : "") +
       '<div class="blk"><b>Réponses attendues</b>' + (msgs(f.replies) || '<span class="meta">aucune</span>') + "</div>" +
       '<div class="blk"><b>Derniers messages gardés</b>' + (msgs(f.recent) || '<span class="meta">aucun</span>') + "</div></section>";
     $("#fback").onclick = () => fichesTab();
+    if ($("#fprob")) probButtons($("#fprob"), (to) => ficheView(to || ref));
     $("#ff").onsubmit = async (e) => {
       e.preventDefault();
       const x = e.target, o = { mode: x.mode.value, priorite: x.priorite.value, consigne: x.consigne.value, projet_id: x.projet_id.value ? Number(x.projet_id.value) : null, groupe_id: Number(x.groupe_id.value) };
@@ -222,6 +224,7 @@ function commClient(qrMatrix) {
     el.innerHTML = '<section class="card"><h3>Ménage des contacts Google</h3><div class="kpi">' + kp(k.contacts, "contacts") + kp(k.doublons_surs + k.doublons_douteux, "doublons probables") + kp(k.sans_activite === null ? "—" : k.sans_activite, "sans activité depuis 2 ans") + kp(k.sans_nom, "sans nom") + "</div>" +
       '<p class="meta">L\'activité n\'est connue que par les canaux suivis, depuis le ' + esc(date(k.activite_connue_depuis)) + " : un contact « sans activité » a pu écrire avant, ou ailleurs (appel non manqué, autre messagerie).</p></section>" +
       '<section class="card"><h3>Doublons</h3>' + (k.doublons_surs ? '<p>' + k.doublons_surs + ' doublon(s) sûr(s) : même numéro ou adresse et même nom.</p><div class="acts"><button type="button" class="p" id="msure">Fusionner les ' + k.doublons_surs + " doublons sûrs</button></div>" : '<p class="meta">Aucun doublon sûr.</p>') + '<div id="dbt"></div></section>' +
+      '<section class="card"><h3>Contacts probables</h3><p class="meta">Fiches récentes absentes du carnet (souvent une adresse mail seule) dont le nom ressemble à un contact. « C\'est lui/elle » ajoute ses numéros et adresses au contact Google et rattache la fiche ; « Non » ne le propose plus.</p><div id="prob"></div></section>' +
       '<section class="card"><h3>Sans activité depuis 2 ans</h3><div id="ina"></div></section>' +
       '<section class="card"><h3>Sans nom</h3><div id="nn"></div></section>' +
       '<section class="card"><h3>Expéditeurs qui inondent la boîte</h3><div id="xp"></div></section>' +
@@ -229,7 +232,20 @@ function commClient(qrMatrix) {
     const ms = $("#msure");
     if (ms) ms.onclick = () => busy(ms, async () => { const x = await api("POST", "comm-menage/surs"); toast(x.merged + " fusion(s) ; annulables dans l'historique"); menageTab(); });
     $$("[data-undo]").forEach((b) => b.onclick = () => busy(b, async () => { await api("POST", "comm-menage/annuler", { id: Number(b.dataset.undo) }); toast("Annulé"); menageTab(); }));
-    loadDoubtful(); loadInactive(); loadNameless(); loadSenders();
+    loadDoubtful(); loadProbables(); loadInactive(); loadNameless(); loadSenders();
+  }
+  // Ligne d'un contact probable (fiche id, candidat) avec ses deux boutons ; `after` : rechargement après un clic.
+  const probRow = (id, p) => '<div class="idr"><span>' + esc(p.name) + ' <span class="meta">' + (p.type === "google" ? "contact Google" : "fiche") + " · en commun : " + esc(p.common.join(", ")) +
+    '</span></span><button type="button" class="p" data-pok="' + id + '" data-cand="' + esc(p.ref) + '">C\'est lui/elle</button><button type="button" data-pno="' + id + '" data-cand="' + esc(p.ref) + '">Non</button></div>';
+  function probButtons(el, after) {
+    $$("[data-pok]", el).forEach((b) => b.onclick = () => busy(b, async () => { const x = await api("POST", "comm-rattacher/" + b.dataset.pok, { candidat: b.dataset.cand }); toast("Fiche rattachée"); after(x.ref); }));
+    $$("[data-pno]", el).forEach((b) => b.onclick = () => busy(b, async () => { await api("POST", "comm-pas-lui/" + b.dataset.pno, { candidat: b.dataset.cand }); toast("Ne sera plus proposé"); after(null); }));
+  }
+  async function loadProbables() {
+    const j = await api("GET", "comm-probables"), el = $("#prob");
+    if (!el) return;
+    el.innerHTML = j.fiches.map((f) => '<div class="blk"><b>' + esc(f.name) + "</b>" + f.probables.map((p) => probRow(f.id, p)).join("") + "</div>").join("") || '<p class="meta">Aucun.</p>';
+    probButtons(el, () => loadProbables());
   }
   const keysOf = (c) => c.phones.concat(c.emails).map((x) => x.key || x.value).filter(Boolean);
   async function loadDoubtful() {

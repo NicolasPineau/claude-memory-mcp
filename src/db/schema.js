@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -70,6 +70,8 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS comm_senders (id INTEGER PRIMARY KEY, address TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', unsubscribe TEXT NOT NULL DEFAULT '', one_click INTEGER NOT NULL DEFAULT 0, other_tab INTEGER NOT NULL DEFAULT 0, last_at TEXT, unsubscribed_at TEXT)`,
   // v15 : suivis temporaires d'un domaine ou d'une adresse mail (src/comm/watch.js). Sauvegardés.
   `CREATE TABLE IF NOT EXISTS comm_watches (id INTEGER PRIMARY KEY, target TEXT NOT NULL, until TEXT NOT NULL, instruction TEXT NOT NULL DEFAULT '', priority TEXT NOT NULL DEFAULT 'important', project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, created_at TEXT NOT NULL, ended_at TEXT)`,
+  // v16 : contacts probables refusés (« pas lui ») : candidate = people/… ou p12. Sauvegardés.
+  `CREATE TABLE IF NOT EXISTS comm_probable_no (contact_id INTEGER NOT NULL, candidate TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (contact_id, candidate))`,
   `CREATE TABLE IF NOT EXISTS comm_activity (kind TEXT NOT NULL, ref_id INTEGER NOT NULL, channel TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, ref_id, channel, day))`,
 ];
 

@@ -1,3 +1,4 @@
+import { probablesOf } from "./probable.js";
 import { pendingRepliesSql, replyCutoff } from "./analyze.js";
 import { MODES, PRIORITIES, SWITCHES, parseOff, switchOf, syncChatGroups } from "./fiches.js";
 import { e164, refreshNames } from "./identity.js";
@@ -83,7 +84,7 @@ export async function ficheDetail(db, ref, { scope = all, at = new Date(), messa
     const volume = (await db.prepare("SELECT channel, SUM(n) n FROM comm_activity WHERE kind = 'contact' AND ref_id = ? AND day >= ? GROUP BY channel").bind(r.id, since).all()).results;
     return { ref: "p" + c.id, type: "p", id: c.id, name: c.name, memory_name: c.memory_name, google_name: c.google_name, seen_name: c.seen_name, mode: c.mode, priority: c.priority,
       instruction: c.instruction, project_id: c.project_id, project: c.project, group_id: c.group_id, off: parseOff(c.channels_off), google: c.google_id ? { resource: c.google_id, name: c.google_contact || "" } : null,
-      last: c.last_activity_at, identities, volume, replies: replies.map(lite), recent: recent.map(lite) };
+      last: c.last_activity_at, identities, volume, replies: replies.map(lite), recent: recent.map(lite), probables: c.google_id ? [] : await probablesOf(db, c.id) };
   }
   const g = await db.prepare(`SELECT ch.*, p.name AS project FROM comm_chats ch LEFT JOIN projects p ON p.id = ch.project_id WHERE ch.id = ? AND ch.kind IN ('groupe', 'salon') AND ${scope("ch.group_id")}`).bind(r.id).first();
   if (!g) return null;

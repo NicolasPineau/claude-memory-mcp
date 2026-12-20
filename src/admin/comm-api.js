@@ -1,3 +1,4 @@
+import { attachProbable, probableList, refuseProbable, resolveCandidate } from "../comm/probable.js";
 import { activeWatches, stopWatch } from "../comm/watch.js";
 import { jsonOk, now } from "../util.js";
 import { SETTINGS_META, commSettings, saveCommSettings, validateCommSettings } from "../comm/settings.js";
@@ -127,6 +128,18 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const r = await splitWithGoogle(db, env, Number(id));
     if (r.error) fail(409, r.error);
     return jsonOk({ ok: true, fiche: "p" + r.contactId });
+  }
+  // Contacts probables (src/comm/probable.js) : liste des fiches récentes absentes du carnet Google, validation, refus.
+  if (res === "comm-probables" && !id && m === "GET") return jsonOk({ fiches: await probableList(db) });
+  if ((res === "comm-rattacher" || res === "comm-pas-lui") && id && m === "POST") {
+    const b = await body(request);
+    const c = await resolveCandidate(db, Number(id), b.candidat);
+    if (c.error) fail(400, c.error);
+    if (res === "comm-pas-lui") { await refuseProbable(db, Number(id), c.ref); return jsonOk({ ok: true }); }
+    let x;
+    try { x = await attachProbable(db, env, Number(id), c); } catch (e) { fail(502, e.message); }
+    if (x.error) fail(409, x.error);
+    return jsonOk({ ok: true, ref: x.ref });
   }
   if (res === "comm-google-ajout" && id && m === "POST") {
     try { return jsonOk({ ok: true, ...(await addFicheToGoogle(db, env, Number(id))) }); } catch (e) { fail(502, e.message); }
