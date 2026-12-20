@@ -95,3 +95,19 @@ describe("pannes : briefing, ligne « Canaux », /admin", () => {
     expect(await call(none, "comm_briefing")).toBe("Rien de neuf sur les canaux.");
   });
 });
+
+describe("réponses en attente récentes", () => {
+  it("par défaut, toutes les réponses attendues, même reçues à l'instant ; delai_h filtre ; le briefing les montre en bref", async () => {
+    const m = validateMessage({ channel: "whatsapp", source_id: "rq1", from_me: false, sent_at: new Date(Date.now() - 10 * 60_000).toISOString(), text: "Tu peux me rappeler ?",
+      chat: { source_id: "33600000042@s.whatsapp.net", name: "Hugo", kind: "prive" }, author: { address: "33600000042@s.whatsapp.net", name: "Hugo" } }).msg;
+    await ingest(env.DB, [m]);
+    await env.DB.prepare("UPDATE comm_messages SET needs_reply = 1, analyzed = 1").run();
+    const line = /^#\d+ WhatsApp · Hugo · Hugo · depuis .* : « Tu peux me rappeler \? »$/;
+    expect(await call(MASTER, "comm_pending_replies")).toMatch(line);
+    expect(await call(MASTER, "comm_pending_replies", { delai_h: 0 })).toMatch(line);
+    expect(await call(MASTER, "comm_pending_replies", { delai_h: 1 })).toBe("Aucune réponse en attente.");
+    const b = await call(MASTER, "comm_briefing");
+    expect(b).toMatch(/Réponses récentes \(1, dans le délai\) :\n#\d+ WhatsApp · Hugo · Hugo · il y a .* : « Tu peux me rappeler \? »/);
+    expect(b).not.toMatch(/Réponses en attente/);
+  });
+});
