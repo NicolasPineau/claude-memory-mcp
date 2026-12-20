@@ -4,6 +4,7 @@ import { getAccount, setAccount, storeBatch } from "./collect.js";
 import { systemAlert } from "./notify.js";
 import { selectIn } from "./store.js";
 import { keepMessage } from "./policy.js";
+import { activeWatches, watchFor } from "./watch.js";
 import { recordSenders } from "./unsubscribe.js";
 import { commSettings, setSetting } from "./settings.js";
 
@@ -149,14 +150,19 @@ async function readMessages(db, fetchFn, access, ids, me, at) {
   const fiches = new Map((await selectIn(db, "SELECT i.address, c.mode, c.channels_off FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.channel = 'gmail' AND i.address IN (?)", senders)).map((r) => [r.address, r]));
   const threads = [...new Set(kept.map((m) => m.threadId).filter(Boolean))];
   const keptThreads = new Set((await selectIn(db, "SELECT c.source_id FROM comm_chats c WHERE c.channel = 'gmail' AND EXISTS (SELECT 1 FROM comm_messages x WHERE x.chat_id = c.id) AND c.source_id IN (?)", threads)).map((r) => r.source_id));
+  const watches = await activeWatches(db, at);
   const out = [];
   for (const m of kept) {
     const meta = normalizeGmail(m, me, false);
+    const w = meta.from_me ? null : watchFor(watches, meta.author.address);
     // Expéditeur inconnu : nouvelle fiche, en suivi automatique ; un robot n'en a pas.
     const author = meta.from_me ? null : fiches.get(meta.author.address) || (meta.categorie === "autre" ? null : { mode: "auto", channels_off: "" });
+    if (w) meta.watch = w.id;
     const wanted = keepMessage(meta, { s, at, chat: { kind: "fil", mode: "auto" }, author, threadKept: keptThreads.has(m.threadId) });
     if (wanted && m.threadId) keptThreads.add(m.threadId);
-    out.push(wanted ? normalizeGmail(await api(fetchFn, access, `/messages/${encodeURIComponent(m.id)}?format=full`), me, true) : meta);
+    const full = wanted ? normalizeGmail(await api(fetchFn, access, `/messages/${encodeURIComponent(m.id)}?format=full`), me, true) : meta;
+    if (w) full.watch = w.id;
+    out.push(full);
   }
   // Expéditeurs (volume, lien de désinscription) : pour la liste de ceux qui inondent la boîte.
   await recordSenders(db, out.filter((x) => !x.from_me && x.author.address).map((x) => {

@@ -1,3 +1,4 @@
+import { applyWatchStmts } from "./watch.js";
 import { defaultRootGroupId } from "../db/groups.js";
 import { now } from "../util.js";
 import { identityKey, refreshNames } from "./identity.js";
@@ -67,6 +68,7 @@ export function validateMessage(m, channels = CHANNELS) {
       reply_to: str(m.reply_to, 300) || null,
       flags: (m.mentions_me === true ? FLAG_MENTION : 0) | (m.reply_to_me === true ? FLAG_REPLY_ME : 0),
       categorie: m.categorie || "principale",
+      watch: Number.isInteger(m.watch) && m.watch > 0 ? m.watch : null,
     },
   };
 }
@@ -261,6 +263,12 @@ export async function ingest(db, messages, { chats = [], at = new Date(), volume
     if (!volumeOnly && m.sent_at <= (seenUntil.get(m.channel + SEP + m.chat.source_id) || "")) continue;
     if (d.chat.kind === "groupe" || d.chat.kind === "salon") bump("chat", d.chat.id, m.channel, m.sent_at);
     else if (person) bump("contact", person.id, m.channel, m.sent_at);
+  }
+  // Fils gardés par un suivi temporaire : réglés comme le suivi (mode « toujours », consigne, priorité, projet).
+  const chatWatch = new Map(keepList.filter((k) => k.m.watch).map((k) => [k.chat.id, k.m.watch]));
+  if (chatWatch.size) {
+    const ws = await selectIn(db, "SELECT * FROM comm_watches WHERE id IN (?)", [...new Set(chatWatch.values())]);
+    await batched(db, applyWatchStmts(db, chatWatch, ws));
   }
   await batched(db, [
     ...[...volume].map(([k, n]) => {

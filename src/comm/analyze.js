@@ -88,10 +88,13 @@ export async function pendingChats(db) {
     const ranks = (r.contact_priorities || "").split(",").filter(Boolean).map((p) => RANK[p] || 1);
     if (group && r.chat_mode !== "jamais") ranks.push(RANK[r.chat_priority] || 1);
     if (!group && r.fiche_mode && r.fiche_mode !== "jamais") ranks.push(RANK[r.fiche_priority] || 1);
+    // Fil de mails réglé lui-même (suivi temporaire d'un domaine) : ses réglages comptent aussi.
+    const ownChat = !group && r.chat_mode === "toujours";
+    if (ownChat) ranks.push(RANK[r.chat_priority] || 1);
     r.effective = BY_RANK[Math.max(1, ...ranks)];
-    r.auto = !(r.author_always || (group ? r.chat_mode === "toujours" : r.fiche_mode === "toujours"));
-    r.instruction = (group ? r.chat_instruction : r.fiche_instruction) || "";
-    r.project_id = (group ? r.chat_project : r.fiche_project) || null;
+    r.auto = !(r.author_always || ownChat || (group ? r.chat_mode === "toujours" : r.fiche_mode === "toujours"));
+    r.instruction = (group ? r.chat_instruction : r.fiche_instruction || (ownChat ? r.chat_instruction : "")) || "";
+    r.project_id = (group ? r.chat_project : r.fiche_project || (ownChat ? r.chat_project : null)) || null;
   }
   return rows.sort((a, b) => RANK[b.effective] - RANK[a.effective] || a.first_at.localeCompare(b.first_at));
 }
@@ -126,7 +129,7 @@ async function chatContext(db, chat, msgs, s) {
     ? `Suivi automatique (modéré)${chat.kind === "groupe" || chat.kind === "salon" ? ", groupe en suivi de base" : ""} : alerte seulement pour un message adressé à Nicolas (mention, question directe, réponse à son message) ou une demande à tout le groupe.`
     : "Suivi choisi par Nicolas : applique les consignes.");
   if (s.comm_consigne_defaut?.trim()) lines.push(`Consigne par défaut : ${s.comm_consigne_defaut.trim()}`);
-  if (chat.instruction) lines.push(`Consigne pour ${chat.kind === "groupe" || chat.kind === "salon" ? "ce groupe" : "cette personne"} : ${chat.instruction}`);
+  if (chat.instruction) lines.push(`Consigne pour ${chat.kind === "groupe" || chat.kind === "salon" ? "ce groupe" : chat.kind === "fil" ? "ce fil de mails" : "cette personne"} : ${chat.instruction}`);
   for (const c of contacts) lines.push(`Consigne pour ${untrusted(c.name, 80)} : ${c.instruction}`);
   if (project) lines.push(`Projet lié : ${project.name}${project.description ? " — " + project.description.slice(0, 500) : ""}`);
   else lines.push("Projet : choisis toi-même, info par info, le projet de la liste qui convient (null si aucun).");
