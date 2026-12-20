@@ -192,6 +192,31 @@ const counterpartAddress = (channel, sourceId) => {
 
 export const isRobot = (m) => m.channel === "gmail" && m.categorie === "autre";
 
+// Groupe WhatsApp sans sujet : nommé comme dans WhatsApp, par ses membres (nom de leur fiche, sinon numéro), à chaque
+// synchro (le relais n'envoie les participants que tant que le groupe n'a pas de sujet).
+const PARTICIPANT = /^\d{5,20}@s\.whatsapp\.net$|^\d{5,25}@lid$/;
+export async function nameUnnamedGroups(db, chats, chatRows) {
+  const todo = chats.filter((c) => c.channel === "whatsapp" && c.kind === "groupe" && !c.name && Array.isArray(c.participants))
+    .map((c) => ({ c, parts: [...new Set(c.participants.filter((p) => typeof p === "string" && PARTICIPANT.test(p)))].slice(0, 20) }))
+    .filter((x) => x.parts.length);
+  if (!todo.length) return;
+  const all = [...new Set(todo.flatMap((x) => x.parts))];
+  const names = new Map((await selectIn(db, "SELECT i.address, c.name FROM comm_identities i JOIN comm_contacts c ON c.id = i.contact_id WHERE i.channel = 'whatsapp' AND i.address IN (?)", all)).map((r) => [r.address, r.name]));
+  // Sans fiche : nom du carnet Google pour ce numéro, sinon le numéro.
+  const phones = all.filter((p) => !names.has(p) && p.endsWith("@s.whatsapp.net")).map((p) => "+" + p.split("@")[0]);
+  const gnames = new Map((await selectIn(db, "SELECT k.key, g.name FROM google_contact_keys k JOIN google_contacts g ON g.resource = k.resource WHERE g.name <> '' AND k.key IN (?)", phones)).map((r) => [r.key, r.name]));
+  const label = (p) => names.get(p) || gnames.get("+" + p.split("@")[0]) || (p.endsWith("@lid") ? "?" : "+" + p.split("@")[0]);
+  const stmts = [];
+  for (const { c, parts } of todo) {
+    const row = chatRows.get(c.channel + SEP + c.source_id);
+    if (!row) continue;
+    const shown = parts.map(label);
+    const name = (shown.slice(0, 4).join(", ") + (shown.length > 4 ? "…" : "")).slice(0, 200);
+    if (name !== row.name) { stmts.push(db.prepare("UPDATE comm_chats SET name = ? WHERE id = ?").bind(name, row.id)); row.name = name; }
+  }
+  await batched(db, stmts);
+}
+
 // Stocke un lot de messages normalisés (déjà validés). `chats` : conversations vues sans message (découverte).
 // Renvoie { accepted (nouveaux messages gardés), duplicates (déjà en base), ignored (écartés par le suivi), last }.
 // `volumeOnly` (rattrapage) : rien n'est gardé, tout compte dans les volumes (l'appelant écarte ce qui est déjà compté).
@@ -205,6 +230,7 @@ export async function ingest(db, messages, { chats = [], at = new Date(), volume
   const chatKeys = [...new Set(allChats.map((c) => c.channel + SEP + c.source_id))];
   const seenUntil = new Map((await selectIn(db, "SELECT channel, source_id, last_message_at FROM comm_chats WHERE channel || char(31) || source_id IN (?)", chatKeys)).map((r) => [r.channel + SEP + r.source_id, r.last_message_at || ""]));
   const chatRows = await upsertChats(db, allChats, groupOf);
+  await nameUnnamedGroups(db, allChats, chatRows);
 
   // Identités : auteurs des messages reçus, et personne en face de chaque conversation privée.
   const create = [];

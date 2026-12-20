@@ -195,7 +195,16 @@ wait:
 	defer cancel()
 	if groups, err := w.client.GetJoinedGroups(gctx); err == nil {
 		for _, g := range groups {
-			chats[g.JID.String()] = RawChat{JID: g.JID.String(), Name: g.GroupName.Name, Members: len(g.Participants)}
+			rc := RawChat{JID: g.JID.String(), Name: g.GroupName.Name, Members: len(g.Participants)}
+			if rc.Name == "" {
+				for _, p := range g.Participants {
+					j := w.pn(p.JID, p.PhoneNumber)
+					if !w.isMe(j.String()) {
+						rc.Participants = append(rc.Participants, j.String())
+					}
+				}
+			}
+			chats[g.JID.String()] = rc
 		}
 	}
 	if contacts, err := w.client.Store.Contacts.GetAllContacts(gctx); err == nil {

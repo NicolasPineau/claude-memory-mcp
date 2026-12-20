@@ -41,6 +41,8 @@ type Chat struct {
 	Kind          string `json:"kind"`
 	Members       int    `json:"members,omitempty"`
 	LastMessageAt string `json:"last_message_at,omitempty"`
+	// Participants : numéros (JID) d'un groupe sans sujet, sans le compte lié.
+	Participants []string `json:"participants,omitempty"`
 }
 
 const maxText = 4000
@@ -159,7 +161,7 @@ func normalize(raw []RawMessage, chats []RawChat, since time.Time) ([]Message, [
 	}
 	list := []Chat{}
 	done := map[string]bool{}
-	add := func(jid, name string, members int) {
+	add := func(jid, name string, members int, participants []string) {
 		jid = bareJID(jid)
 		k := chatKind(jid)
 		if k == "" || done[jid] {
@@ -167,16 +169,21 @@ func normalize(raw []RawMessage, chats []RawChat, since time.Time) ([]Message, [
 		}
 		done[jid] = true
 		c := Chat{SourceID: jid, Name: name, Kind: k, Members: members}
+		if name == "" && k == "groupe" {
+			for _, p := range participants {
+				c.Participants = append(c.Participants, bareJID(p))
+			}
+		}
 		if t, ok := last[jid]; ok {
 			c.LastMessageAt = iso(t)
 		}
 		list = append(list, c)
 	}
 	for _, c := range chats {
-		add(c.JID, c.Name, c.Members)
+		add(c.JID, c.Name, c.Members, c.Participants)
 	}
 	for _, m := range out {
-		add(m.Chat.SourceID, m.Chat.Name, 0)
+		add(m.Chat.SourceID, m.Chat.Name, 0, nil)
 	}
 	return out, list
 }

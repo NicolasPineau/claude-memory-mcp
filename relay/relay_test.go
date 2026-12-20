@@ -242,3 +242,21 @@ func TestNormalizeMentions(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+// Groupe sans sujet : ses participants sont transmis (sans appareil), pour que le Worker le nomme comme WhatsApp.
+func TestNormalizeUnnamedGroupParticipants(t *testing.T) {
+	_, chats := normalize(nil, []RawChat{
+		{JID: "7@g.us", Members: 3, Participants: []string{"33600000001:2@s.whatsapp.net", "33600000002@s.whatsapp.net"}},
+		{JID: "6@g.us", Name: "Famille", Members: 3, Participants: []string{"33600000001@s.whatsapp.net"}},
+	}, t0)
+	byID := map[string]Chat{}
+	for _, c := range chats {
+		byID[c.SourceID] = c
+	}
+	if p := byID["7@g.us"].Participants; len(p) != 2 || p[0] != "33600000001@s.whatsapp.net" {
+		t.Fatal(p)
+	}
+	if p := byID["6@g.us"].Participants; len(p) != 0 {
+		t.Fatal(p)
+	}
+}

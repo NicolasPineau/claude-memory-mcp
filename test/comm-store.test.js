@@ -251,3 +251,18 @@ describe("QR code", () => {
     expect(await volumesSince(env.DB, new Date(Date.parse(start) + 31 * 86400_000))).toBeNull();
   });
 });
+
+describe("groupes WhatsApp sans sujet", () => {
+  it("nommés par leurs membres (fiche, puis carnet Google, puis numéro) ; un sujet donné ensuite l'emporte", async () => {
+    const { ingest: ing, validateMessage: vm } = await import("../src/comm/store.js");
+    const DB = (await import("cloudflare:test")).env.DB;
+    const msg = vm({ channel: "whatsapp", source_id: "w1", from_me: false, sent_at: new Date().toISOString(), text: "salut", chat: { source_id: "33600000001@s.whatsapp.net", name: "Sophie", kind: "prive" }, author: { address: "33600000001@s.whatsapp.net", name: "Sophie" } }).msg;
+    await ing(DB, [msg]);
+    await DB.batch([DB.prepare("INSERT INTO google_contacts(resource, name) VALUES ('people/9', 'Amélie Durand')"), DB.prepare("INSERT INTO google_contact_keys(key, resource) VALUES ('+33600000002', 'people/9')")]);
+    const grp = (name, participants) => ({ channel: "whatsapp", source_id: "777@g.us", name, kind: "groupe", members: 4, participants });
+    await ing(DB, [], { chats: [grp("", ["33600000001@s.whatsapp.net", "33600000002@s.whatsapp.net", "33600000003@s.whatsapp.net", "bidon"])] });
+    expect((await DB.prepare("SELECT name FROM comm_chats WHERE source_id = '777@g.us'").first()).name).toBe("Sophie, Amélie Durand, +33600000003");
+    await ing(DB, [], { chats: [grp("Cousinade", undefined)] });
+    expect((await DB.prepare("SELECT name FROM comm_chats WHERE source_id = '777@g.us'").first()).name).toBe("Cousinade");
+  });
+});
