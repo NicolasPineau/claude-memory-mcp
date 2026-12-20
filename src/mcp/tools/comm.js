@@ -14,7 +14,8 @@ import { RO, WR, int, str } from "../tool-helpers.js";
 const canalArg = str(`Canal : ${CHANNELS.join(", ")}`);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 // Délai en heures donné par l'appelant : entier borné, sinon le réglage.
-const hoursArg = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(8760, Math.max(1, Math.round(Number(v)))) : null);
+// Délai en heures : 0 = tout, même ce qui vient d'arriver ; vide ou invalide = null (l'appelant choisit le défaut).
+const hoursArg = (v) => (v != null && v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.min(8760, Math.round(Number(v))) : null);
 const label = (c) => CHANNEL_LABEL[c] || c;
 const MSG_FROM = "FROM comm_messages x JOIN comm_chats ch ON ch.id = x.chat_id LEFT JOIN comm_contacts co ON co.id = x.contact_id";
 const like = (q) => `%${String(q).trim().replace(/[\\%_]/g, (c) => "\\" + c)}%`;
@@ -163,9 +164,9 @@ export const COMM_TOOLS = {
   },
 
   comm_pending_replies: {
-    description: "Messages qui attendent une réponse de l'utilisateur (repérés par l'analyse, sans réponse de sa part dans la conversation depuis le délai réglé). `repondu` : #id des messages auxquels il a répondu autrement (SMS, appel : le canal ne voit pas toujours la réponse) ou qui n'en demandent plus.",
+    description: "Messages qui attendent une réponse de l'utilisateur (repérés par l'analyse, sans réponse de sa part dans la conversation), même reçus à l'instant ; `delai_h` : seulement ceux qui attendent depuis plus de X heures. `repondu` : #id des messages auxquels il a répondu autrement (SMS, appel : le canal ne voit pas toujours la réponse) ou qui n'en demandent plus.",
     annotations: WR,
-    inputSchema: { type: "object", properties: { canal: canalArg, personne: str("Nom de l'auteur"), delai_h: int("Délai en heures (défaut : réglage, 24 h)"), limite: int("Nombre (défaut 20)"), repondu: { type: "array", items: { type: "integer" }, description: "#id des messages à retirer de la liste" } } },
+    inputSchema: { type: "object", properties: { canal: canalArg, personne: str("Nom de l'auteur"), delai_h: int("Seulement les messages qui attendent depuis plus de X heures (défaut : tous)"), limite: int("Nombre (défaut 20)"), repondu: { type: "array", items: { type: "integer" }, description: "#id des messages à retirer de la liste" } } },
     async run(db, a, { acl }) {
       if (Array.isArray(a.repondu) && a.repondu.length) {
         const ids = a.repondu.map(Number).filter(Number.isInteger);
@@ -177,7 +178,7 @@ export const COMM_TOOLS = {
       }
       const f = filters({ canal: a.canal, personne: a.personne });
       if (f.error) return f.error;
-      const rows = await pendingReplies(db, acl, acl.readable, { hours: hoursArg(a.delai_h), extra: f.where.join(" AND ") || "1", params: f.params, limit: Math.min(100, Math.max(1, a.limite || 20)) });
+      const rows = await pendingReplies(db, acl, acl.readable, { hours: hoursArg(a.delai_h) ?? 0, extra: f.where.join(" AND ") || "1", params: f.params, limit: Math.min(100, Math.max(1, a.limite || 20)) });
       if (!rows.length) return "Aucune réponse en attente.";
       return rows.map((m) => `#${m.id} ${label(m.channel)} · ${m.chat_name} · ${m.author_name} · depuis ${age(m.sent_at)} : « ${excerpt(m.text)} »`).join("\n");
     },
@@ -195,6 +196,9 @@ export const COMM_TOOLS = {
         WHERE a.level = 'alerte' AND a.handled_at IS NULL AND ${acl.sqlIn(MSG_GROUP)} ${canal} ORDER BY CASE a.priority WHEN 'critique' THEN 0 WHEN 'important' THEN 1 ELSE 2 END, a.created_at DESC`).bind(...cp).all()).results;
       const dates = (await db.prepare(`SELECT a.*, ch.channel, ch.name AS chat_name ${ALERT_FROM} WHERE a.event_date BETWEEN ? AND ? AND a.level IN ('alerte', 'a_ranger') AND ${acl.sqlIn(MSG_GROUP)} ${canal} ORDER BY a.event_date, a.event_time`).bind(today, horizon, ...cp).all()).results;
       const replies = await pendingReplies(db, acl, acl.readable, { extra: a.canal ? "x.channel = ?" : "1", params: cp, limit: 100 });
+      // Réponses attendues encore dans le délai réglé (pas d'alerte, sinon invisibles jusqu'au délai) : en bref.
+      const late = new Set(replies.map((m) => m.id));
+      const fresh = (await pendingReplies(db, acl, acl.readable, { hours: 0, extra: a.canal ? "x.channel = ?" : "1", params: cp, limit: 100 })).filter((m) => !late.has(m.id)).reverse();
       const pids = [...new Set(open.map((x) => x.project_id).filter(Boolean))];
       const tasks = pids.length ? new Map((await db.prepare(`SELECT m.project_id, COUNT(*) n FROM tasks t JOIN memories m ON m.id = t.memory_id WHERE t.status IN (${OPEN_STATUSES.map((s) => `'${s}'`).join(",")}) AND m.project_id IN (${pids.join(",")}) AND ${acl.sqlIn("m.group_id")} GROUP BY m.project_id`).all()).results.map((r) => [r.project_id, r.n])) : new Map();
       const sec = (title, lines) => (lines.length ? `${title} :\n${lines.slice(0, 5).join("\n")}${lines.length > 5 ? `\n+ ${lines.length - 5} autres` : ""}` : "");
@@ -202,6 +206,7 @@ export const COMM_TOOLS = {
         a.canal || !acl.readable.size ? "" : sec("Pannes", await healthLines(db, env)),
         sec("Alertes", open.map((x) => `#${x.id}${x.priority === "critique" ? " !!" : x.priority === "important" ? " !" : ""} ${label(x.channel)} · ${x.chat_name} : ${x.summary}`)),
         sec("Réponses en attente", replies.map((m) => `#${m.id} ${label(m.channel)} · ${m.chat_name} · ${m.author_name} · depuis ${age(m.sent_at)} : « ${excerpt(m.text, 100)} »`)),
+        fresh.length ? `Réponses récentes (${fresh.length}, dans le délai) :\n${fresh.slice(0, 3).map((m) => `#${m.id} ${label(m.channel)} · ${m.chat_name} · ${m.author_name} · il y a ${age(m.sent_at)} : « ${excerpt(m.text, 80)} »`).join("\n")}${fresh.length > 3 ? `\n+ ${fresh.length - 3} autres (comm_pending_replies)` : ""}` : "",
         sec("Dates", dates.map((x) => `${shortDate(x.event_date, today)}${x.event_time ? " " + shortTime(x.event_time) : ""} ${x.event_title || x.summary} (${label(x.channel)} · ${x.chat_name}, alerte #${x.id})`)),
         sec("Liens", open.filter((x) => tasks.get(x.project_id)).map((x) => `#${x.id} ↔ ${x.project} (${tasks.get(x.project_id)} tâche(s) ouverte(s))`)),
       ].filter(Boolean);
