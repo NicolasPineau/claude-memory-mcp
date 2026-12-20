@@ -211,7 +211,7 @@ function commClient(qrMatrix) {
       return loadSenders();
     }
     const kp = (n, label) => "<div><b>" + n + "</b><span class=\"meta\">" + esc(label) + "</span></div>";
-    el.innerHTML = '<section class="card"><h3>Ménage des contacts Google</h3><div class="kpi">' + kp(k.contacts, "contacts") + kp(k.doublons_surs + k.doublons_douteux, "doublons probables") + kp(k.sans_activite, "sans activité depuis 2 ans") + kp(k.sans_nom, "sans nom") + "</div>" +
+    el.innerHTML = '<section class="card"><h3>Ménage des contacts Google</h3><div class="kpi">' + kp(k.contacts, "contacts") + kp(k.doublons_surs + k.doublons_douteux, "doublons probables") + kp(k.sans_activite === null ? "—" : k.sans_activite, "sans activité depuis 2 ans") + kp(k.sans_nom, "sans nom") + "</div>" +
       '<p class="meta">L\'activité n\'est connue que par les canaux suivis, depuis le ' + esc(date(k.activite_connue_depuis)) + " : un contact « sans activité » a pu écrire avant, ou ailleurs (appel non manqué, autre messagerie).</p></section>" +
       '<section class="card"><h3>Doublons</h3>' + (k.doublons_surs ? '<p>' + k.doublons_surs + ' doublon(s) sûr(s) : même numéro ou adresse et même nom.</p><div class="acts"><button type="button" class="p" id="msure">Fusionner les ' + k.doublons_surs + " doublons sûrs</button></div>" : '<p class="meta">Aucun doublon sûr.</p>') + '<div id="dbt"></div></section>' +
       '<section class="card"><h3>Sans activité depuis 2 ans</h3><div id="ina"></div></section>' +
@@ -234,6 +234,7 @@ function commClient(qrMatrix) {
   }
   async function loadInactive() {
     const j = await api("GET", "comm-menage/inactifs"), el = $("#ina");
+    if (!j.fiable_le || j.fiable_le > new Date().toISOString()) { el.innerHTML = '<p class="meta">Pas encore fiable : l\'activité n\'est connue que par les canaux. Liste disponible à partir du ' + esc(new Date(j.fiable_le || Date.now()).toLocaleDateString("fr-FR")) + ".</p>"; return; }
     el.innerHTML = (j.contacts.length ? '<p class="meta">Coche ceux à supprimer (corbeille de Google Contacts, récupérables 30 jours) ou à garder (ils sortent de la liste).</p>' : "") +
       (j.contacts.map((c) => '<label class="idr"><input type="checkbox" value="' + esc(c.resource) + '"><span>' + esc(c.name || "(sans nom)") + ' <span class="meta">' + esc(keysOf(c).join(", ")) + "</span></span></label>").join("") || '<p class="meta">Aucun.</p>') +
       (j.contacts.length ? '<div class="acts"><button type="button" class="d" id="idel">Supprimer la sélection</button><button type="button" id="ikeep">À garder</button></div>' : "");
