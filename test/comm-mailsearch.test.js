@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { MASTER, call, env, schema } from "./helpers.js";
+import { MASTER, admin, call, env, schema } from "./helpers.js";
 import { connectGmail } from "../src/comm/gmail.js";
 import { readGmail, searchGmail } from "../src/comm/mailsearch.js";
 
@@ -51,5 +51,15 @@ describe("recherche directe dans Gmail", () => {
   it("outil : Gmail non connecté, requête vide", async () => {
     expect(await call(MASTER, "comm_mail_search", { requete: "facture" })).toBe("Erreur : Gmail non connecté.");
     expect(await call(MASTER, "comm_mail_search", {})).toMatch(/^Erreur : /);
+  });
+
+  it("/admin : requête vide refusée, Gmail non connecté signalé ; onglet Mails dans la page", async () => {
+    expect((await admin("GET", "comm-mails?q=")).status).toBe(400);
+    const r = await admin("GET", "comm-mails?q=facture");
+    expect(r.status).toBe(409);
+    expect((await admin("GET", "comm-mails/abc")).status).toBe(409);
+    const { adminPage } = await import("../src/admin/page.js");
+    const h = adminPage("test@exemple.fr");
+    for (const t of ['["mails", "Mails"]', "comm-mails?", "Ouvrir dans Gmail"]) expect(h).toContain(t);
   });
 });
