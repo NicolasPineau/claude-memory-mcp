@@ -6,7 +6,7 @@ import { SETTINGS_META, commSettings, saveCommSettings, validateCommSettings } f
 import { budgetState } from "../../comm/claude.js";
 import { MODELS, capCost, fmtEur } from "../../comm/money.js";
 import { addFicheToGoogle, linkWithGoogle, splitWithGoogle } from "../../google/people.js";
-import { decidePair, deleteContacts, historyList, inactiveContacts, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../../google/cleanup.js";
+import { decidePair, deleteContacts, historyList, inactiveContacts, inactiveReadyAt, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../../google/cleanup.js";
 import { flooders, unsubscribe } from "../../comm/unsubscribe.js";
 import { now } from "../../util.js";
 import { readOnlyError } from "../placement.js";
@@ -199,7 +199,7 @@ export const COMM_FICHES_TOOLS = {
         switch (a.action) {
           case "indicateurs": {
             const k = await indicators(db);
-            return `${k.contacts} contacts · ${k.doublons_surs} doublons sûrs · ${k.doublons_douteux} douteux · ${k.sans_activite} sans activité depuis 2 ans · ${k.sans_nom} sans nom · ${k.a_garder} à garder\nActivité connue seulement par les canaux, depuis le ${(k.activite_connue_depuis || "?").slice(0, 10)}.`;
+            return `${k.contacts} contacts · ${k.doublons_surs} doublons sûrs · ${k.doublons_douteux} douteux · ${k.sans_activite === null ? `sans activité : connu à partir du ${(k.inactifs_fiables_le || "?").slice(0, 10)}` : `${k.sans_activite} sans activité depuis 2 ans`} · ${k.sans_nom} sans nom · ${k.a_garder} à garder\nActivité connue seulement par les canaux, depuis le ${(k.activite_connue_depuis || "?").slice(0, 10)}.`;
           }
           case "fusionner_surs": { const r = await mergeSure(db, env); return `ok ${r.merged} fusion(s) (annulables : historique)`; }
           case "doublon_suivant": {
@@ -209,7 +209,8 @@ export const COMM_FICHES_TOOLS = {
           }
           case "decider": await decidePair(db, env, String(a.a || ""), String(a.b || ""), a.decision, a.nom); return "ok";
           case "inactifs": {
-            const l = await inactiveContacts(db);
+            const l = await inactiveContacts(db), pret = await inactiveReadyAt(db);
+            if (!pret || pret > new Date().toISOString()) return `Pas encore fiable : activité connue seulement par les canaux, liste disponible à partir du ${(pret || "?").slice(0, 10)}.`;
             return l.length ? l.slice(0, 50).map((c) => `${c.resource} ${c.name || "(sans nom)"} ${keys(c)}`).join("\n") + (l.length > 50 ? `\n+ ${l.length - 50} autres` : "") + "\n(activité connue seulement par les canaux suivis)" : "Aucun.";
           }
           case "supprimer": { const r = await deleteContacts(db, env, (a.contacts || []).map(String)); return `ok ${r.deleted} supprimé(s) (corbeille Google, annulable)`; }

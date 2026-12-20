@@ -53,8 +53,21 @@ export async function duplicatePairs(db, at = new Date()) {
   return { sure, doubtful };
 }
 
+// Date à partir de laquelle la liste des contacts sans activité est fiable : l'activité n'est connue que par les canaux,
+// depuis la première fiche vue ; il faut donc INACTIVE_YEARS d'historique. null : aucun historique.
+export async function inactiveReadyAt(db) {
+  const since = await activitySince(db);
+  if (!since) return null;
+  const d = new Date(since);
+  d.setUTCFullYear(d.getUTCFullYear() + INACTIVE_YEARS);
+  return d.toISOString();
+}
+
 // Contacts sans activité depuis 2 ans : aucune fiche rattachée n'a écrit ni reçu de message sur un canal depuis.
+// Vide tant que l'historique ne couvre pas 2 ans (sinon tout le carnet serait proposé à la suppression).
 export async function inactiveContacts(db, at = new Date()) {
+  const ready = await inactiveReadyAt(db);
+  if (!ready || ready > at.toISOString()) return [];
   const limit = new Date(at.getTime() - INACTIVE_YEARS * 365.25 * 86400_000).toISOString();
   return (await db.prepare(`SELECT g.* FROM google_contacts g WHERE g.keep = 0 AND NOT EXISTS (
       SELECT 1 FROM google_contact_keys k JOIN comm_identities i ON i.key = k.key JOIN comm_contacts c ON c.id = i.contact_id
@@ -79,7 +92,8 @@ export async function indicators(db, at = new Date()) {
   return {
     contacts: (await db.prepare("SELECT COUNT(*) n FROM google_contacts").first()).n,
     doublons_surs: sure.length, doublons_douteux: doubtful.length,
-    sans_activite: (await inactiveContacts(db, at)).length,
+    sans_activite: (await inactiveReadyAt(db)) > at.toISOString() ? null : (await inactiveContacts(db, at)).length,
+    inactifs_fiables_le: await inactiveReadyAt(db),
     sans_nom: (await db.prepare("SELECT COUNT(*) n FROM google_contacts WHERE name = ''").first()).n,
     a_garder: (await db.prepare("SELECT COUNT(*) n FROM google_contacts WHERE keep = 1").first()).n,
     activite_connue_depuis: await activitySince(db),

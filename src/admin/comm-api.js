@@ -14,7 +14,7 @@ import { generateKey, sha256hex } from "../auth/keys.js";
 import { MODES } from "../comm/fiches.js";
 import { addFicheToGoogle, contactsState, linkWithGoogle, splitWithGoogle, syncContacts } from "../google/people.js";
 import { TOP, ficheDetail, listFiches, searchIdentities, updateFiche, volumesSince } from "../comm/fiche-view.js";
-import { activitySince, decidePair, deleteContacts, historyList, inactiveContacts, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../google/cleanup.js";
+import { activitySince, decidePair, deleteContacts, historyList, inactiveContacts, inactiveReadyAt, indicators, markKeep, mergeSure, nameContact, namelessContacts, nextDoubtful, undo } from "../google/cleanup.js";
 import { flooders, unsubscribe } from "../comm/unsubscribe.js";
 
 // ------------------------------------------------------------------ /admin/api/comm* : page « Canaux »
@@ -228,7 +228,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
     if (id === "surs" && m === "POST") return jsonOk({ ok: true, ...(await g(() => mergeSure(db, env))) });
     if (id === "douteux" && m === "GET") return jsonOk(await nextDoubtful(db));
     if (id === "decision" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, ...(await g(() => decidePair(db, env, String(b.a), String(b.b), b.decision, b.nom))) }); }
-    if (id === "inactifs" && m === "GET") return jsonOk({ contacts: await inactiveContacts(db), depuis: await activitySince(db) });
+    if (id === "inactifs" && m === "GET") return jsonOk({ contacts: await inactiveContacts(db), depuis: await activitySince(db), fiable_le: await inactiveReadyAt(db) });
     if (id === "supprimer" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, ...(await g(() => deleteContacts(db, env, (b.contacts || []).map(String)))) }); }
     if (id === "garder" && m === "POST") { const b = await body(request); return jsonOk({ ok: true, n: await markKeep(db, (b.contacts || []).map(String), b.garder !== false) }); }
     if (id === "sans-nom" && m === "GET") return jsonOk({ contacts: await namelessContacts(db) });

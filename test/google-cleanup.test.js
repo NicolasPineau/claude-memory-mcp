@@ -29,7 +29,9 @@ async function setup() {
 describe("ménage du carnet Google", () => {
   it("indicateurs ; doublons sûrs fusionnés d'un coup ; annuler recrée le contact", async () => {
     const g = await setup();
-    expect(await indicators(env.DB)).toMatchObject({ contacts: 6, doublons_surs: 1, doublons_douteux: 1, sans_nom: 1, sans_activite: 5 });
+    expect(await indicators(env.DB)).toMatchObject({ contacts: 6, doublons_surs: 1, doublons_douteux: 1, sans_nom: 1, sans_activite: null });
+    await env.DB.prepare("UPDATE comm_contacts SET created_at = '2023-01-01T00:00:00Z'").run();
+    expect((await indicators(env.DB)).sans_activite).toBe(5);
     const r = await mergeSure(env.DB, ENV, { fetchFn: g.fetch });
     expect(r.merged).toBe(1);
     expect(g.people.has("people/1") !== g.people.has("people/2")).toBe(true);
@@ -59,8 +61,19 @@ describe("ménage du carnet Google", () => {
     expect(g.people.has("people/4")).toBe(false);
   });
 
+  it("sans activité : rien tant que l'historique couvre moins de 2 ans", async () => {
+    await setup();
+    await env.DB.prepare("UPDATE comm_contacts SET created_at = ?").bind(new Date().toISOString()).run();
+    expect(await inactiveContacts(env.DB)).toEqual([]);
+    const k = await indicators(env.DB);
+    expect(k.sans_activite).toBeNull();
+    expect(k.inactifs_fiables_le > new Date().toISOString()).toBe(true);
+  });
+
   it("sans activité depuis 2 ans : liste, « à garder », suppression ; sans nom : nom vu sur WhatsApp proposé et appliqué", async () => {
     const g = await setup();
+    await env.DB.prepare("UPDATE comm_contacts SET created_at = '2023-01-01T00:00:00Z'").run();
+    expect(await inactiveContacts(env.DB)).not.toEqual([]);
     const inactive = (await inactiveContacts(env.DB)).map((c) => c.resource);
     expect(inactive).not.toContain("people/5"); // Zoé a écrit sur WhatsApp
     await markKeep(env.DB, ["people/6"]);
