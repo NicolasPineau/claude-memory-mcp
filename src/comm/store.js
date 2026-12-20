@@ -120,8 +120,9 @@ const IDENTITY_SQL = "SELECT i.id AS identity_id, i.channel, i.address, i.label,
 // appels et notifications viennent du carnet du téléphone, qui peut mélanger plusieurs comptes : jamais repris.
 export const seenName = (channel, name) => (channel === "whatsapp" || channel === "gmail" ? name || "" : "");
 
-// Identités → fiches. `create` : [canal d'identité, adresse, nom vu] créés s'ils sont absents : une identité dont la clé
-// (numéro E.164, adresse mail) existe déjà rejoint cette fiche, sinon une nouvelle fiche (suivi auto) est créée.
+// Identités → fiches. `create` : [canal d'identité, adresse, nom vu, sans création] créés s'ils sont absents : une identité
+// dont la clé (numéro E.164, adresse mail) existe déjà rejoint cette fiche, sinon une nouvelle fiche (suivi auto) est créée.
+// « Sans création » (robots : mails hors onglet Principale) : seulement retrouvée si elle existe (fiche créée à la main).
 // Le nom vu est mis à jour quand il change. Renvoie Map(« canal␟adresse » → fiche).
 export async function identities(db, create, groupOf) {
   const keys = [...new Set(create.map(([c, a]) => c + SEP + a))];
@@ -129,8 +130,9 @@ export async function identities(db, create, groupOf) {
   let rows = await selectIn(db, IDENTITY_SQL, keys);
   const found = new Map(rows.map((r) => [r.channel + SEP + r.address, r]));
   const missing = new Map();
-  for (const [c, a, n] of create) {
+  for (const [c, a, n, lookupOnly] of create) {
     const k = c + SEP + a;
+    if (lookupOnly) continue;
     if (!found.has(k) && !missing.has(k)) missing.set(k, [c, a, n, identityKey(c, a)]);
     else if (missing.has(k) && n && !missing.get(k)[2]) missing.get(k)[2] = n;
   }
@@ -186,6 +188,8 @@ const counterpartAddress = (channel, sourceId) => {
   return channel === "notification" ? null : sourceId;
 };
 
+export const isRobot = (m) => m.channel === "gmail" && m.categorie === "autre";
+
 // Stocke un lot de messages normalisés (déjà validés). `chats` : conversations vues sans message (découverte).
 // Renvoie { accepted (nouveaux messages gardés), duplicates (déjà en base), ignored (écartés par le suivi), last }.
 export async function ingest(db, messages, { chats = [], at = new Date() } = {}) {
@@ -201,7 +205,9 @@ export async function ingest(db, messages, { chats = [], at = new Date() } = {})
 
   // Identités : auteurs des messages reçus, et personne en face de chaque conversation privée.
   const create = [];
-  for (const m of messages) if (!m.from_me && m.author.address) create.push([idChannel(m.channel), m.author.address, seenName(m.channel, m.author.name)]);
+  // Un robot (mail hors onglet Principale : autres onglets, newsletters, noreply) ne crée pas de fiche : il reste dans les
+  // expéditeurs (volume, désinscription). Une fiche créée à la main pour son adresse est retrouvée.
+  for (const m of messages) if (!m.from_me && m.author.address) create.push([idChannel(m.channel), m.author.address, seenName(m.channel, m.author.name), isRobot(m)]);
   for (const c of allChats) {
     const addr = c.kind === "prive" && counterpartAddress(c.channel, c.source_id);
     if (addr) create.push([idChannel(c.channel), addr, seenName(c.channel, c.name)]);

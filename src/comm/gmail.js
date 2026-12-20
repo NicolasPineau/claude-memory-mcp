@@ -133,8 +133,8 @@ export function normalizeGmail(m, me, withBody) {
 
 // Toujours écarté : spam, corbeille, rappels de Google Agenda.
 export const isNoise = (m) => (m.labelIds || []).some((l) => SKIP_LABELS.includes(l)) || /^calendar-notification@google\.com$/i.test(parseFrom(header(m, "From")).address);
-// Hors onglet Principale : autres onglets, newsletters, robots « noreply ».
-export const isOtherTab = (m) => (m.labelIds || []).some((l) => OTHER_TABS.includes(l)) || !!header(m, "List-Unsubscribe") || /^(no-?reply|ne-?pas-?repondre)/i.test(parseFrom(header(m, "From")).address);
+// Hors onglet Principale : autres onglets, newsletters, robots (noreply, notifications). Un tel expéditeur n'a pas de fiche.
+export const isOtherTab = (m) => (m.labelIds || []).some((l) => OTHER_TABS.includes(l)) || !!header(m, "List-Unsubscribe") || /^(no-?reply|ne-?pas-?repondre|do-?not-?reply|notifications?@|mailer-daemon)/i.test(parseFrom(header(m, "From")).address);
 
 // Lit les messages `ids`, ne demande le corps que pour les mails gardés par le suivi, et les stocke.
 async function readMessages(db, fetchFn, access, ids, me, at) {
@@ -152,8 +152,8 @@ async function readMessages(db, fetchFn, access, ids, me, at) {
   const out = [];
   for (const m of kept) {
     const meta = normalizeGmail(m, me, false);
-    // Expéditeur inconnu : nouvelle fiche, en suivi automatique.
-    const author = meta.from_me ? null : fiches.get(meta.author.address) || { mode: "auto", channels_off: "" };
+    // Expéditeur inconnu : nouvelle fiche, en suivi automatique ; un robot n'en a pas.
+    const author = meta.from_me ? null : fiches.get(meta.author.address) || (meta.categorie === "autre" ? null : { mode: "auto", channels_off: "" });
     const wanted = keepMessage(meta, { s, at, chat: { kind: "fil", mode: "auto" }, author, threadKept: keptThreads.has(m.threadId) });
     if (wanted && m.threadId) keptThreads.add(m.threadId);
     out.push(wanted ? normalizeGmail(await api(fetchFn, access, `/messages/${encodeURIComponent(m.id)}?format=full`), me, true) : meta);
