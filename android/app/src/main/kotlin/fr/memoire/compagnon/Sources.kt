@@ -60,6 +60,34 @@ fun missedCalls(c: Context): List<Message> {
     return out
 }
 
+// SMS envoyés depuis le dernier passage (permission READ_SMS, déjà demandée) : lus dans la boîte d'envoi du téléphone, à
+// chaque passage du SyncWorker et dès qu'elle change (NotificationService). Les messages RCS n'y sont pas.
+@Synchronized
+fun sentSms(c: Context): List<Message> {
+    if (c.checkSelfPermission(android.Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return emptyList()
+    val since = Prefs.lastSentSms(c)
+    val out = mutableListOf<Message>()
+    var last = since
+    try {
+        c.contentResolver.query(
+            Telephony.Sms.Sent.CONTENT_URI, arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.DATE, Telephony.Sms.BODY),
+            "${Telephony.Sms.DATE} > ?", arrayOf(since.toString()), "${Telephony.Sms.DATE} ASC",
+        )?.use { cur ->
+            while (cur.moveToNext()) {
+                val address = cur.getString(0) ?: ""
+                val date = cur.getLong(1)
+                val body = cur.getString(2) ?: ""
+                if (date > last) last = date
+                if (address.isBlank() || Filters.containsValidationCode(body)) continue
+                out += Convert.fromSentSms(address, body, date, contactName(c, address))
+            }
+        }
+    } catch (e: Exception) { return emptyList() }
+    OutQueue.add(c, out)
+    if (last > since) Prefs.setLastSentSms(c, last)
+    return out
+}
+
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) SyncWorker.schedule(context)

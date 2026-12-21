@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
         fun section(t: String) = TextView(this).apply { text = t; textSize = 17f; setPadding(0, pad, 0, pad / 4) }
 
         col.addView(TextView(this).apply { text = "Memory compagnon"; textSize = 22f })
-        col.addView(note("Envoie à ta mémoire les SMS reçus, les appels manqués et les notifications. Le serveur suit automatiquement les numéros actifs depuis 30 jours (réglable par fiche dans /admin › Canaux). L'appli ne reçoit aucune commande."))
+        col.addView(note("Envoie à ta mémoire les SMS reçus et envoyés, les appels manqués et les notifications. Le serveur suit automatiquement les numéros actifs depuis 30 jours (réglable par fiche dans /admin › Canaux). L'appli ne reçoit aucune commande."))
         col.addView(status)
 
         col.addView(section("1. Configuration"))
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
         col.addView(button("Enregistrer") { save() })
 
         col.addView(section("2. Autorisations"))
-        col.addView(note("SMS et journal d'appels : lire les SMS reçus et les appels manqués. Contacts : afficher un nom plutôt qu'un numéro. Le Worker ne garde le texte que pour les contacts suivis."))
+        col.addView(note("SMS et journal d'appels : lire les SMS reçus et envoyés, et les appels manqués. Contacts : afficher un nom plutôt qu'un numéro. Le Worker ne garde le texte que pour les contacts suivis."))
         col.addView(button("Autoriser SMS, journal d'appels, contacts") { askPerms.launch(perms) })
         col.addView(note("Notifications : lire celles des applis (LinkedIn, Messenger…). Android 13 et plus : d'abord Paramètres › Applis › Memory compagnon › ⋮ › Autoriser les paramètres restreints."))
         col.addView(button("Accès aux notifications") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
         col.addView(button("Ne pas optimiser la batterie") { batteryExemption() })
 
         col.addView(section("3. Envoi"))
-        col.addView(button("Envoyer maintenant") { thread { missedCalls(this); SyncWorker.flush(this); runOnUiThread { refresh() } } })
+        col.addView(button("Envoyer maintenant") { thread { missedCalls(this); sentSms(this); SyncWorker.flush(this); runOnUiThread { refresh() } } })
         col.addView(label("Exclusions : un nom de paquet par ligne (ntfy, applis déjà couvertes, banques…)")); col.addView(exclusions)
         col.addView(button("Enregistrer les exclusions") { Prefs.setExclusions(this, exclusions.text.toString()); toast("Exclusions enregistrées") })
         setContentView(ScrollView(this).apply { addView(col) })

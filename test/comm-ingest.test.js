@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { admin, env, schema, usage } from "./helpers.js";
+import { MASTER, admin, call as call_mcp, env, schema, usage } from "./helpers.js";
 import { runComm } from "../src/comm/run.js";
 
 beforeEach(schema);
@@ -9,6 +9,7 @@ const q = (sql, ...p) => env.DB.prepare(sql).bind(...p).all().then((r) => r.resu
 const post = (key, body, raw) => SELF.fetch("https://memory.test/comm/ingest", {
   method: "POST", headers: { "content-type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) }, body: raw ?? JSON.stringify(body),
 });
+const call_ = (name, args) => call_mcp(MASTER, name, args);
 const recent = () => new Date(Date.now() - 3600_000).toISOString().slice(0, 19) + "Z";
 const sms = (o = {}) => ({ channel: "sms", source_id: "sms:" + Math.random(), chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" }, from_me: false, sent_at: recent(), text: "Tu peux me rappeler ?", ...o });
 const call = (o = {}) => ({ channel: "call", source_id: "call:+33600000001:1", chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" }, from_me: false, sent_at: recent(), text: "[appel manqué]", kind: "appel_manque", ...o });
@@ -56,6 +57,19 @@ describe("POST /comm/ingest", () => {
     expect((await q("SELECT channel, kind FROM comm_messages ORDER BY id"))).toEqual([{ channel: "sms", kind: "texte" }, { channel: "call", kind: "appel_manque" }, { channel: "sms", kind: "texte" }, { channel: "call", kind: "appel_manque" }]);
     expect((await q("SELECT last_seen_at FROM comm_devices"))[0].last_seen_at).toBeTruthy();
     expect((await q("SELECT status FROM comm_accounts WHERE channel = 'sms'"))[0].status).toBe("connecte");
+  });
+
+  it("SMS envoyé : gardé comme « moi » dans la conversation du numéro ; la réponse n'est plus attendue", async () => {
+    const { cle } = await device();
+    const at = (min) => new Date(Date.now() - min * 60_000).toISOString().slice(0, 19) + "Z";
+    await post(cle, { messages: [sms({ source_id: "s1", sent_at: at(30) })] });
+    await env.DB.prepare("UPDATE comm_messages SET needs_reply = 1").run();
+    expect(await call_("comm_pending_replies")).toMatch(/Tu peux me rappeler/);
+    const r = await (await post(cle, { messages: [sms({ source_id: "sms-envoye:1", from_me: true, author: { address: "", name: "moi" }, text: "Je t'appelle", sent_at: at(10) })] })).json();
+    expect(r).toMatchObject({ accepted: 1, rejected: 0 });
+    expect(await q("SELECT author_name, from_me FROM comm_messages ORDER BY sent_at")).toEqual([{ author_name: "+33600000001", from_me: 0 }, { author_name: "moi", from_me: 1 }]);
+    expect((await q("SELECT COUNT(*) n FROM comm_chats"))[0].n).toBe(1);
+    expect(await call_("comm_pending_replies")).toBe("Aucune réponse en attente.");
   });
 
   it("canal Téléphone coupé : rien n'est gardé", async () => {
