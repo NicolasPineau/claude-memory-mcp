@@ -25,6 +25,19 @@ export const excerpt = (t, n = 160) => {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
 };
 
+// Urgent : fiche Critique, action demandée sous 24 h d'après le message, ou échéance dans les 24 h. Une alerte dont
+// l'échéance est passée n'est plus urgente. Dates en heure de Paris, calculées ici : la condition ne contient aucun texte externe.
+export function urgentSql(at = new Date()) {
+  const a = parisNow(at), b = parisNow(new Date(at.getTime() + 86400_000));
+  const passed = `(a.event_date IS NOT NULL AND a.event_date || ' ' || COALESCE(a.event_time, '23:59') < '${a.date} ${a.time}')`;
+  const soon = `(a.event_date IS NOT NULL AND a.event_date || ' ' || COALESCE(a.event_time, '00:00') <= '${b.date} ${b.time}')`;
+  return `(a.priority = 'critique' OR ((a.urgent = 1 OR ${soon}) AND NOT ${passed}))`;
+}
+
+export async function urgentAlerts(db, acl, scope, at = new Date()) {
+  return (await db.prepare(`SELECT a.id, a.summary, ch.channel, ch.name AS chat_name ${ALERT_FROM} WHERE a.level = 'alerte' AND a.handled_at IS NULL AND ${urgentSql(at)} AND ${acl.sqlIn(MSG_GROUP, scope)} ORDER BY a.created_at DESC`).all()).results;
+}
+
 export async function openAlertCount(db, acl, scope, extra = "1") {
   return (await db.prepare(`SELECT COUNT(*) n ${ALERT_FROM} WHERE a.level = 'alerte' AND a.handled_at IS NULL AND ${acl.sqlIn(MSG_GROUP, scope)} AND ${extra}`).first()).n;
 }
@@ -60,15 +73,18 @@ export async function healthLines(db, env = {}, at = new Date()) {
   return out;
 }
 
-// Ligne « Canaux » ajoutée aux rappels de list_projects (noms_seulement) ; "" si tout est à zéro.
+// Lignes ajoutées aux rappels de list_projects (noms_seulement) : « Urgent » (à dire dans toute conversation), puis
+// « Canaux » (compteurs, pour le mode coach) ; "" si tout est à zéro.
 export async function channelsLine(db, acl, scope, env = {}) {
   const alerts = await openAlertCount(db, acl, scope);
   const replies = (await pendingReplies(db, acl, scope)).length;
   const issues = acl.readable.size ? (await healthLines(db, env)).length : 0;
   if (!alerts && !replies && !issues) return "";
+  const urgent = alerts ? await urgentAlerts(db, acl, scope) : [];
+  const head = urgent.length ? `Urgent : ${urgent.slice(0, 3).map((a) => `#${a.id} ${CHANNEL_LABEL[a.channel] || a.channel} · ${a.chat_name} : ${excerpt(a.summary, 140)}`).join(" | ")}${urgent.length > 3 ? ` | + ${urgent.length - 3} autres` : ""}\n` : "";
   const parts = [];
   if (alerts) parts.push(`${alerts} alerte${alerts > 1 ? "s" : ""}`);
   if (replies) parts.push(`${replies} réponse${replies > 1 ? "s" : ""} en attente`);
   if (issues) parts.push(`${issues} panne${issues > 1 ? "s" : ""}`);
-  return `Canaux : ${parts.join(", ")} (comm_briefing)`;
+  return `${head}Canaux : ${parts.join(", ")} (comm_briefing)`;
 }

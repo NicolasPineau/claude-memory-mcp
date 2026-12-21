@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -243,6 +243,15 @@ async function migrate(db) {
         db.prepare(`DELETE FROM comm_contacts WHERE id IN (${q})`).bind(...part),
       ]);
     }
+  }
+
+  // v17 : secrétaire proactif. Où en est chaque conversation (texte tenu à jour par l'analyse), alertes urgentes, alertes
+  // closes par un autre message (raison, message qui le montre).
+  if (version < 17) {
+    for (const [t, c, d] of [
+      ["comm_chats", "state", "TEXT NOT NULL DEFAULT ''"], ["comm_chats", "state_at", "TEXT"],
+      ["comm_alerts", "urgent", "INTEGER NOT NULL DEFAULT 0"], ["comm_alerts", "closed_by", "INTEGER"], ["comm_alerts", "closed_reason", "TEXT NOT NULL DEFAULT ''"],
+    ]) await addColumn(db, t, c, d);
   }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();

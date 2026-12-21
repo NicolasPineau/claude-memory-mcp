@@ -4,7 +4,8 @@ import { MODELS, tariffSettings } from "./money.js";
 export const COMM_DEFAULTS = {
   comm_freq_critique: "30", // minutes entre deux analyses d'une conversation Critique
   comm_freq_important: "120", // minutes, Important
-  comm_heure_normal: "08:00", // heure de Paris de l'analyse quotidienne Normal
+  comm_freq_normal: "120", // minutes, Normal
+  comm_point_heure: "07:30", // heure de Paris du point du matin (ntfy)
   comm_delai_reponse_h: "24", // heures avant de signaler une réponse en attente
   comm_retention_jours: "90",
   comm_modele: "claude-haiku-5-5",
@@ -47,7 +48,8 @@ export const SETTINGS_META = [
   { key: "comm_profil", type: "text", min: 0, max: 2000, section: "Analyse", label: "Profil : qui tu es, tes rôles, ce qui compte pour toi (envoyé à l'IA qui trie)" },
   { key: "comm_freq_critique", type: "int", min: 15, max: 1440, choices: ["15", "30", "60", "120"], unit: "min", section: "Priorités", label: "Critique (pastille rouge) : analyse toutes les… ; alerte tout de suite, jour et nuit" },
   { key: "comm_freq_important", type: "int", min: 15, max: 1440, choices: ["30", "60", "120", "240", "480"], unit: "min", section: "Priorités", label: "Important (pastille violette) : analyse toutes les… ; alertes dans la plage horaire" },
-  { key: "comm_heure_normal", type: "hhmm", choices: hours(60), section: "Priorités", label: "Normal (pastille bleue) : analyse une fois par jour, à… (heure de Paris)" },
+  { key: "comm_freq_normal", type: "int", min: 15, max: 1440, choices: ["30", "60", "120", "240", "480", "1440"], unit: "min", section: "Priorités", label: "Normal (pastille bleue) : analyse toutes les… ; alertes dans la plage horaire" },
+  { key: "comm_point_heure", type: "hhmm", choices: hours(30), section: "Alertes", label: "Point du matin envoyé à… (heure de Paris)" },
   { key: "comm_alerte_debut", type: "hhmm", choices: hours(30), section: "Alertes", label: "Alertes Important et Normal à partir de…" },
   { key: "comm_alerte_fin", type: "hhmm", choices: hours(30), section: "Alertes", label: "…et jusqu'à" },
   { key: "comm_delai_reponse_h", type: "int", min: 1, max: 720, choices: ["4", "8", "12", "24", "48", "72"], unit: "h", section: "Alertes", label: "Réponse en attente signalée après…" },

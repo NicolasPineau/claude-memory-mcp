@@ -192,8 +192,8 @@ describe("outils MCP des canaux", () => {
 describe("ligne « Canaux » de list_projects", () => {
   it("présente avec les rappels, absente si tout est à zéro ou si la clé n'affiche pas les rappels", async () => {
     const { key } = await setup();
-    expect(await call(MASTER, "list_projects", { noms_seulement: true })).toMatch(/^Canaux : 2 alertes, 2 réponses en attente \(comm_briefing\)\n/);
-    expect(await call(key, "list_projects", { noms_seulement: true })).toMatch(/^Canaux : 1 alerte, 1 réponse en attente/);
+    expect(await call(MASTER, "list_projects", { noms_seulement: true })).toMatch(/^Urgent : #\d+ WhatsApp · Chefs scouts : Tentes à apporter samedi\nCanaux : 2 alertes, 2 réponses en attente \(comm_briefing\)\n/);
+    expect(await call(key, "list_projects", { noms_seulement: true })).toMatch(/^Urgent : #\d+ WhatsApp · Chefs scouts : Tentes à apporter samedi\nCanaux : 1 alerte, 1 réponse en attente/);
     await env.DB.prepare("UPDATE api_keys SET show_reminders = 0").run();
     expect(await call(key, "list_projects", { noms_seulement: true })).not.toMatch(/Canaux/);
     await env.DB.prepare("UPDATE comm_alerts SET handled_at = '2026-01-01T00:00:00Z'").run();

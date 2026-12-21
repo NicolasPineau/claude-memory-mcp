@@ -29,7 +29,7 @@ describe("migration v9 → v10", () => {
       await ensureSchema(env.DB);
       if (i === 0) await env.DB.prepare("UPDATE schema_meta SET value = '9' WHERE key = 'version'").run();
     }
-    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("16");
+    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("17");
     expect((await q("SELECT channel, status FROM comm_accounts ORDER BY channel")).map((r) => r.channel)).toEqual(["call", "gmail", "notification", "sms", "whatsapp"]);
   });
 });
@@ -205,11 +205,11 @@ describe("synchro WhatsApp", () => {
 
 describe("/admin : page Canaux", () => {
   it("réglages validés, état des canaux, alertes à traiter, groupe par défaut d'un canal", async () => {
-    expect((await admin("PUT", "comm-reglages", { comm_heure_normal: "25:00" })).status).toBe(400);
+    expect((await admin("PUT", "comm-reglages", { comm_point_heure: "25:00" })).status).toBe(400);
     expect((await admin("PUT", "comm-reglages", { comm_inconnu: 1 })).status).toBe(400);
-    expect((await admin("PUT", "comm-reglages", { comm_heure_normal: "07:30", comm_tokens_jour: 1000, comm_canal_gmail: false })).ok).toBe(true);
+    expect((await admin("PUT", "comm-reglages", { comm_point_heure: "07:30", comm_tokens_jour: 1000, comm_canal_gmail: false })).ok).toBe(true);
     let r = await admin("GET", "comm");
-    expect(r.reglages).toMatchObject({ comm_heure_normal: "07:30", comm_tokens_jour: "1000", comm_canal_gmail: "0", comm_freq_critique: "30" });
+    expect(r.reglages).toMatchObject({ comm_point_heure: "07:30", comm_tokens_jour: "1000", comm_canal_gmail: "0", comm_freq_critique: "30" });
     expect(r.canaux.find((c) => c.channel === "whatsapp")).toMatchObject({ status: "deconnecte" });
     const pro = await group("Pro");
     expect((await admin("PUT", "comm-canaux/gmail", { groupe_id: pro })).ok).toBe(true);
