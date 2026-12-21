@@ -34,6 +34,16 @@ object Convert {
         )
     }
 
+    // SMS envoyé : même conversation que les SMS reçus de ce numéro, auteur « moi ».
+    fun fromSentSms(address: String, body: String, sentAtMs: Long, contactName: String?): Message {
+        val num = e164(address)
+        val name = contactName?.takeIf { it.isNotBlank() } ?: num
+        return Message(
+            channel = "sms", sourceId = "sms-envoye:$num:$sentAtMs:" + hash(body),
+            chat = Chat(num, name), author = Author("", "moi"), fromMe = true, sentAtMs = sentAtMs, text = body.ifBlank { "[vide]" },
+        )
+    }
+
     fun fromMissedCall(number: String, atMs: Long, contactName: String?): Message {
         val num = e164(number).ifBlank { "inconnu" }
         val name = contactName?.takeIf { it.isNotBlank() } ?: num

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Lecture seule : SMS reçus, journal d'appels, nom des contacts, notifications. Aucune commande reçue du Worker. -->
+    <!-- Lecture seule : SMS reçus et envoyés, journal d'appels, nom des contacts, notifications. Aucune commande reçue du Worker. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />

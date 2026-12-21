@@ -49,6 +49,14 @@ object Prefs {
     }
     fun setLastCall(c: Context, ms: Long) = sp(c).edit().putLong("last_call", ms).apply()
 
+    // Dernier SMS envoyé déjà transmis ; à la première exécution : maintenant (aucun ancien SMS n'est envoyé).
+    fun lastSentSms(c: Context): Long {
+        val v = sp(c).getLong("last_sent_sms", 0L)
+        if (v == 0L) { val now = System.currentTimeMillis(); setLastSentSms(c, now); return now }
+        return v
+    }
+    fun setLastSentSms(c: Context, ms: Long) = sp(c).edit().putLong("last_sent_sms", ms).apply()
+
     fun exclusionsText(c: Context): String {
         val saved = sp(c).getString("exclusions", null) ?: return Filters.DEFAULT_EXCLUDED.sorted().joinToString("\n")
         // Liste enregistrée avant la V2 : Outlook y est ajouté une seule fois.

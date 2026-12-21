@@ -21,11 +21,12 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 // Envoi de la file au Worker : à la réception si le réseau est là, sinon toutes les 15 min (WorkManager), avec reprise à
-// délai croissant (WorkManager plafonne à 5 h). Appels manqués lus à chaque passage.
+// délai croissant (WorkManager plafonne à 5 h). Appels manqués et SMS envoyés lus à chaque passage.
 class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val c = applicationContext
         missedCalls(c)
+        sentSms(c)
         return when (flush(c)) {
             Outcome.RETRY -> Result.retry()
             else -> Result.success()

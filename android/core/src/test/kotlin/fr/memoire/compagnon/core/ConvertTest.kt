@@ -85,6 +85,17 @@ class ConvertTest {
     }
 
     @Test
+    fun smsEnvoye() {
+        val m = Convert.fromSentSms("06 12 34 56 78", "J'arrive", 1_766_052_000_000, "Paul")
+        assertTrue(m.fromMe)
+        assertEquals("+33612345678", m.chat.sourceId)
+        assertEquals("moi", m.author.name)
+        assertEquals(Convert.fromSms("+33612345678", "x", 1, null).chat.sourceId, m.chat.sourceId)
+        assertFalse(m.sourceId == Convert.fromSms("+33612345678", "J'arrive", 1_766_052_000_000, "Paul").sourceId)
+        assertTrue(m.toJson().contains("\"from_me\":true"))
+    }
+
+    @Test
     fun lots() {
         val items = List(250) { "{\"i\":$it}" }
         assertEquals(listOf(100, 100, 50), QueueRules.batches(items).map { it.size })

@@ -1,6 +1,6 @@
 # Memory compagnon (appli Android)
 
-Appli Android du module Communications de Memory. Elle lit les **SMS reçus**, les **appels manqués** et les
+Appli Android du module Communications de Memory. Elle lit les **SMS reçus et envoyés**, les **appels manqués** et les
 **notifications** des applis (LinkedIn, Messenger, Instagram…), puis les pousse au Worker
 (`POST /comm/ingest`). Elle ne reçoit aucune commande et n'envoie rien d'autre.
 
