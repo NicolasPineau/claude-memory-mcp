@@ -338,7 +338,7 @@ function commClient(qrMatrix) {
       }
       return '<input name="' + m.key + '" value="' + esc(v) + '" inputmode="decimal">' + (m.unit ? ' <span class="meta">' + esc(m.unit) + "</span>" : "");
     };
-    const pri = { comm_freq_critique: "critique", comm_freq_important: "important", comm_heure_normal: "normal" };
+    const pri = { comm_freq_critique: "critique", comm_freq_important: "important", comm_freq_normal: "normal" };
     let sec = "";
     $("#ctab").innerHTML = '<section class="card"><h2>Réglages du module</h2><form id="crf"><table class="rg">' + j.meta.map((m) => {
       const head = m.section !== sec ? '<tr><th colspan="2">' + esc(m.section) + "</th></tr>" : "";

@@ -38,7 +38,7 @@ describe("migration v2 → v12", () => {
       ],
       files: [{ id: "abc123def456", group_id: perso.id, storage: "d1" }], // contenu encore dans D1, à migrer vers R2
       kinds: ["note", "decision", "fait", "idee", "resume", "tache", "evenement", "recette"], // types par défaut + ceux déjà utilisés
-      version: "16",
+      version: "17",
     });
 
     resetSchemaCache();

@@ -157,7 +157,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
   if (res === "comm-alertes" && id && m === "PUT") {
     const b = await body(request);
     if (!(await db.prepare("SELECT 1 FROM comm_alerts WHERE id = ?").bind(Number(id)).first())) fail(404, "Alerte introuvable.");
-    if (b.traitee === false) await db.prepare("UPDATE comm_alerts SET handled_at = NULL WHERE id = ?").bind(Number(id)).run();
+    if (b.traitee === false) await db.prepare("UPDATE comm_alerts SET handled_at = NULL, closed_by = NULL, closed_reason = '' WHERE id = ?").bind(Number(id)).run();
     else await handleAlerts(db, [Number(id)]);
     return jsonOk({ ok: true });
   }

@@ -27,10 +27,12 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/identity.js` | Numéros E.164, clés d'identité (rapprochement WhatsApp / SMS / mail), nom affiché d'une fiche (Memory > Google > nom vu > adresse) |
 | `src/comm/fiches.js` | Fiches (personne tous canaux, groupe WhatsApp) : modes, interrupteurs, fusion, lier / séparer une identité |
 | `src/comm/collect.js` | Collecte des canaux (WhatsApp via `CommRelay`), état des comptes (`comm_accounts`) |
-| `src/comm/analyze.js` | Analyse par l'IA : tour par priorité, lots (80 messages, 12 000 caractères, < 100 000 tokens), réponse JSON validée, alertes et réponses attendues, échecs |
+| `src/comm/analyze.js` | Analyse par l'IA : tour par priorité, lots (80 messages, 12 000 caractères, < 100 000 tokens), réponse JSON validée, alertes et réponses attendues, clôture des points réglés (tous canaux), état de chaque conversation (`comm_chats.state`), échecs |
 | `src/comm/claude.js` | Appel à l'API Claude (sortie JSON, cache de prompt), coût par réponse, budget mensuel et plafond de tokens |
 | `src/comm/notify.js` | Alertes ntfy des canaux (plage horaire, envoi groupé), alertes système une seule fois, liens `/c/<jeton>`, `handleAlerts` (traiter une alerte retire aussi sa réponse en attente) |
 | `src/comm/run.js` | Passage du cron (minutes 00 et 30) : collecte, analyse, alertes ; reprises du relais après échec |
+| `src/comm/point.js` | Point du matin (ntfy, une fois par jour après `comm_point_heure`) : urgent, journée, réponses attendues, alertes réglées toutes seules ; sans appel à l'IA |
+| `src/comm/words.js` | Mots d'une recherche dans les messages : singulier, pluriel, préfixes |
 | `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, pannes `healthLines`, ligne « Canaux » de `list_projects`) |
 | `src/comm/file.js` | Rangement des infos « à ranger » : un souvenir par conversation et par projet (tag `canaux`), une ligne par info |
 | `src/comm/guard.js` | Plafond de minutes de container (coupure dure), purge de rétention quotidienne |

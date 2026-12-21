@@ -8,6 +8,7 @@ import { backfillGmail, backfillState, startGmailBackfill } from "./backfill.js"
 import { refreshRate } from "./money.js";
 import { commSettings, setSetting } from "./settings.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
+import { morningPoint } from "./point.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
 // ------------------------------------------------------------------ passage du module Communications (cron, minutes 00 et 30)
@@ -69,6 +70,7 @@ export async function runComm(db, env, { at = new Date(), relay = relayStub(env)
   await step("analyse", () => runAnalysis(db, env, { at, fetchFn, send }));
   await step("rangement", () => fileInfos(db, { at }));
   await step("alertes", () => sendCommAlerts(db, env, { at, send }));
+  await step("point", () => morningPoint(db, env, { at, send }));
   await step("appareils", () => silentDevices(db, env, at, send));
   await step("purge", () => purgeOnce(db, at));
   return out;

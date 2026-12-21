@@ -330,6 +330,8 @@ export async function deleteMessagesWhere(db, where, params = []) {
     stmts.push(db.prepare(`UPDATE comm_alerts SET message_id = NULL WHERE message_id IN (${q})`).bind(...part));
     stmts.push(db.prepare(`DELETE FROM comm_messages WHERE id IN (${q})`).bind(...part));
   }
+  // Une conversation dont il ne reste aucun message perd aussi son résumé (même durée de conservation).
+  if (ids.length) stmts.push(db.prepare("UPDATE comm_chats SET state = '', state_at = NULL WHERE state <> '' AND NOT EXISTS (SELECT 1 FROM comm_messages m WHERE m.chat_id = comm_chats.id)"));
   await batched(db, stmts, 30);
   return ids.length;
 }
