@@ -1,5 +1,5 @@
 import { now } from "../util.js";
-import { ingest, validateMessage } from "./store.js";
+import { UNREADABLE, ingest, validateMessage } from "./store.js";
 import { addUsage } from "./usage.js";
 import { SYNC_DEADLINE_MS } from "./relay.js";
 
@@ -24,7 +24,8 @@ export async function storeBatch(db, channel, messages, chats = [], at = new Dat
   }
   const r = await ingest(db, ok, { chats: chats.filter((c) => c?.source_id).map((c) => ({ ...c, channel })), at });
   if (r.accepted) await addUsage(db, { messages: r.accepted });
-  return { ...r, invalid };
+  const unreadable = ok.filter((m) => m.text === UNREADABLE).length;
+  return { ...r, invalid, ...(unreadable ? { unreadable } : {}) };
 }
 
 // Synchro WhatsApp : réveille le relais, stocke le lot, confirme (ack), met à jour l'état du compte.

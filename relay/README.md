@@ -4,7 +4,9 @@ Petit serveur Go qui lit un compte WhatsApp perso comme un appareil lié (WhatsA
 [whatsmeow](https://github.com/tulir/whatsmeow). Il tourne dans un Cloudflare Container piloté par le Durable Object
 `CommRelay` (`src/comm/relay.js`), réveillé seulement le temps d'une synchro, puis arrêté.
 
-- Lecture seule : aucun envoi, aucune modification du compte.
+- Lecture seule : aucun message envoyé, aucune modification du compte. Un message illisible (clé de chiffrement absente)
+  est redemandé à l'expéditeur, puis au téléphone du compte ; la synchro attend jusqu'à 20 s. S'il le reste, il est
+  transmis avec le texte « [message illisible : à lire sur le téléphone] », remplacé plus tard si le vrai arrive.
 - Sans état : la session (fichier SQLite de whatsmeow, gzip + base64) arrive avec chaque appel et repart dans la réponse.
 - Journaux : jamais de texte de message, seulement des compteurs.
 
@@ -22,6 +24,7 @@ Petit serveur Go qui lit un compte WhatsApp perso comme un appareil lié (WhatsA
 |---|---|
 | `server.go` | Routes HTTP, synchro, liaison par QR code |
 | `normalize.go` | Conversion vers le message normalisé (conversations ignorées, coupe à 4 000 caractères, médias) |
+| `unreadable.go` | Messages non déchiffrés : attente des renvois, signalement de ce qui reste illisible |
 | `session.go` | Session ↔ fichier SQLite |
 | `wa.go` | Interface avec la bibliothèque WhatsApp |
 | `wa_whatsmeow.go` | Implémentation whatsmeow (étiquette `whatsmeow`) |

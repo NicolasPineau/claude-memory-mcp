@@ -3,7 +3,7 @@ import { pendingRepliesSql, replyCutoff } from "./analyze.js";
 import { budgetState } from "./claude.js";
 import { CHANNEL_LABEL } from "./notify.js";
 import { commSettings } from "./settings.js";
-import { MSG_GROUP } from "./store.js";
+import { MSG_GROUP, UNREADABLE } from "./store.js";
 
 // ------------------------------------------------------------------ vues communes aux outils MCP du module Communications
 // Toutes les requêtes passent par MSG_GROUP (groupe de la conversation suivie, sinon du contact) et acl.sqlIn().
@@ -60,6 +60,9 @@ export async function healthLines(db, env = {}, at = new Date()) {
     if (gc.gc_scope !== "1") out.push("Contacts Google : reconnecte Google pour donner le droit sur les contacts (/admin › Canaux)");
     else if (gc.gc_error) out.push(`Contacts Google : ${gc.gc_error}`);
   }
+  // Messages WhatsApp non déchiffrés depuis 48 h : nombre seul (la conversation se lit avec comm_search « illisible »).
+  const unread = (await db.prepare("SELECT COUNT(*) n FROM comm_messages WHERE channel = 'whatsapp' AND text = ? AND sent_at >= ?").bind(UNREADABLE, new Date(at.getTime() - 2 * 86400_000).toISOString().slice(0, 19) + "Z").first()).n;
+  if (unread) out.push(`WhatsApp : ${unread} message${unread > 1 ? "s" : ""} illisible${unread > 1 ? "s" : ""} depuis 48 h, à lire sur le téléphone (comm_search « illisible »)`);
   const limit = new Date(at.getTime() - 86400_000).toISOString().slice(0, 19) + "Z";
   const silent = (await db.prepare("SELECT name FROM comm_devices WHERE revoked_at IS NULL AND COALESCE(last_seen_at, created_at) < ? ORDER BY name").bind(limit).all()).results;
   for (const d of silent) out.push(`Appli Android « ${d.name} » muette depuis plus de 24 h`);

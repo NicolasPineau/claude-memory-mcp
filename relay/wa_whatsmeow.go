@@ -3,7 +3,8 @@
 package main
 
 // Implémentation de WA avec whatsmeow (go.mau.fi/whatsmeow), compilée par le Dockerfile (-tags whatsmeow).
-// Lecture seule : aucun envoi de message, aucune modification du compte.
+// Lecture seule : aucun message envoyé à qui que ce soit, aucune modification du compte. Seules partent les demandes
+// techniques de renvoi d'un message illisible (à l'expéditeur, puis au téléphone du compte).
 
 import (
 	"context"
@@ -42,6 +43,8 @@ func (w *waClient) Open(ctx context.Context, path string) error {
 	w.store = c
 	w.client = whatsmeow.NewClient(dev, waLog.Noop)
 	w.client.EnableAutoReconnect = false
+	// Message illisible : si l'expéditeur ne le renvoie pas, il est demandé au téléphone du compte.
+	w.client.AutomaticMessageRerequestFromPhone = true
 	return nil
 }
 
@@ -103,6 +106,19 @@ func (w *waClient) isMe(addr string) bool {
 	return (st.ID != nil && j.User == st.ID.User) || (!st.LID.IsEmpty() && j.User == st.LID.User)
 }
 
+// address : conversation et auteur d'un message, ramenés aux numéros.
+func (w *waClient) address(i types.MessageInfo) (chat, sender types.JID) {
+	chat, sender = i.Chat, w.pn(i.Sender, i.SenderAlt)
+	if !i.IsGroup {
+		alt := i.SenderAlt
+		if i.IsFromMe {
+			alt = i.RecipientAlt
+		}
+		chat = w.pn(chat, alt)
+	}
+	return
+}
+
 func (w *waClient) raw(e *events.Message) RawMessage {
 	text, media, ci := content(e.Message)
 	reply, mentionsMe := ci.GetStanzaID(), false
@@ -112,14 +128,7 @@ func (w *waClient) raw(e *events.Message) RawMessage {
 		}
 	}
 	replyToMe := reply != "" && w.isMe(ci.GetParticipant())
-	chat, sender := e.Info.Chat, w.pn(e.Info.Sender, e.Info.SenderAlt)
-	if !e.Info.IsGroup {
-		alt := e.Info.SenderAlt
-		if e.Info.IsFromMe {
-			alt = e.Info.RecipientAlt
-		}
-		chat = w.pn(chat, alt)
-	}
+	chat, sender := w.address(e.Info)
 	return RawMessage{
 		ID: e.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(), SenderName: e.Info.PushName,
 		FromMe: e.Info.IsFromMe, Timestamp: e.Info.Timestamp, Text: text, Media: media, ReplyTo: reply,
@@ -133,13 +142,24 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessag
 	chats := map[string]RawChat{}
 	last := time.Now()
 	loggedOut, offline := false, false
+	unread := newUnreadable()
 	touch := func() { last = time.Now() }
 	w.client.AddEventHandler(func(evt any) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch v := evt.(type) {
 		case *events.Message:
-			msgs = append(msgs, w.raw(v))
+			m := w.raw(v)
+			msgs = append(msgs, m)
+			unread.read(m)
+			touch()
+		case *events.UndecryptableMessage:
+			// « hide » : réactions, votes… que WhatsApp lui-même n'affiche pas quand ils sont illisibles.
+			if v.DecryptFailMode != events.DecryptFailHide {
+				chat, sender := w.address(v.Info)
+				unread.add(RawMessage{ID: v.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(),
+					SenderName: v.Info.PushName, FromMe: v.Info.IsFromMe, Timestamp: v.Info.Timestamp}, time.Now())
+			}
 			touch()
 		case *events.HistorySync:
 			for _, conv := range v.Data.GetConversations() {
@@ -175,13 +195,13 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessag
 wait:
 	for {
 		mu.Lock()
-		quiet, lo, off := time.Since(last), loggedOut, offline
+		quiet, lo, off, retry := time.Since(last), loggedOut, offline, unread.waiting(time.Now())
 		mu.Unlock()
 		if lo {
 			return nil, nil, ErrLoggedOut
 		}
-		// Fin : file hors ligne reçue et 3 s de calme, ou `idle` sans rien de neuf.
-		if (off && quiet > 3*time.Second) || quiet > idle {
+		// Fin : file hors ligne reçue et 3 s de calme, ou `idle` sans rien de neuf. Un renvoi attendu prolonge l'attente.
+		if !retry && ((off && quiet > 3*time.Second) || quiet > idle) {
 			break
 		}
 		select {
@@ -222,7 +242,7 @@ wait:
 	for _, c := range chats {
 		list = append(list, c)
 	}
-	return msgs, list, nil
+	return append(msgs, unread.left()...), list, nil
 }
 
 func (w *waClient) StartPairing(ctx context.Context) (<-chan PairEvent, error) {

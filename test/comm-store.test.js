@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { admin, env, group, schema } from "./helpers.js";
 import { ensureSchema, resetSchemaCache } from "../src/db/schema.js";
-import { ingest, validateMessage } from "../src/comm/store.js";
+import { UNREADABLE, ingest, validateMessage } from "../src/comm/store.js";
+import { healthLines } from "../src/comm/briefing.js";
 import { collectWhatsApp, storeBatch } from "../src/comm/collect.js";
 import { linkIdentity, splitIdentity } from "../src/comm/fiches.js";
 import { listFiches, volumesSince } from "../src/comm/fiche-view.js";
@@ -131,6 +132,23 @@ describe("stockage et suivi automatique", () => {
     await ingest(env.DB, list);
     expect(await q("SELECT kind, channel, SUM(n) AS n FROM comm_activity GROUP BY kind ORDER BY kind")).toEqual([{ kind: "chat", channel: "whatsapp", n: 2 }, { kind: "contact", channel: "whatsapp", n: 2 }]);
     expect((await q("SELECT last_activity_at FROM comm_contacts"))[0].last_activity_at).toBe(T23);
+  });
+
+  it("message illisible : gardé et signalé, puis remplacé par le vrai texte (index et analyse compris), jamais l'inverse", async () => {
+    const bad = msg({ source_id: "u1", text: UNREADABLE, sent_at: ago(2) }), good = { ...bad, text: "Désolée, absente jeudi" };
+    expect(await storeBatch(env.DB, "whatsapp", [bad])).toMatchObject({ accepted: 1, unreadable: 1 });
+    expect((await healthLines(env.DB)).join("\n")).toMatch(/WhatsApp : 1 message illisible/);
+    await env.DB.prepare("UPDATE comm_messages SET analyzed = 1").run();
+    const r = await storeBatch(env.DB, "whatsapp", [good]);
+    expect(r).toMatchObject({ accepted: 1, duplicates: 0 });
+    expect(r.unreadable).toBeUndefined();
+    expect(await q("SELECT text, analyzed FROM comm_messages")).toEqual([{ text: good.text, analyzed: 0 }]);
+    expect((await q("SELECT rowid FROM comm_messages_fts WHERE comm_messages_fts MATCH 'desolee'")).length).toBe(1);
+    expect((await q("SELECT rowid FROM comm_messages_fts WHERE comm_messages_fts MATCH 'illisible'")).length).toBe(0);
+    expect(await storeBatch(env.DB, "whatsapp", [bad])).toMatchObject({ accepted: 0, duplicates: 1 });
+    expect(await storeBatch(env.DB, "whatsapp", [{ ...good, text: "autre" }])).toMatchObject({ accepted: 0 });
+    expect((await q("SELECT text FROM comm_messages"))[0].text).toBe(good.text);
+    expect((await healthLines(env.DB)).join("\n")).not.toMatch(/illisible/);
   });
 
   it("mentions et réponses à mes messages gardées (flags)", async () => {

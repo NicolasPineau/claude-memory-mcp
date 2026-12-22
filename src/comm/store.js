@@ -11,6 +11,8 @@ import { commSettings } from "./settings.js";
 // (channel, source_id) unique.
 export const CHANNELS = ["whatsapp", "gmail", "sms", "call", "notification", "telegram", "signal"];
 export const CHAT_KINDS = ["prive", "groupe", "fil", "salon"];
+// Message WhatsApp reçu mais non déchiffré (même valeur que unreadableText dans relay/unreadable.go).
+export const UNREADABLE = "[message illisible : à lire sur le téléphone]";
 export const MSG_KINDS = ["texte", "photo", "vocal", "video", "document", "appel_manque", "autre"];
 export const PRIORITIES = ["critique", "important", "normal"];
 // flags d'un message : mention de Nicolas, réponse à l'un de ses messages (relais WhatsApp).
@@ -315,6 +317,15 @@ export async function ingest(db, messages, { chats = [], at = new Date(), volume
     if (!r.meta.changes) return;
     const k = keepList[i];
     fts.push(db.prepare("INSERT OR REPLACE INTO comm_messages_fts(rowid, text, author, chat) VALUES (?,?,?,?)").bind(r.meta.last_row_id, k.m.text, name(k), k.chat.name || k.m.chat.name || ""));
+  });
+  // Message d'abord illisible, enfin déchiffré : le vrai texte remplace l'avis, et le message repasse à l'analyse.
+  const fixed = keepList.filter((k, i) => k.m.channel === "whatsapp" && !res[i].meta.changes && k.m.text !== UNREADABLE);
+  const upd = await batched(db, fixed.map((k) => db.prepare("UPDATE comm_messages SET text = ?, kind = ?, reply_to = ?, flags = ?, analyzed = 0 WHERE channel = ? AND source_id = ? AND text = ? RETURNING id")
+    .bind(k.m.text, k.m.kind, k.m.reply_to, k.m.flags || 0, k.m.channel, k.m.source_id, UNREADABLE)));
+  upd.forEach((r, i) => {
+    if (!r.results?.length) return;
+    const k = fixed[i];
+    fts.push(db.prepare("INSERT OR REPLACE INTO comm_messages_fts(rowid, text, author, chat) VALUES (?,?,?,?)").bind(r.results[0].id, k.m.text, name(k), k.chat.name || k.m.chat.name || ""));
   });
   await batched(db, fts);
   return { accepted: fts.length, duplicates: keepList.length - fts.length, ignored, last };
