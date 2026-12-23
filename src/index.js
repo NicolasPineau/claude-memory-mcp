@@ -29,6 +29,7 @@ export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
 import { isCommMinute, runComm } from "./comm/run.js";
 import { handleIngest } from "./comm/ingest.js";
+import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
 
 // ------------------------------------------------------------------ routage
 export default {
@@ -83,6 +84,12 @@ export default {
       return handleIngest(request, env);
     }
 
+    // Appels « Claude » : POST /appel/etat, le téléphone dit si l'appel est décroché, refusé ou manqué (clé d'appareil, quota vérifié).
+    if (parts.length === 2 && parts[0] === "appel" && parts[1] === "etat") {
+      await ensureSchema(db);
+      return handleCallState(request, env);
+    }
+
     // Liens des alertes des canaux : /c/<jeton signé>[/traite].
     if (parts[0] === "c" && (parts.length === 2 || parts.length === 3)) {
       await ensureSchema(db);
@@ -120,6 +127,12 @@ export default {
       await ensureSchema(env.DB);
       if ((await checkQuota(env.DB, env)).blocked.length) { console.log("Cron : quota atteint, rien n'est fait"); return; }
       const at = new Date(controller.scheduledTime);
+      // Cron de chaque minute : seulement les appels « Claude ». Le journal n'est écrit que s'il se passe quelque chose.
+      if (controller.cron === CALLS_CRON) {
+        const r = await runCalls(env.DB, env, { at });
+        if (r.nouveaux || r.clos || r.sonne) console.log("appels :", JSON.stringify(r));
+        return;
+      }
       console.log("synchro Google :", JSON.stringify(await syncGoogle(env.DB, env, { at })));
       console.log(`alertes : ${await runAlerts(env.DB, env, { at })} envoyée(s)`);
       // Module Communications : aux minutes 00 et 30 (collecte, analyse, alertes). Journal sans texte de message.

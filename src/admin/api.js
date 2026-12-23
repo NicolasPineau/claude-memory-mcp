@@ -8,6 +8,7 @@ import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, 
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
 import { CommApiError, commApi } from "./comm-api.js";
+import { callsApi } from "./calls-api.js";
 
 export const likeArg = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
 
@@ -187,6 +188,12 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       if (e instanceof CommApiError) throw new ApiError(e.status, e.message);
       throw e;
     }
+  }
+
+  // --- appels « Claude » (page « Appels ») : src/admin/calls-api.js
+  if (res.startsWith("appels")) {
+    const r = await callsApi(request, db, path, (status, msg) => { throw new ApiError(status, msg); });
+    if (r) return r;
   }
 
   // --- consommation et sauvegardes
