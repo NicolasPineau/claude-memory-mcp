@@ -7,6 +7,7 @@ import { matches, parseDays, parseTime, quietNow } from "../src/calls/store.js";
 import { sha256hex } from "../src/auth/keys.js";
 import { adminPage } from "../src/admin/page.js";
 import { parisNow } from "../src/db/tasks.js";
+import { ensureSchema, resetSchemaCache } from "../src/db/schema.js";
 import worker from "../src/index.js";
 
 const db = env.DB;
@@ -104,6 +105,26 @@ describe("déclencheurs", () => {
     await alert(m, 1, "Léa est malade, à aller chercher");
     expect((await tick(1)).sonne).toBeTruthy(); // la règle prioritaire reprend l'appel différé
     expect(await calls()).toHaveLength(1);
+  });
+  it("alertes urgentes seulement : pas les ordinaires, ni celles d'une fiche critique, ni une échéance passée", async () => {
+    await rule({ type: "alerte", urgentes: true });
+    const add = async (summary, o = {}) => {
+      await alert(await message(summary, 0), 0, summary);
+      await run("UPDATE comm_alerts SET urgent = ?, priority = ?, event_date = ?, event_time = ? WHERE summary = ?", o.urgent ?? 0, o.priority ?? "normal", o.date ?? null, o.time ?? null, summary);
+    };
+    await add("Ordinaire"); await add("Fiche critique", { priority: "critique" }); await add("Passée", { urgent: 1, date: DAY, time: "11:00" });
+    expect((await tick(1)).nouveaux).toBe(0);
+    await add("Urgente", { urgent: 1, date: DAY, time: "18:00" });
+    expect((await tick(1)).nouveaux).toBe(1);
+    expect((await calls())[0].reason).toContain("Urgente");
+  });
+  it("un critère qui ne s'applique pas au type est refusé, jamais ignoré ; la v19 reprend ceux déjà posés", async () => {
+    expect(await call(MASTER, "call_rules", { action: "ajouter", type: "alerte", criticite: "critique" })).toMatch(/^Erreur : criticite ne vaut que/);
+    expect(await call(MASTER, "call_rules", { action: "ajouter", type: "message", cible: "Zoé", urgentes: true })).toMatch(/^Erreur : urgentes ne vaut que/);
+    await run("INSERT INTO call_rules(name, type, level_id, active, since, created_at, updated_at) SELECT 'r', 'alerte', id, 0, '', '', '' FROM task_levels LIMIT 1");
+    await run("UPDATE schema_meta SET value = '18' WHERE key = 'version'");
+    resetSchemaCache(); await ensureSchema(db);
+    expect(await q("SELECT urgent, level_id, active FROM call_rules")).toEqual([{ urgent: 1, level_id: null, active: 0 }]);
   });
   it("tâche critique en retard de 30 min ; repoussée puis de nouveau en retard, elle rappelle", async () => {
     await rule({ type: "tache_retard", delai_min: 30 });

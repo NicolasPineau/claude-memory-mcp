@@ -30,9 +30,12 @@ async function candidates(db, r, at) {
   const limit = ago(at, r.delay_min);
   const known = `NOT EXISTS (SELECT 1 FROM calls c WHERE c.ref_key = %K AND (c.override = 1 OR ${r.override ? 0 : 1}))`;
   if (r.type === "alerte") {
+    // Urgente : action attendue sous 24 h d'après l'analyse du message, échéance pas encore passée. La priorité de la fiche ne
+    // compte pas : sinon tout ce qu'écrit une personne « critique » ferait sonner.
+    const urgent = r.urgent ? `AND a.urgent = 1 AND NOT (a.event_date IS NOT NULL AND a.event_date || ' ' || COALESCE(a.event_time, '23:59') < '${parisKey(at)}')` : "";
     const rows = (await db.prepare(`SELECT a.id, a.message_id, a.summary, a.reason, ch.name AS chat, co.name AS contact, x.author_name AS author, ${MSG_GROUP} AS gid
       FROM comm_alerts a JOIN comm_chats ch ON ch.id = a.chat_id LEFT JOIN comm_messages x ON x.id = a.message_id LEFT JOIN comm_contacts co ON co.id = x.contact_id
-      WHERE a.level = 'alerte' AND a.handled_at IS NULL AND a.created_at >= ? AND a.created_at <= ?
+      WHERE a.level = 'alerte' AND a.handled_at IS NULL AND a.created_at >= ? AND a.created_at <= ? ${urgent}
       AND ${known.replace("%K", "CASE WHEN a.message_id IS NULL THEN 'alerte:' || a.id ELSE 'message:' || a.message_id END")} ORDER BY a.created_at LIMIT 500`)
       .bind(later(r.since, ago(at, 7 * 1440)), limit).all()).results;
     return rows.filter((a) => matches(r.target, a.chat, a.contact, a.author, a.summary) && matches(r.words, a.summary, a.reason))
