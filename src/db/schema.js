@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -271,6 +271,12 @@ async function migrate(db) {
       db.prepare("INSERT INTO call_rules(name, type, delay_min, since, created_at, updated_at) SELECT 'Tâche critique en retard', 'tache_retard', 30, ?1, ?1, ?1 WHERE NOT EXISTS (SELECT 1 FROM call_rules)").bind(ts),
       db.prepare("INSERT INTO call_quiet(name, kind, from_time, to_time, words, created_at, updated_at) SELECT v.n, v.k, v.f, v.t, v.w, ?1, ?1 FROM (SELECT 'Nuit' n, 'horaire' k, '22:00' f, '07:00' t, '' w UNION ALL SELECT 'Cours', 'agenda', '', '', 'cours') v WHERE NOT EXISTS (SELECT 1 FROM call_quiet)").bind(ts),
     ]);
+  }
+
+  // v19 : règle d'appel limitée aux alertes urgentes. Une criticité posée sur une règle d'alerte était ignorée : elle devient ce filtre.
+  if (version < 19) {
+    await addColumn(db, "call_rules", "urgent", "INTEGER NOT NULL DEFAULT 0");
+    await db.prepare("UPDATE call_rules SET urgent = 1, level_id = NULL WHERE type = 'alerte' AND level_id IS NOT NULL").run();
   }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();

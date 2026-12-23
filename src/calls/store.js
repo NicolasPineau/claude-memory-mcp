@@ -42,7 +42,7 @@ export const daysLabel = (d) => (d === "1234567" ? "tous les jours" : [...d].map
 
 // Champs d'une règle, à partir de l'existante `r` (modification) ou de rien (création). Renvoie { values } ou { error }.
 export async function ruleFields(db, b, r = null) {
-  const v = r ? { ...r } : { name: "", type: "", target: "", words: "", level_id: null, delay_min: 0, override: 0, active: 1 };
+  const v = r ? { ...r } : { name: "", type: "", target: "", words: "", level_id: null, urgent: 0, delay_min: 0, override: 0, active: 1 };
   if (b.type != null) v.type = text(b.type).toLowerCase();
   if (!Object.hasOwn(RULE_TYPES, v.type)) return { error: `type invalide (${Object.keys(RULE_TYPES).join(", ")}).` };
   if (b.cible != null) v.target = text(b.cible);
@@ -55,9 +55,16 @@ export async function ruleFields(db, b, r = null) {
   if (b.criticite != null) {
     const c = text(b.criticite);
     const l = c ? await db.prepare("SELECT id FROM task_levels WHERE name = ? COLLATE NOCASE").bind(c).first() : null;
+    if (c && v.type !== "tache_retard") return { error: "criticite ne vaut que pour tache_retard ; pour les alertes importantes seulement : urgentes." };
     if (c && !l) return { error: `criticité « ${c} » inconnue.` };
     v.level_id = l?.id ?? null;
   }
+  if (b.urgentes != null) {
+    if (bool(b.urgentes) && v.type !== "alerte") return { error: "urgentes ne vaut que pour le type alerte." };
+    v.urgent = bool(b.urgentes) ? 1 : 0;
+  }
+  if (v.type !== "tache_retard") v.level_id = null;
+  if (v.type !== "alerte") v.urgent = 0;
   if (b.outrepasse != null) v.override = bool(b.outrepasse) ? 1 : 0;
   if (b.active != null) v.active = bool(b.active) ? 1 : 0;
   if ((v.type === "sans_reponse" || v.type === "message") && !v.target && !v.words) return { error: "il faut une cible (personne ou groupe) ou des mots." };
@@ -71,13 +78,13 @@ export async function ruleFields(db, b, r = null) {
 export async function saveRule(db, v, old = null) {
   const ts = now();
   if (!old) {
-    const r = await db.prepare("INSERT INTO call_rules(name, type, target, words, level_id, delay_min, override, active, since, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(v.name, v.type, v.target, v.words, v.level_id, v.delay_min, v.override, v.active, ts, ts, ts).run();
+    const r = await db.prepare("INSERT INTO call_rules(name, type, target, words, level_id, urgent, delay_min, override, active, since, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(v.name, v.type, v.target, v.words, v.level_id, v.urgent, v.delay_min, v.override, v.active, ts, ts, ts).run();
     return r.meta.last_row_id;
   }
-  const rearm = (v.active && !old.active) || ["type", "target", "words", "level_id"].some((k) => v[k] !== old[k]);
-  await db.prepare("UPDATE call_rules SET name=?, type=?, target=?, words=?, level_id=?, delay_min=?, override=?, active=?, since=?, updated_at=? WHERE id=?")
-    .bind(v.name, v.type, v.target, v.words, v.level_id, v.delay_min, v.override, v.active, rearm ? ts : old.since, ts, old.id).run();
+  const rearm = (v.active && !old.active) || ["type", "target", "words", "level_id", "urgent"].some((k) => v[k] !== old[k]);
+  await db.prepare("UPDATE call_rules SET name=?, type=?, target=?, words=?, level_id=?, urgent=?, delay_min=?, override=?, active=?, since=?, updated_at=? WHERE id=?")
+    .bind(v.name, v.type, v.target, v.words, v.level_id, v.urgent, v.delay_min, v.override, v.active, rearm ? ts : old.since, ts, old.id).run();
   return old.id;
 }
 

@@ -13,7 +13,7 @@ const VISIBLE = (acl) => `(ref_kind = 'test' OR ${acl.sqlIn("group_id")})`;
 
 export const ruleLine = (r) => `#${r.id} ${r.name} — ${r.type}` + [
   r.target && ` · cible : ${r.target}`, r.words && ` · mots : ${r.words}`, r.type === "tache_retard" && ` · ${r.level || "niveau le plus critique"}`,
-  ` · ${r.delay_min ? `après ${r.delay_min} min` : "tout de suite"}`, r.override && " · même en silence", !r.active && " · coupée",
+  r.urgent && " · urgentes seulement", ` · ${r.delay_min ? `après ${r.delay_min} min` : "tout de suite"}`, r.override && " · même en silence", !r.active && " · coupée",
 ].filter(Boolean).join("");
 export const quietLine = (q) => `#${q.id} ${q.name} — ` + (q.kind === "horaire" ? `${daysLabel(q.days)} ${q.from_time}–${q.to_time}` : `rendez-vous « ${q.words} », ${q.duration_min} min`) + (q.active ? "" : " · coupée");
 export const STATUS_LABEL = { attente: "en attente", differe: "différé (silence)", sonne: "sonne", decroche: "décroché", manque: "manqué", refuse: "refusé", clos: "clos" };
@@ -48,9 +48,9 @@ const ACTION = str("liste (défaut), ajouter, modifier, supprimer");
 
 export const CALLS_TOOLS = {
   call_rules: {
-    description: `Règles qui font appeler l'utilisateur sur son téléphone (« appelle-moi si X m'écrit pour Y »), sur sa demande. \`type\` : alerte (alerte d'un canal qui parle de la cible) | sans_reponse (message qui attend une réponse depuis \`delai_min\`) | message (tout message reçu de la cible et/ou contenant \`mots\`) | tache_retard (tâche de \`criticite\` en retard de \`delai_min\`). \`cible\` : personne ou groupe ; virgule = ou. \`outrepasse\` : sonne même pendant une plage silencieuse. Une règle ne vaut que pour la suite.`,
+    description: `Règles qui font appeler l'utilisateur sur son téléphone (« appelle-moi si X m'écrit pour Y »), sur sa demande. \`type\` : alerte (alerte d'un canal qui parle de la cible ; \`urgentes\` : seulement celles qui demandent une action sous 24 h) | sans_reponse (message qui attend une réponse depuis \`delai_min\`) | message (tout message reçu de la cible et/ou contenant \`mots\`) | tache_retard (tâche de \`criticite\` en retard de \`delai_min\`). \`cible\` : personne ou groupe ; virgule = ou. \`outrepasse\` : sonne même pendant une plage silencieuse. Une règle ne vaut que pour la suite.`,
     annotations: DE,
-    inputSchema: { type: "object", properties: { action: ACTION, id: int("Règle à modifier ou supprimer"), type: str(Object.keys(RULE_TYPES).join(" | ")), cible: str("Personne ou groupe"), mots: str("Mots cherchés, séparés par des virgules"), delai_min: int("Délai en minutes"), criticite: str("Niveau des tâches (défaut : le plus critique)"), outrepasse: flag("Sonne même en silence"), active: flag("false = coupée"), nom: str("Nom de la règle") } },
+    inputSchema: { type: "object", properties: { action: ACTION, id: int("Règle à modifier ou supprimer"), type: str(Object.keys(RULE_TYPES).join(" | ")), cible: str("Personne ou groupe"), mots: str("Mots cherchés, séparés par des virgules"), delai_min: int("Délai en minutes"), urgentes: flag("Type alerte : seulement les urgentes"), criticite: str("Type tache_retard : niveau des tâches (défaut : le plus critique)"), outrepasse: flag("Sonne même en silence"), active: flag("false = coupée"), nom: str("Nom de la règle") } },
     run: (db, a, ctx) => edit(db, a, ctx, RULES),
   },
 
