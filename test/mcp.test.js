@@ -29,13 +29,14 @@ describe("protocole MCP", () => {
     expect(r.result.instructions).toContain("list_projects");
   });
 
-  it("expose les 32 outils dans l'ordre (clé maîtresse)", async () => {
+  it("expose les 36 outils dans l'ordre (clé maîtresse)", async () => {
     const r = await rpc("tools/list");
     expect(r.result.tools.map((t) => t.name)).toEqual([
       "recall", "remember", "read_memory", "update_memory", "forget",
       "list_projects", "set_project", "project_context", "list_tags", "add_task", "update_task", "list_tasks", "list_groups", "create_group",
       "attach_file", "prepare_upload", "read_file", "delete_file", "list_files",
       "comm_search", "comm_mail_search", "comm_ask", "comm_digest", "comm_alerts", "comm_pending_replies", "comm_briefing", "comm_contacts", "comm_follow", "comm_watch", "comm_settings", "comm_google_cleanup", "comm_unsubscribe",
+      "call_rules", "call_quiet", "call_log", "call_close",
     ]);
   });
 

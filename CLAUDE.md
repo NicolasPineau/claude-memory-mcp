@@ -6,7 +6,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 
 | Fichier | Rôle |
 |---|---|
-| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/comm/ingest`, `/<clé>/mcp` ; `scheduled` (Cron : synchro Google, alertes, puis module Communications aux minutes 00 et 30) |
+| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/comm/ingest`, `/appel/etat`, `/<clé>/mcp` ; `scheduled` (Cron de 15 min : synchro Google, alertes, puis module Communications aux minutes 00 et 30 ; Cron de chaque minute : appels « Claude » seulement) |
 | `src/config.js` | Constantes (version, tailles, durées) et `INSTRUCTIONS` envoyées à Claude |
 | `src/util.js` | Utilitaires purs : dates, tags, base64, réponses JSON, comparaison à temps constant |
 | `src/db/schema.js` | Schéma SQL et migrations, appliqués à la première requête (`ensureSchema`) |
@@ -16,6 +16,9 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/db/tasks.js` | Tâches : dates en heure de Paris, échéances et récurrences, ligne compacte, rappels du début de conversation, réglages (`settings`) |
 | `src/alerts/ntfy.js` | Alertes ntfy des tâches (Cron toutes les 15 min) : plages, relances, liens signés (HMAC, 7 jours) |
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
+| `src/calls/store.js` | Appels « Claude » : règles (`call_rules`), plages silencieuses (`call_quiet`), validation, comparaison de noms et de mots, plage en cours |
+| `src/calls/engine.js` | Appels « Claude » : moteur du Cron de chaque minute (sujets, report, sonnerie, relance unique, clôture), appel en cours en tête de `list_projects`, journal (`calls`), `POST /appel/etat`. L'envoi au téléphone (`deliver`) n'est pas encore branché |
+| `src/admin/calls-api.js`, `src/admin/calls-page.js` | `/admin/api/appels*` et page « Appels » (même principe que la page « Canaux ») |
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
 | `src/google/people.js` | Contacts Google du compte perso (API People, même connexion que Gmail, scope `contacts`) : copie locale (`google_contacts`, `google_contact_keys`), synchro incrémentale, noms et fusion des fiches, lier / séparer / ajouter côté Google |
 | `src/google/cleanup.js` | Ménage du carnet Google : indicateurs, doublons sûrs (fusion d'un bouton) et douteux (un par un), contacts sans activité depuis 2 ans, sans nom ; historique `google_history` pour annuler |
