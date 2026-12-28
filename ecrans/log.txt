@@ -1,0 +1,60 @@
+12-28 22:30:31.548   767   767 D InterruptionStateProvider: No FullScreenIntent: Expected to HUN: 0|fr.memoire.compagnon|2|appel|10145
+12-28 22:30:31.549   767   767 W NotifBindPipeline: Row is not set so pipeline will not run. notif = 0|fr.memoire.compagnon|2|appel|10145
+12-28 22:30:31.551   767   861 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 22:30:31.649   517  1687 D ConnectivityService: requestNetwork for uid/pid:10145/2846 activeRequest: null callbackRequest: 68 [NetworkRequest [ REQUEST id=69, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10145 RequestorUid: 10145 RequestorPkg: fr.memoire.compagnon] ]] callback flags: 0 priority: 2147483647
+12-28 22:30:31.652   517   698 D WifiNetworkFactory: got request NetworkRequest [ REQUEST id=69, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10145 RequestorUid: 10145 RequestorPkg: fr.memoire.compagnon] ]
+12-28 22:30:31.652   517   698 D UntrustedWifiNetworkFactory: got request NetworkRequest [ REQUEST id=69, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10145 RequestorUid: 10145 RequestorPkg: fr.memoire.compagnon] ]
+12-28 22:30:31.656   517   698 D OemPaidWifiNetworkFactory: got request NetworkRequest [ REQUEST id=69, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10145 RequestorUid: 10145 RequestorPkg: fr.memoire.compagnon] ]
+12-28 22:30:31.990   517   556 W ActivityTaskManager: Activity top resumed state loss timeout for ActivityRecord{12ca1a3 u0 fr.memoire.compagnon/.CoachActivity t12}
+12-28 22:30:31.998   517   556 W ActivityTaskManager: Activity pause timeout for ActivityRecord{12ca1a3 u0 fr.memoire.compagnon/.CoachActivity t12}
+12-28 22:30:33.423  2846  2846 D WM-WorkerWrapper: Starting work for fr.memoire.compagnon.SyncWorker
+12-28 22:30:34.018   517   553 I ActivityTaskManager: Displayed fr.memoire.compagnon/.CallActivity: +4s301ms
+12-28 22:30:34.040   517   557 I WindowManager: Screen frozen for +4s88ms due to Window{6048d4a u0 fr.memoire.compagnon/fr.memoire.compagnon.CallActivity}
+12-28 22:30:34.343   517  1786 W InputManager-JNI: Input channel object '6593993 Splash Screen fr.memoire.compagnon (client)' was disposed without first being removed with the input manager!
+12-28 22:30:35.137  1054  2501 W GCM     : Unexpected forwarded intent: Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) }
+12-28 22:30:35.137  1054  2504 W GCM     : Unexpected forwarded intent: Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) }
+12-28 22:30:35.145  1054  2501 I Fitness : OnPackageChangedOperation got intent: Intent { act=android.intent.action.PACKAGE_CHANGED dat=package:fr.memoire.compagnon flg=0x5000010 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) } [CONTEXT service_id=17 ]
+12-28 22:30:36.474  2846  2900 I WM-WorkerWrapper: Worker result SUCCESS for Work [ id=96b2139b-05d4-4197-8a44-3bdbfff76357, tags={ fr.memoire.compagnon.SyncWorker } ]
+12-28 22:30:36.905   517  2095 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.packageinstaller/com.android.packageinstaller.PackageInstalledReceiver
+12-28 22:30:36.905   517   564 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.gms/.games.chimera.GamesSystemBroadcastReceiverProxy
+12-28 22:30:36.905   517   564 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.gms/.gass.chimera.PackageChangeBroadcastReceiver
+12-28 22:30:36.905   517   564 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.gms/.chimera.GmsIntentOperationService$PersistentTrustedReceiver
+12-28 22:30:36.905   517   564 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.googlequicksearchbox/com.google.android.apps.gsa.googlequicksearchbox.GelStubAppWatcher
+12-28 22:30:36.969  1054  3028 I Fitness : OnPackageChangedOperation got intent: Intent { act=android.intent.action.PACKAGE_CHANGED dat=package:fr.memoire.compagnon flg=0x5000010 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) } [CONTEXT service_id=17 ]
+12-28 22:30:37.092  2846  3172 D ProfileInstaller: Installing profile for fr.memoire.compagnon
+12-28 22:30:37.596  3191  3191 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-28 22:30:37.602  3191  3191 I AndroidRuntime: Using default boot image
+12-28 22:30:37.603  3191  3191 I AndroidRuntime: Leaving lock profiling enabled
+12-28 22:30:37.768  3191  3191 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 22:30:39.343  3191  3191 D AndroidRuntime: Shutting down VM
+12-28 22:30:40.368   767   861 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 22:30:41.414   752   752 D MediaPlayerList: Name of package changed: fr.memoire.compagnon
+12-28 22:30:41.651   517   553 D CompanionDeviceManagerService: onPackageModified(packageName = fr.memoire.compagnon)
+12-28 22:30:41.796   954   954 D ImsResolver: maybeAddedImsService, packageName: fr.memoire.compagnon
+12-28 22:30:41.879  1054  3032 I Fitness : OnPackageChangedOperation got intent: Intent { act=android.intent.action.PACKAGE_CHANGED dat=package:fr.memoire.compagnon flg=0x45000010 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) } [CONTEXT service_id=17 ]
+12-28 22:30:42.227  1360  1360 I AndroidIME: AbstractIme.onActivate():86 PasswordIme.onActivate() : EditorInfo = inputType=Text imeActionName=UNSPECIFIED dump=[inputType=0x0 imeOptions=0x0 privateImeOptions=null actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=fr.memoire.compagnon autofillId=0 fieldId=-1 fieldName=null extras=null hintLocales=null contentMimeTypes=null ], IncognitoMode = false, DeviceLocked = false
+12-28 22:30:53.020   517   841 W InputManager-JNI: Input channel object '6048d4a fr.memoire.compagnon/fr.memoire.compagnon.CallActivity (client)' was disposed without first being removed with the input manager!
+12-28 22:30:56.372   517   906 W NotificationService: Toast already killed. pkg=fr.memoire.compagnon token=android.os.BinderProxy@d0e4b1a
+12-28 22:30:57.066   517  2095 I ActivityManager: Force stopping fr.memoire.compagnon appid=10145 user=0: from pid 4165
+12-28 22:30:57.068   517  2095 I ActivityManager: Killing 2846:fr.memoire.compagnon/u0a145 (adj 0): stop fr.memoire.compagnon due to from pid 4165
+12-28 22:30:57.073   517  2095 W ActivityTaskManager: Force removing ActivityRecord{12ca1a3 u0 fr.memoire.compagnon/.CoachActivity t12 f}}: app died, no saved state
+12-28 22:30:57.088   517  2095 W InputManager-JNI: Input channel object 'de42fbe fr.memoire.compagnon/fr.memoire.compagnon.CoachActivity (client)' was disposed without first being removed with the input manager!
+12-28 22:30:57.140   517   850 V ActivityManager: Got obituary of 2846:fr.memoire.compagnon
+12-28 22:30:57.253   517  2454 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=fr.memoire.compagnon/.CoachActivity} from uid 2000
+12-28 22:30:57.289   767   813 D StartingSurfaceDrawer: addSplashScreen fr.memoire.compagnon theme=7f0c0000 task=15 suggestType=3
+12-28 22:30:57.329   517   565 I ActivityManager: Start proc 4176:fr.memoire.compagnon/u0a145 for pre-top-activity {fr.memoire.compagnon/fr.memoire.compagnon.CoachActivity}
+12-28 22:30:57.703  4176  4176 V GraphicsEnvironment: ANGLE Developer option for 'fr.memoire.compagnon' set to: 'default'
+12-28 22:30:58.702   517  2266 W InputManager-JNI: Input channel object '6277cdf Splash Screen fr.memoire.compagnon (client)' was disposed without first being removed with the input manager!
+12-28 22:30:58.703   517   553 I ActivityTaskManager: Displayed fr.memoire.compagnon/.CoachActivity: +1s403ms
+12-28 22:31:01.840  4246  4246 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-28 22:31:01.856  4246  4246 I AndroidRuntime: Using default boot image
+12-28 22:31:01.856  4246  4246 I AndroidRuntime: Leaving lock profiling enabled
+12-28 22:31:02.045  4246  4246 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 22:31:03.186  4246  4246 D AndroidRuntime: Shutting down VM
+12-28 22:31:03.822  4176  4333 D ProfileInstaller: Installing profile for fr.memoire.compagnon
+12-28 22:31:06.696  4704  4704 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-28 22:31:06.708  4704  4704 I AndroidRuntime: Using default boot image
+12-28 22:31:06.708  4704  4704 I AndroidRuntime: Leaving lock profiling enabled
+12-28 22:31:06.858  4704  4704 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 22:31:07.907  4704  4704 D AndroidRuntime: Shutting down VM
+12-28 22:31:14.548  5400  5415 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
