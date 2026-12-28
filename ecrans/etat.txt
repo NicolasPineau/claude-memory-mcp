@@ -1,0 +1,2 @@
+  mCurrentFocus=Window{5026e3d u0 fr.memoire.compagnon/fr.memoire.compagnon.CoachActivity}
+    isKeyguardShowing=false
