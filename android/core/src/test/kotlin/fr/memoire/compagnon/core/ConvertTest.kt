@@ -128,4 +128,17 @@ class ConvertTest {
         assertEquals("https://m.dev/comm/ingest", Config.endpoint("https://m.dev/"))
         assertFalse(Config.valid("https://m.dev", "ABC"))
     }
+
+    @Test
+    fun signalWhatsApp() {
+        assertTrue(Signal.isWhatsApp("com.whatsapp"))
+        assertFalse(Signal.isWhatsApp("com.google.android.gm"))
+        assertEquals("Paul", Signal.title("Paul (2 messages)", null))
+        assertEquals("Famille: Paul", Signal.title("Famille: Paul", "Famille"))
+        assertEquals("Famille: Paul", Signal.title("Paul", "Famille (3 messages)"))
+        assertNull(Signal.title("WhatsApp", null))
+        assertNull(Signal.title(null, null))
+        assertEquals("{\"ecoute\":true,\"titres\":[\"Paul \\\"P\\\"\"]}", Signal.body(true, listOf("Paul \"P\"")))
+        assertEquals("https://m.dev/comm/signal", Config.signalEndpoint("https://m.dev/"))
+    }
 }

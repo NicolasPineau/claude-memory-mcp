@@ -9,16 +9,18 @@ import { fmtEur } from "./money.js";
 
 // ------------------------------------------------------------------ analyse périodique par l'IA
 // Tour d'une conversation selon sa priorité effective (la plus urgente entre la sienne et celles des contacts suivis qui y
-// ont écrit depuis la dernière analyse) : Critique à chaque passage (comm_freq_critique), Important toutes les 2 h
-// (comm_freq_important), Normal toutes les 2 h aussi (comm_freq_normal).
+// ont écrit depuis la dernière analyse) : rythmes
+// comm_freq_maximale, critique, important, normal, ou celui de la fiche (freq_min), de 5 minutes à un mois.
 // L'analyse tient aussi à jour l'état de chaque conversation (comm_chats.state) et clôt les alertes et réponses attendues
 // qu'un message montre réglées, même sur un autre canal.
 // Un lot : 80 messages ou 12 000 caractères au plus, jamais plus de 100 000 tokens de prompt ; 10 appels au plus par passage.
 export const MAX_MESSAGES = 80;
 export const MAX_CHARS = 12_000;
 export const MAX_CALLS = 10;
-const RANK = { critique: 3, important: 2, normal: 1 };
-const BY_RANK = { 3: "critique", 2: "important", 1: "normal" };
+const RANK = { maximale: 4, critique: 3, important: 2, normal: 1 };
+const BY_RANK = { 4: "critique", 3: "critique", 2: "important", 1: "normal" };
+
+const LEVEL = { 4: "maximale", 3: "critique", 2: "important", 1: "normal" };
 
 const nullable = (type) => ({ anyOf: [{ type }, { type: "null" }] });
 export const ANALYSIS_SCHEMA = {
@@ -74,9 +76,9 @@ Profil de Nicolas : ${s.comm_profil?.trim() || "(non renseigné)"}`;
 }
 
 // Est-ce le tour de la conversation ? `last` : date ISO de la dernière analyse (ou null).
-export function isDue(priority, last, at, s) {
+export const isDue = (priority, last, at, s) => isDueEvery(settingInt(s, "comm_freq_" + priority), last, at);
+export function isDueEvery(freq, last, at) {
   const lastMs = last ? Date.parse(last) : null;
-  const freq = settingInt(s, "comm_freq_" + priority);
   return lastMs === null || at.getTime() - lastMs >= (freq - 1) * 60_000; // tolérance d'une minute (le cron n'est pas à la seconde)
 }
 
@@ -84,26 +86,35 @@ export function isDue(priority, last, at, s) {
 // Fiche d'une conversation : la personne en face (privé), le groupe lui-même (groupe), les auteurs (fil de mails).
 // Priorité effective : la plus haute entre celle de la fiche et celles des auteurs (hors fiches « jamais »). Mode : « auto »
 // (suivi modéré, alertes limitées) sauf si la fiche ou l'un des auteurs est suivi « toujours ».
-export async function pendingChats(db) {
-  const rows = (await db.prepare(`SELECT ch.id, ch.channel, ch.name, ch.kind, ch.mode AS chat_mode, ch.priority AS chat_priority, ch.instruction AS chat_instruction, ch.project_id AS chat_project,
-    ch.group_id, ch.contact_id, ch.last_analyzed_at, ch.state, f.mode AS fiche_mode, f.priority AS fiche_priority, f.instruction AS fiche_instruction, f.project_id AS fiche_project, f.name AS fiche_name,
-    GROUP_CONCAT(DISTINCT CASE WHEN co.mode <> 'jamais' THEN co.priority END) AS contact_priorities, MAX(CASE WHEN co.mode = 'toujours' THEN 1 ELSE 0 END) AS author_always, MIN(x.sent_at) AS first_at
+// Rythme (`every`, minutes) : celui de la conversation ou de la fiche s'il est réglé, sinon celui de sa priorité ; dans un
+// groupe, un auteur ne l'accélère que s'il est plus prioritaire ou s'il a son propre rythme.
+export async function pendingChats(db, s = null) {
+  s ??= await commSettings(db);
+  const rows = (await db.prepare(`SELECT ch.id, ch.channel, ch.name, ch.kind, ch.mode AS chat_mode, ch.priority AS chat_priority, ch.top AS chat_top, ch.freq_min AS chat_freq, ch.instruction AS chat_instruction, ch.project_id AS chat_project,
+    ch.group_id, ch.contact_id, ch.last_analyzed_at, ch.state, f.mode AS fiche_mode, f.priority AS fiche_priority, f.top AS fiche_top, f.freq_min AS fiche_freq, f.instruction AS fiche_instruction, f.project_id AS fiche_project, f.name AS fiche_name,
+    GROUP_CONCAT(DISTINCT CASE WHEN co.mode <> 'jamais' THEN (CASE WHEN co.top = 1 THEN 'maximale' ELSE co.priority END) || ':' || COALESCE(co.freq_min, 0) END) AS contact_priorities, MAX(CASE WHEN co.mode = 'toujours' THEN 1 ELSE 0 END) AS author_always, MIN(x.sent_at) AS first_at
     FROM comm_messages x JOIN comm_chats ch ON ch.id = x.chat_id LEFT JOIN comm_contacts co ON co.id = x.contact_id LEFT JOIN comm_contacts f ON f.id = ch.contact_id
     WHERE x.analyzed = 0 GROUP BY ch.id`).all()).results;
   for (const r of rows) {
     const group = r.kind === "groupe" || r.kind === "salon";
-    const ranks = (r.contact_priorities || "").split(",").filter(Boolean).map((p) => RANK[p] || 1);
-    if (group && r.chat_mode !== "jamais") ranks.push(RANK[r.chat_priority] || 1);
-    if (!group && r.fiche_mode && r.fiche_mode !== "jamais") ranks.push(RANK[r.fiche_priority] || 1);
+    const authors = (r.contact_priorities || "").split(",").filter(Boolean).map((x) => { const [p, f] = x.split(":"); return { rank: RANK[p] || 1, freq: Number(f) || 0 }; });
+    const own = (p, top, freq) => ({ rank: top ? 4 : RANK[p] || 1, freq: freq || 0 });
     // Fil de mails réglé lui-même (suivi temporaire d'un domaine) : ses réglages comptent aussi.
     const ownChat = !group && r.chat_mode === "toujours";
-    if (ownChat) ranks.push(RANK[r.chat_priority] || 1);
-    r.effective = BY_RANK[Math.max(1, ...ranks)];
+    const owners = [];
+    if (group && r.chat_mode !== "jamais") owners.push(own(r.chat_priority, r.chat_top, r.chat_freq));
+    if (!group && r.fiche_mode && r.fiche_mode !== "jamais") owners.push(own(r.fiche_priority, r.fiche_top, r.fiche_freq));
+    if (ownChat) owners.push(own(r.chat_priority, r.chat_top, r.chat_freq));
+    const main = owners.length ? owners : authors, base = Math.max(1, ...main.map((x) => x.rank));
+    const every = (x) => x.freq || settingInt(s, "comm_freq_" + LEVEL[x.rank]);
+    r.rank = Math.max(base, ...authors.map((x) => x.rank));
+    r.effective = BY_RANK[r.rank];
+    r.every = Math.min(...(main.length ? main : [{ rank: 1, freq: 0 }]).map(every), ...authors.filter((x) => x.freq || x.rank > base).map(every));
     r.auto = !(r.author_always || ownChat || (group ? r.chat_mode === "toujours" : r.fiche_mode === "toujours"));
     r.instruction = (group ? r.chat_instruction : r.fiche_instruction || (ownChat ? r.chat_instruction : "")) || "";
     r.project_id = (group ? r.chat_project : r.fiche_project || (ownChat ? r.chat_project : null)) || null;
   }
-  return rows.sort((a, b) => RANK[b.effective] - RANK[a.effective] || a.first_at.localeCompare(b.first_at));
+  return rows.sort((a, b) => b.rank - a.rank || a.first_at.localeCompare(b.first_at));
 }
 
 // Texte d'origine externe placé dans le prompt : sur une ligne, sans caractère de contrôle, sans balise <donnees> (un nom de
@@ -289,10 +300,10 @@ async function budgetAlerts(db, env, s, at, send) {
 }
 
 // Un passage d'analyse. Renvoie { calls, alerts, failed, stopped }.
-export async function runAnalysis(db, env, { at = new Date(), fetchFn = fetch, send, maxPromptTokens = MAX_PROMPT_TOKENS } = {}) {
+export async function runAnalysis(db, env, { at = new Date(), fetchFn = fetch, send, maxPromptTokens = MAX_PROMPT_TOKENS, fastOnly = false } = {}) {
   const s = await commSettings(db);
   const out = { calls: 0, alerts: 0, failed: 0, stopped: null };
-  const due = (await pendingChats(db)).filter((c) => isDue(c.effective, c.last_analyzed_at, at, s));
+  const due = (await pendingChats(db, s)).filter((c) => (!fastOnly || c.every % 30 !== 0) && isDueEvery(c.every, c.last_analyzed_at, at));
   if (!due.length) return out;
   const tree = await loadGroups(db);
   const fixed = fixedPrompt(s);

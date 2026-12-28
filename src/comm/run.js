@@ -8,6 +8,8 @@ import { backfillGmail, backfillState, startGmailBackfill } from "./backfill.js"
 import { refreshRate } from "./money.js";
 import { commSettings, setSetting } from "./settings.js";
 import { collectWhatsApp, getAccount, relayStub } from "./collect.js";
+import { freeLock, takeLock } from "./fast.js";
+import { afterSync, regularDue } from "./signal.js";
 import { morningPoint } from "./point.js";
 import { resetSystemAlert, sendCommAlerts, systemAlert } from "./notify.js";
 
@@ -23,7 +25,7 @@ export function retryDelayMs(failCount) {
   return failCount === 1 ? 30 * 60_000 : failCount === 2 ? 2 * 3600_000 : 24 * 3600_000;
 }
 
-async function whatsapp(db, env, at, relay, send) {
+export async function whatsapp(db, env, at, relay, send) {
   const acc = await getAccount(db, "whatsapp");
   if (!acc || acc.status === "deconnecte" || acc.status === "expire") return { status: "ignore" };
   if (await containerBlocked(db, at)) {
@@ -32,6 +34,7 @@ async function whatsapp(db, env, at, relay, send) {
   }
   if (acc.status === "erreur" && acc.last_attempt && at.getTime() - Date.parse(acc.last_attempt) < retryDelayMs(acc.fail_count) - 60_000) return { status: "attente" };
   const r = await collectWhatsApp(db, env, { at, relay });
+  if (r.status === "ok") await afterSync(db, at);
   if (r.status === "expire") await systemAlert(db, env, "whatsapp-expire", "WhatsApp est délié ou la session a expiré : relie WhatsApp dans /admin › Canaux.", { at, period: "once", send, priority: 5 });
   if (r.status === "erreur" && r.fail_count === 3) await systemAlert(db, env, "whatsapp-echecs", `Relais WhatsApp en échec 3 fois de suite (${r.error}). Prochain essai dans 24 h.`, { at, send });
   if (r.status === "ok") await resetSystemAlert(db, "whatsapp-expire");
@@ -55,7 +58,8 @@ export async function runComm(db, env, { at = new Date(), relay = relayStub(env)
   const step = async (name, fn) => {
     try { out[name] = await fn(); } catch (e) { out[name] = { status: "erreur", error: e.message }; }
   };
-  if (relay) await step("whatsapp", () => whatsapp(db, env, at, relay, send));
+  await takeLock(db, at, true); // les passages rapides attendent (src/comm/fast.js)
+  if (relay) await step("whatsapp", async () => ((await regularDue(db, at)) ? whatsapp(db, env, at, relay, send) : { status: "rien de nouveau" }));
   for (const [name, fn] of Object.entries(adapters)) await step(name, () => fn(db, env, { at, fetchFn, send }));
   // Rattrapage des volumes Gmail sur 30 jours : lancé une fois, après la découverte, puis par passages bornés.
   if (adapters.gmail) await step("rattrapage", async () => {
@@ -73,5 +77,6 @@ export async function runComm(db, env, { at = new Date(), relay = relayStub(env)
   await step("point", () => morningPoint(db, env, { at, send }));
   await step("appareils", () => silentDevices(db, env, at, send));
   await step("purge", () => purgeOnce(db, at));
+  await freeLock(db);
   return out;
 }

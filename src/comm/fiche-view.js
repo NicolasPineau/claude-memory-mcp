@@ -2,7 +2,8 @@ import { probablesOf } from "./probable.js";
 import { pendingRepliesSql, replyCutoff } from "./analyze.js";
 import { MODES, PRIORITIES, SWITCHES, parseOff, switchOf, syncChatGroups } from "./fiches.js";
 import { e164, refreshNames } from "./identity.js";
-import { commSettings } from "./settings.js";
+import { FREQS, commSettings } from "./settings.js";
+import { priorityFields, prioritySql } from "./store.js";
 import { now } from "../util.js";
 
 // ------------------------------------------------------------------ fiches vues par /admin et par les outils MCP
@@ -43,7 +44,7 @@ export async function listFiches(db, { q = "", canal = "", offset = 0, limit = T
   }
   where.push(scope("f.group_id"));
   const sql = `FROM (
-      SELECT 'p' AS type, c.id, c.name, c.mode, c.priority, c.channels_off AS off, c.group_id, c.google_id AS google, c.last_activity_at AS last,
+      SELECT 'p' AS type, c.id, c.name, c.mode, ${prioritySql("c")} AS priority, c.channels_off AS off, c.group_id, c.google_id AS google, c.last_activity_at AS last,
         (SELECT GROUP_CONCAT(DISTINCT CASE WHEN i.channel IN ('tel', 'notification') THEN 'tel' ELSE i.channel END) FROM comm_identities i WHERE i.contact_id = c.id) AS channels,
         (SELECT GROUP_CONCAT(i.address || ' ' || COALESCE(i.key, '') || ' ' || i.label, ' ') FROM comm_identities i WHERE i.contact_id = c.id) || ' ' || c.memory_name || ' ' || c.google_name || ' ' || c.seen_name AS search,
         (SELECT COALESCE(SUM(a.n), 0) FROM comm_activity a WHERE a.kind = 'contact' AND a.ref_id = c.id AND a.day >= ?) AS volume
@@ -52,7 +53,7 @@ export async function listFiches(db, { q = "", canal = "", offset = 0, limit = T
       -- sauf si Nicolas l'a réglée (toujours / jamais).
       WHERE c.mode <> 'auto' OR EXISTS (SELECT 1 FROM comm_identities i WHERE i.contact_id = c.id AND i.channel <> 'notification')
       UNION ALL
-      SELECT 'g', ch.id, ch.name, ch.mode, ch.priority, '', ch.group_id, NULL, ch.last_message_at, ch.channel, ch.source_id,
+      SELECT 'g', ch.id, ch.name, ch.mode, ${prioritySql("ch")}, '', ch.group_id, NULL, ch.last_message_at, ch.channel, ch.source_id,
         (SELECT COALESCE(SUM(a.n), 0) FROM comm_activity a WHERE a.kind = 'chat' AND a.ref_id = ch.id AND a.day >= ?)
       FROM comm_chats ch WHERE ch.kind IN ('groupe', 'salon')
     ) f WHERE ${where.join(" AND ")}`;
@@ -82,7 +83,7 @@ export async function ficheDetail(db, ref, { scope = all, at = new Date(), messa
       WHERE x.contact_id = ? OR x.chat_id IN ${chats} ORDER BY x.sent_at DESC LIMIT ?`).bind(r.id, r.id, messages).all()).results;
     const replies = (await db.prepare(pendingRepliesSql(`(x.contact_id = ? OR x.chat_id IN ${chats})`) + " LIMIT 10").bind(replyCutoff(s, at), r.id, r.id).all()).results;
     const volume = (await db.prepare("SELECT channel, SUM(n) n FROM comm_activity WHERE kind = 'contact' AND ref_id = ? AND day >= ? GROUP BY channel").bind(r.id, since).all()).results;
-    return { ref: "p" + c.id, type: "p", id: c.id, name: c.name, memory_name: c.memory_name, google_name: c.google_name, seen_name: c.seen_name, mode: c.mode, priority: c.priority,
+    return { ref: "p" + c.id, type: "p", id: c.id, name: c.name, memory_name: c.memory_name, google_name: c.google_name, seen_name: c.seen_name, mode: c.mode, priority: c.top ? "maximale" : c.priority, freq: c.freq_min,
       instruction: c.instruction, project_id: c.project_id, project: c.project, group_id: c.group_id, off: parseOff(c.channels_off), google: c.google_id ? { resource: c.google_id, name: c.google_contact || "" } : null,
       last: c.last_activity_at, identities, volume, replies: replies.map(lite), recent: recent.map(lite), probables: c.google_id ? [] : await probablesOf(db, c.id) };
   }
@@ -91,7 +92,7 @@ export async function ficheDetail(db, ref, { scope = all, at = new Date(), messa
   const recent = (await db.prepare("SELECT x.id, x.channel, x.from_me, x.author_name, x.sent_at, substr(x.text, 1, 300) AS text, ? AS chat_name FROM comm_messages x WHERE x.chat_id = ? ORDER BY x.sent_at DESC LIMIT ?").bind(g.name, r.id, messages).all()).results;
   const replies = (await db.prepare(pendingRepliesSql("x.chat_id = ?") + " LIMIT 10").bind(replyCutoff(s, at), r.id).all()).results;
   const volume = (await db.prepare("SELECT channel, SUM(n) n FROM comm_activity WHERE kind = 'chat' AND ref_id = ? AND day >= ? GROUP BY channel").bind(r.id, since).all()).results;
-  return { ref: "g" + g.id, type: "g", id: g.id, name: g.name, channel: g.channel, members: g.members, mode: g.mode, priority: g.priority, instruction: g.instruction,
+  return { ref: "g" + g.id, type: "g", id: g.id, name: g.name, channel: g.channel, members: g.members, mode: g.mode, priority: g.top ? "maximale" : g.priority, freq: g.freq_min, instruction: g.instruction,
     project_id: g.project_id, project: g.project, group_id: g.group_id, last: g.last_message_at, volume, replies: replies.map(lite), recent: recent.map(lite) };
 }
 const lite = (m) => ({ id: m.id, channel: m.channel || m.chat_channel, from_me: m.from_me, author: m.from_me ? "moi" : m.author_name, sent_at: m.sent_at, text: String(m.text || "").slice(0, 300), chat: m.chat_name });
@@ -112,7 +113,13 @@ export async function updateFiche(db, ref, b, { scope = all, check = null } = {}
   }
   if (b.priorite != null) {
     if (!PRIORITIES.includes(b.priorite)) return { error: `Priorité : ${PRIORITIES.join(", ")}.`, status: 400 };
-    f.priority = b.priorite;
+    Object.assign(f, priorityFields(b.priorite));
+  }
+  // Rythme propre à la fiche, en minutes (vide ou 0 : celui de sa priorité).
+  if (b.frequence !== undefined) {
+    const v = String(b.frequence ?? "").trim();
+    if (v && v !== "0" && !FREQS.includes(v)) return { error: `Rythme, en minutes : ${FREQS.join(", ")} (0 : selon la priorité).`, status: 400 };
+    f.freq_min = v && v !== "0" ? Number(v) : null;
   }
   if (b.consigne != null) f.instruction = String(b.consigne).trim().slice(0, 2000);
   if (b.projet_id !== undefined) {

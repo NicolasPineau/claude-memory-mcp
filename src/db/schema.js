@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -294,6 +294,12 @@ async function migrate(db) {
 
   // v22 : ancienne adresse d'une clé (/<clé>/mcp) coupée une fois le compte connecté sans secret.
   if (version < 22) await addColumn(db, "api_keys", "url_off", "INTEGER NOT NULL DEFAULT 0");
+
+  // v23 : priorité « maximale » (critique + top, car la contrainte de `priority` ne se change pas) et rythme propre à une fiche.
+  if (version < 23) for (const t of ["comm_contacts", "comm_chats"]) {
+    await addColumn(db, t, "top", "INTEGER NOT NULL DEFAULT 0");
+    await addColumn(db, t, "freq_min", "INTEGER");
+  }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

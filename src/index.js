@@ -28,9 +28,11 @@ import { runAlerts } from "./alerts/ntfy.js";
 import { syncGoogle } from "./google/calendar.js";
 export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
-import { isCommMinute, runComm } from "./comm/run.js";
+import { isCommMinute, runComm, whatsapp } from "./comm/run.js";
+import { runFast } from "./comm/fast.js";
 import { handleSendLink } from "./comm/approve.js";
 import { handleIngest } from "./comm/ingest.js";
+import { handleSignal } from "./comm/signal.js";
 import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
 
 // ------------------------------------------------------------------ routage
@@ -84,6 +86,12 @@ export default {
     if (parts.length === 2 && parts[0] === "comm" && parts[1] === "ingest") {
       await ensureSchema(db);
       return handleIngest(request, env);
+    }
+
+    // Appli Android : POST /comm/signal, un WhatsApp vient d'arriver (même clé, quota vérifié).
+    if (parts.length === 2 && parts[0] === "comm" && parts[1] === "signal") {
+      await ensureSchema(db);
+      return handleSignal(request, env);
     }
 
     // Appels « Claude » : POST /appel/etat, le téléphone dit si l'appel est décroché, refusé ou manqué (clé d'appareil, quota vérifié).
@@ -153,6 +161,9 @@ export default {
       if (controller.cron === CALLS_CRON) {
         const r = await runCalls(env.DB, env, { at });
         if (r.nouveaux || r.clos || r.sonne) console.log("appels :", JSON.stringify(r));
+        // Canaux au rythme de 5 à 25 min : rien ne se passe si aucune fiche ne le demande.
+        const f = await runFast(env.DB, env, { at, whatsapp });
+        if (f) console.log("canaux (rapide) :", JSON.stringify(f));
         return;
       }
       console.log("synchro Google :", JSON.stringify(await syncGoogle(env.DB, env, { at })));

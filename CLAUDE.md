@@ -6,7 +6,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 
 | Fichier | Rôle |
 |---|---|
-| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/e/<jeton>`, `/comm/ingest`, `/appel/etat`, `/mcp` et `/oauth/*` (compte connecté), `/<clé>/mcp` (ancienne adresse) ; `scheduled` (Cron de 15 min : synchro Google, alertes, puis module Communications aux minutes 00 et 30 ; Cron de chaque minute : appels « Claude » seulement) |
+| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/e/<jeton>`, `/comm/ingest`, `/comm/signal`, `/appel/etat`, `/mcp` et `/oauth/*` (compte connecté), `/<clé>/mcp` (ancienne adresse) ; `scheduled` (Cron de 15 min : synchro Google, alertes, puis module Communications aux minutes 00 et 30 ; Cron de chaque minute : appels « Claude » seulement) |
 | `src/config.js` | Constantes (version, tailles, durées) et `INSTRUCTIONS` envoyées à Claude |
 | `src/util.js` | Utilitaires purs : dates, tags, base64, réponses JSON, comparaison à temps constant |
 | `src/db/schema.js` | Schéma SQL et migrations, appliqués à la première requête (`ensureSchema`) |
@@ -34,6 +34,8 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/claude.js` | Appel à l'API Claude (sortie JSON, cache de prompt), coût par réponse, budget mensuel et plafond de tokens |
 | `src/comm/notify.js` | Alertes ntfy des canaux (plage horaire, envoi groupé), alertes système une seule fois, liens `/c/<jeton>`, `handleAlerts` (traiter une alerte retire aussi sa réponse en attente) |
 | `src/comm/run.js` | Passage du cron (minutes 00 et 30) : collecte, analyse, alertes ; reprises du relais après échec |
+| `src/comm/fast.js` | Passage rapide (toutes les 5 ou 15 min) pour les fiches dont le rythme est sous 30 min : leurs canaux seulement, réserve de container gardée pour les passages normaux, verrou |
+| `src/comm/signal.js` | `POST /comm/signal` : l'appli Android signale chaque notification WhatsApp (le titre, jamais le texte) ; le relais ne démarre qu'à ce moment-là. Confiance fondée sur des preuves (écoute confirmée, aucun message manqué), sinon retour aux vérifications régulières |
 | `src/comm/point.js` | Point du matin (ntfy, une fois par jour après `comm_point_heure`) : urgent, journée, réponses attendues, alertes réglées toutes seules ; sans appel à l'IA |
 | `src/comm/words.js` | Mots d'une recherche dans les messages : singulier, pluriel, préfixes |
 | `src/comm/briefing.js` | Vues communes des outils (alertes ouvertes, réponses en attente, pannes `healthLines`, ligne « Canaux » de `list_projects`) |

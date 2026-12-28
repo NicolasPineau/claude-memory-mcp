@@ -12,8 +12,10 @@ function commClient(qrMatrix) {
   const CH = { tel: "Téléphone", whatsapp: "WhatsApp", gmail: "Gmail", sms: "SMS", call: "Appels manqués", notification: "Notifications Android", telegram: "Telegram", signal: "Signal" };
   const ST = { connecte: "connecté", deconnecte: "déconnecté", expire: "session expirée", erreur: "erreur" };
   // Pastilles : rouge critique, violet important, bleu normal, gris coupé. Les mêmes partout.
-  const COL = { critique: "#d1453b", important: "#8b5cf6", normal: "#3b82f6", coupe: "#9ca3af" };
-  const PRI = [["critique", "Critique"], ["important", "Important"], ["normal", "Normal"]];
+  const COL = { maximale: "#7f1d1d", critique: "#d1453b", important: "#8b5cf6", normal: "#3b82f6", coupe: "#9ca3af" };
+  const PRI = [["maximale", "Maximale"], ["critique", "Critique"], ["important", "Important"], ["normal", "Normal"]];
+  // Rythmes, en minutes (FREQS dans src/comm/settings.js).
+  const RY = { 5: "5 minutes", 15: "15 minutes", 30: "30 minutes", 45: "45 minutes", 60: "1 heure", 120: "2 heures", 240: "4 heures", 480: "8 heures", 1440: "1 fois par jour", 2880: "tous les 2 jours", 4320: "tous les 3 jours", 7200: "tous les 5 jours", 10080: "1 fois par semaine", 21600: "2 fois par mois", 43200: "1 fois par mois" };
   const MODE = [["auto", "Auto"], ["toujours", "Toujours"], ["jamais", "Jamais"]];
   const SW = [["whatsapp", "WhatsApp"], ["gmail", "Gmail"], ["tel", "Téléphone"]];
   const cs = { tab: "fiches", q: "", canal: "", tout: false, alertes: "ouvertes", poll: null, j: null };
@@ -170,6 +172,7 @@ function commClient(qrMatrix) {
       '<form id="ff">' +
       '<div class="blk"><b>Suivi</b>' + seg("mode", MODE, f.mode) + '<p class="meta">Auto : suivi modéré tant que ' + (person ? "la personne" : "le groupe") + " est actif dans les 30 jours ; Toujours : la consigne décide ; Jamais : rien n'est gardé.</p></div>" +
       '<div class="blk"><b>Priorité (tous ses canaux)</b>' + seg("priorite", PRI, f.priority) + "</div>" +
+      '<div class="blk"><label>Vérification</label><select name="frequence"><option value="0">selon la priorité (' + esc(RY[r["comm_freq_" + f.priority]] || r["comm_freq_" + f.priority] + " min") + ")</option>" + Object.keys(RY).map((k) => '<option value="' + k + '"' + (Number(k) === f.freq ? " selected" : "") + ">" + RY[k] + "</option>").join("") + "</select></div>" +
       '<div class="blk"><label>Consigne (s\'ajoute à la consigne par défaut : « ' + esc(r.comm_consigne_defaut) + ' »)</label><textarea name="consigne" placeholder="ex. seulement les dates des matchs">' + esc(f.instruction) + "</textarea></div>" +
       '<div class="blk"><label>Projet Memory</label><select name="projet_id">' + projOpts(f.project_id).replace("— aucun projet —", "auto (l'IA choisit, info par info)") + "</select></div>" +
       '<div class="blk"><label>Groupe Memory</label><select name="groupe_id">' + groupOpts(f.group_id) + "</select></div>" +
@@ -187,7 +190,7 @@ function commClient(qrMatrix) {
     if ($("#fprob")) probButtons($("#fprob"), (to) => ficheView(to || ref));
     $("#ff").onsubmit = async (e) => {
       e.preventDefault();
-      const x = e.target, o = { mode: x.mode.value, priorite: x.priorite.value, consigne: x.consigne.value, projet_id: x.projet_id.value ? Number(x.projet_id.value) : null, groupe_id: Number(x.groupe_id.value) };
+      const x = e.target, o = { mode: x.mode.value, priorite: x.priorite.value, frequence: x.frequence.value, consigne: x.consigne.value, projet_id: x.projet_id.value ? Number(x.projet_id.value) : null, groupe_id: Number(x.groupe_id.value) };
       if (person) { o.canaux_coupes = has.filter((s) => !x["canal_" + s[0]].checked).map((s) => s[0]); o.nom = x.nom.value; }
       await api("PUT", "comm-fiches/" + ref, o); toast("Fiche enregistrée"); ficheView(ref);
     };
@@ -334,11 +337,11 @@ function commClient(qrMatrix) {
       if (m.type === "text") return '<textarea name="' + m.key + '" rows="3">' + esc(v) + "</textarea>";
       if (m.choices) {
         const list = m.choices.includes(v) ? m.choices : m.choices.concat([v]);
-        return '<select name="' + m.key + '">' + list.map((c) => '<option value="' + esc(c) + '"' + (c === v ? " selected" : "") + ">" + esc(m.key === "comm_modele" ? (j.modeles[c] ? j.modeles[c].label : c) : Number.isFinite(Number(c)) && c.length > 4 ? Number(c).toLocaleString("fr-FR") : c) + (m.unit ? " " + esc(m.unit) : "") + "</option>").join("") + "</select>";
+        return '<select name="' + m.key + '">' + list.map((c) => '<option value="' + esc(c) + '"' + (c === v ? " selected" : "") + ">" + esc(pri[m.key] && RY[c] ? RY[c] : m.key === "comm_modele" ? (j.modeles[c] ? j.modeles[c].label : c) : Number.isFinite(Number(c)) && c.length > 4 ? Number(c).toLocaleString("fr-FR") : c) + (m.unit && !(pri[m.key] && RY[c]) ? " " + esc(m.unit) : "") + "</option>").join("") + "</select>";
       }
       return '<input name="' + m.key + '" value="' + esc(v) + '" inputmode="decimal">' + (m.unit ? ' <span class="meta">' + esc(m.unit) + "</span>" : "");
     };
-    const pri = { comm_freq_critique: "critique", comm_freq_important: "important", comm_freq_normal: "normal" };
+    const pri = { comm_freq_maximale: "maximale", comm_freq_critique: "critique", comm_freq_important: "important", comm_freq_normal: "normal" };
     let sec = "";
     $("#ctab").innerHTML = '<section class="card"><h2>Réglages du module</h2><form id="crf"><table class="rg">' + j.meta.map((m) => {
       const head = m.section !== sec ? '<tr><th colspan="2">' + esc(m.section) + "</th></tr>" : "";

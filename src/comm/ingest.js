@@ -14,17 +14,24 @@ import { addUsage } from "./usage.js";
 export const DEVICE_CHANNELS = ["sms", "call", "notification"];
 export const MAX_BODY = 256 * 1024;
 export const MAX_MESSAGES = 100;
-const json = (status, body) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+export const json = (status, body) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
+// Appareil d'une requête (clé non révoquée), ou null ; puis refus commun aux routes de l'appli, ou null.
+export async function deviceOf(request, db) {
+  const m = /^Bearer\s+([0-9a-f]{64})$/i.exec(request.headers.get("Authorization") || "");
+  return m && db.prepare("SELECT id FROM comm_devices WHERE key_hash = ? AND revoked_at IS NULL").bind(await sha256hex(m[1].toLowerCase())).first();
+}
+export async function refusal(request, env, device) {
+  if (request.method !== "POST") return json(405, { ok: false, erreur: "Méthode non autorisée." });
+  if (!device) return json(401, { ok: false, erreur: "Clé d'appareil inconnue ou révoquée." });
+  const q = await checkQuota(env.DB, env);
+  if (q.blocked.length) return json(429, { ok: false, erreur: blockedMessage(q) });
+  return Number(request.headers.get("Content-Length") || 0) > MAX_BODY ? json(413, { ok: false, erreur: "Corps trop gros (256 Ko au plus)." }) : null;
+}
 
 export async function handleIngest(request, env) {
-  const db = env.DB;
-  if (request.method !== "POST") return json(405, { ok: false, erreur: "Méthode non autorisée." });
-  const m = /^Bearer\s+([0-9a-f]{64})$/i.exec(request.headers.get("Authorization") || "");
-  const device = m && await db.prepare("SELECT id FROM comm_devices WHERE key_hash = ? AND revoked_at IS NULL").bind(await sha256hex(m[1].toLowerCase())).first();
-  if (!device) return json(401, { ok: false, erreur: "Clé d'appareil inconnue ou révoquée." });
-  const q = await checkQuota(db, env);
-  if (q.blocked.length) return json(429, { ok: false, erreur: blockedMessage(q) });
-  if (Number(request.headers.get("Content-Length") || 0) > MAX_BODY) return json(413, { ok: false, erreur: "Corps trop gros (256 Ko au plus)." });
+  const db = env.DB, device = await deviceOf(request, db), no = await refusal(request, env, device);
+  if (no) return no;
   const raw = await request.text();
   if (new TextEncoder().encode(raw).length > MAX_BODY) return json(413, { ok: false, erreur: "Corps trop gros (256 Ko au plus)." });
   let body;

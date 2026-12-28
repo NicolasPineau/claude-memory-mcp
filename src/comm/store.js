@@ -14,7 +14,10 @@ export const CHAT_KINDS = ["prive", "groupe", "fil", "salon"];
 // Message WhatsApp reçu mais non déchiffré (même valeur que unreadableText dans relay/unreadable.go).
 export const UNREADABLE = "[message illisible : à lire sur le téléphone]";
 export const MSG_KINDS = ["texte", "photo", "vocal", "video", "document", "appel_manque", "autre"];
-export const PRIORITIES = ["critique", "important", "normal"];
+export const PRIORITIES = ["maximale", "critique", "important", "normal"];
+// « maximale » est rangée comme critique avec top = 1 : mêmes alertes (jour et nuit), mais son propre rythme (5 min).
+export const priorityFields = (p) => ({ priority: p === "maximale" ? "critique" : p, top: p === "maximale" ? 1 : 0 });
+export const prioritySql = (t) => `CASE WHEN ${t}.top = 1 THEN 'maximale' ELSE ${t}.priority END`;
 // flags d'un message : mention de Nicolas, réponse à l'un de ses messages (relais WhatsApp).
 export const FLAG_MENTION = 1, FLAG_REPLY_ME = 2;
 export const MAX_TEXT = 4000;

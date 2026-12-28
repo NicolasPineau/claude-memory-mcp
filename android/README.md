@@ -2,7 +2,9 @@
 
 Appli Android du module Communications de Memory. Elle lit les **SMS reçus et envoyés**, les **appels manqués** et les
 **notifications** des applis (LinkedIn, Messenger, Instagram…), puis les pousse au Worker
-(`POST /comm/ingest`). Elle ne reçoit aucune commande et n'envoie rien d'autre.
+(`POST /comm/ingest`). Elle ne reçoit aucune commande.
+Pour WhatsApp, elle signale seulement **qui** vient d'écrire (`POST /comm/signal`, jamais le texte) : le serveur ne réveille
+son relais WhatsApp qu'à ce moment-là. Toutes les 15 min environ, elle confirme aussi qu'elle écoute bien les notifications.
 
 - Jamais envoyés : notifications de ntfy (sinon chaque alerte reviendrait), des applis déjà couvertes (WhatsApp, Gmail,
   SMS, téléphone), des applis bancaires, et tout SMS ou notification qui contient un **code de validation**. La liste

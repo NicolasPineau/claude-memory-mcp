@@ -22,7 +22,7 @@ import { DE, RO, WR, groupeArg, int, str, strList } from "../tool-helpers.js";
 // ------------------------------------------------------------------ outils MCP des fiches, des réglages et du ménage (V2)
 // Tout ce que règle /admin › Canaux se règle aussi ici, à la voix (sauf le QR code WhatsApp et les connexions OAuth).
 // Réponses courtes : une ligne par fiche, « ok » pour une écriture.
-const PRI_MARK = { critique: "!!", important: "!", normal: "", coupe: "coupé" };
+const PRI_MARK = { maximale: "!!!", critique: "!!", important: "!", normal: "", coupe: "coupé" };
 const swLabel = (c) => SWITCH_LABEL[c] || c;
 const canalArg = str("Canal : whatsapp, gmail ou tel (SMS, appels, notifications)");
 const ficheArg = str("Fiche : référence (p12 personne, g5 groupe), numéro, adresse mail ou nom");
@@ -58,7 +58,7 @@ export async function resolveFiche(db, acl, input) {
 
 // Fiche complète, compacte.
 function ficheText(f) {
-  const out = [`${f.ref} ${f.name}${f.type === "g" ? " (groupe WhatsApp" + (f.members ? ", " + f.members + " membres" : "") + ")" : ""} · suivi ${f.mode} · priorité ${f.priority}${f.off?.length ? " · coupé : " + f.off.map(swLabel).join(", ") : ""}`];
+  const out = [`${f.ref} ${f.name}${f.type === "g" ? " (groupe WhatsApp" + (f.members ? ", " + f.members + " membres" : "") + ")" : ""} · suivi ${f.mode} · priorité ${f.priority}${f.freq ? `, vérifiée toutes les ${f.freq} min` : ""}${f.off?.length ? " · coupé : " + f.off.map(swLabel).join(", ") : ""}`];
   if (f.instruction) out.push(`Consigne : ${f.instruction}`);
   out.push(`Projet : ${f.project || "auto"}`);
   if (f.type === "p") {
@@ -93,10 +93,10 @@ export const COMM_FICHES_TOOLS = {
   },
 
   comm_follow: {
-    description: "Règle une fiche, seulement sur demande de l'utilisateur : `suivi` auto (modéré, par défaut) / toujours / jamais, `priorite` critique / important / normal, `consigne` (s'ajoute à la consigne par défaut), `projet` (nom, ou « auto » : l'IA choisit), `groupe`, `canaux_coupes`, `nom` (nom donné dans Memory). `lier` : numéro ou adresse d'une autre fiche à rattacher (ajouté au contact Google) ; `rattacher` : contact Google ou fiche (nom, people/…, p12) auquel rattacher cette fiche (ses numéros et adresses sont ajoutés au contact Google) ; `pas_lui` : contact probable à ne plus proposer ; `separer` : numéro ou adresse à détacher (retiré du contact Google) ; `ajouter_google` : crée le contact dans le carnet Google. Un numéro ou une adresse inconnus créent la fiche.",
+    description: "Règle une fiche, seulement sur demande de l'utilisateur : `suivi` auto (modéré, par défaut) / toujours / jamais, `priorite` maximale (vérifiée toutes les 5 min, jour et nuit) / critique / important / normal, `frequence` (rythme propre à la fiche), `consigne` (s'ajoute à la consigne par défaut), `projet` (nom, ou « auto » : l'IA choisit), `groupe`, `canaux_coupes`, `nom` (nom donné dans Memory). `lier` : numéro ou adresse d'une autre fiche à rattacher (ajouté au contact Google) ; `rattacher` : contact Google ou fiche (nom, people/…, p12) auquel rattacher cette fiche (ses numéros et adresses sont ajoutés au contact Google) ; `pas_lui` : contact probable à ne plus proposer ; `separer` : numéro ou adresse à détacher (retiré du contact Google) ; `ajouter_google` : crée le contact dans le carnet Google. Un numéro ou une adresse inconnus créent la fiche.",
     annotations: WR,
     inputSchema: { type: "object", required: ["fiche"], properties: {
-      fiche: ficheArg, suivi: str("auto, toujours ou jamais"), priorite: str("critique, important ou normal"), consigne: str("Consigne en langage naturel (vide : aucune)"),
+      fiche: ficheArg, suivi: str("auto, toujours ou jamais"), priorite: str("maximale, critique, important ou normal"), frequence: int("Rythme de vérification en minutes : 5, 15, 30, 45, 60, 120, 240, 480, 1440 (jour), 2880, 4320, 7200, 10080 (semaine), 21600 (2 fois par mois), 43200 (mois) ; 0 : selon la priorité"), consigne: str("Consigne en langage naturel (vide : aucune)"),
       projet: str("Projet Memory (nom) ou « auto »"), groupe: groupeArg(), canaux_coupes: strList("Canaux coupés pour cette fiche : whatsapp, gmail, tel ([] : aucun)"),
       nom: str("Nom donné dans Memory (vide : nom du carnet Google)"), lier: str("Numéro ou adresse à rattacher à la fiche"), separer: str("Numéro ou adresse à détacher dans une nouvelle fiche"),
       ajouter_google: { type: "boolean", description: "Ajouter la fiche au carnet Google" },
@@ -104,7 +104,7 @@ export const COMM_FICHES_TOOLS = {
     } },
     async run(db, a, { acl, env }) {
       let r = await resolveFiche(db, acl, a.fiche);
-      if (r.error && r.unknownKey && (a.suivi || a.priorite || a.consigne)) {
+      if (r.error && r.unknownKey && (a.suivi || a.priorite || a.consigne || a.frequence)) {
         // Numéro ou adresse inconnus : nouvelle fiche dans le groupe donné, sinon celui de la clé.
         const gid = a.groupe ? acl.resolve(a.groupe).group?.id : acl.defaultGroupId;
         if (!gid || !acl.canRead(gid)) return a.groupe ? acl.resolve(a.groupe).error : "Erreur : précise `groupe` (voir list_groups).";
@@ -123,6 +123,7 @@ export const COMM_FICHES_TOOLS = {
       const b = {};
       if (a.suivi != null) b.mode = a.suivi;
       if (a.priorite != null) b.priorite = a.priorite;
+      if (a.frequence != null) b.frequence = a.frequence;
       if (a.consigne != null) b.consigne = a.consigne;
       if (a.canaux_coupes != null) b.canaux_coupes = a.canaux_coupes;
       if (a.nom != null) b.nom = a.nom;
