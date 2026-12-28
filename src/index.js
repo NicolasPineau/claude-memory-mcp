@@ -30,7 +30,6 @@ export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
 import { isCommMinute, runComm, whatsapp } from "./comm/run.js";
 import { runFast } from "./comm/fast.js";
-import { SERVICE_WORKER } from "./alerts/push.js";
 import { handleSendLink } from "./comm/approve.js";
 import { handleIngest } from "./comm/ingest.js";
 import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
@@ -109,10 +108,6 @@ export default {
       if (refused) return refused;
       return handleSendLink(request, env, parts, ctx);
     }
-
-    // Notifications directes : service worker du navigateur (aucune donnée).
-    if (parts.length === 1 && parts[0] === "sw.js" && request.method === "GET")
-      return new Response(SERVICE_WORKER, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
 
     // Connexion sans secret dans l'adresse (OAuth) : découverte, enregistrement de Claude, jetons.
     if (parts[0] === ".well-known") return (request.method === "GET" && metadata(parts, url.origin)) || notFound();

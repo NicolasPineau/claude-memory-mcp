@@ -15,7 +15,6 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/db/kinds.js` | Types de souvenir administrables (`memory_kinds`) : types par défaut, validation, liste ajoutée aux descriptions des outils ; « tache » est fixe |
 | `src/db/tasks.js` | Tâches : dates en heure de Paris, échéances et récurrences, ligne compacte, rappels du début de conversation, réglages (`settings`) |
 | `src/alerts/ntfy.js` | Alertes ntfy des tâches (Cron toutes les 15 min) : plages, relances, liens signés (HMAC, 7 jours) |
-| `src/alerts/push.js` | Notifications directes au téléphone (Web Push chiffré, VAPID), sans quota de service tiers : validation des envois WhatsApp, secours de ntfy ; service worker `/sw.js` |
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
 | `src/calls/store.js` | Appels « Claude » : règles (`call_rules`), plages silencieuses (`call_quiet`), validation, comparaison de noms et de mots, plage en cours |
 | `src/calls/engine.js` | Appels « Claude » : moteur du Cron de chaque minute (sujets, report, sonnerie, relance unique, clôture), appel en cours en tête de `list_projects`, journal (`calls`), `POST /appel/etat`. L'envoi au téléphone (`deliver`) n'est pas encore branché |

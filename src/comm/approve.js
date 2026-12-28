@@ -1,6 +1,5 @@
 import { escHtml } from "../admin/page.js";
 import { sendNtfy, signLink, verifyLink } from "../alerts/ntfy.js";
-import { sendPush } from "../alerts/push.js";
 import { listPasskeys, newChallenge, verifyPasskey } from "../auth/passkeys.js";
 import { readableAddress } from "./identity.js";
 import { DRAFT_MS, getDraft, sendDraft, sendingOn } from "./send.js";
@@ -15,10 +14,8 @@ const text = (body, status = 200) => new Response(body, { status, headers: { "Co
 
 export const approveUrl = async (env, origin, id) => `${String(env.PUBLIC_URL || origin).replace(/\/+$/, "")}/e/${await signLink(env, SEND_PREFIX, id)}`;
 
-// Notification directe (chiffrée jusqu'au téléphone) : destinataire et texte, puis la demande d'empreinte s'ouvre toute
-// seule (#a). À défaut, ntfy : sans nom ni texte, car ce service peut les lire.
-export async function notifyDraft(env, url, d, { push = sendPush, send = sendNtfy } = {}) {
-  if (await push(env.DB, env, { title: `WhatsApp à ${d.name}`, message: `${d.text}\nTouche pour envoyer avec ton empreinte.`, click: url + "#a", tag: "envoi" })) return true;
+// Notification sans nom ni texte : elle passe par un service extérieur (ntfy).
+export async function notifyDraft(env, url, send = sendNtfy) {
   if (!env.NTFY_TOPIC) return false;
   try { return await send(env, { topic: env.NTFY_TOPIC, title: "Message WhatsApp à valider", message: "Touche pour le relire et l'envoyer avec ton empreinte.", priority: 4, tags: ["lock"], click: url }); }
   catch { return false; }
@@ -82,6 +79,5 @@ $("s").textContent="Envoi en cours, environ 30 secondes…";
 try{await post("envoyer",{id:c.id,clientDataJSON:enc(c.response.clientDataJSON),authenticatorData:enc(c.response.authenticatorData),signature:enc(c.response.signature)})}
 catch(e){$("s").textContent="Connexion coupée : vérifie dans WhatsApp avant de recommencer.";$("b").remove()}};
 $("no").onclick=async()=>{lock(true);try{await post("annuler")}catch(e){$("s").textContent="Connexion coupée.";lock(false)}};
-if(location.hash==="#a")$("ok").click();
 </script>`}</section></body></html>`;
 }

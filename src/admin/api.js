@@ -1,6 +1,5 @@
 import { MAX_BYTES, MAX_FILE_MB, STATUTS } from "../config.js";
 import { KIND_NAME, TASK_KIND, listKinds, resolveKind } from "../db/kinds.js";
-import { addPush, listPush, sendPush, vapid } from "../alerts/push.js";
 import { listGrants, revokeGrant } from "../auth/oauth.js";
 import { announceDevice, newInvite } from "./lock.js";
 import { generateKey, masterKeyEnabled, masterOn, sha256hex } from "../auth/keys.js";
@@ -285,18 +284,6 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     return jsonOk({ ok: true, id: r.id });
   }
   if (res === "empreintes" && id === "code" && m === "POST") return jsonOk({ ok: true, code: await newInvite(db) });
-  // Notifications directes : appareils abonnés. L'abonnement envoie aussitôt une notification d'essai.
-  if (res === "notifications" && !id && m === "GET") return jsonOk({ cle: (await vapid(db, env)).pub, appareils: await listPush(db) });
-  if (res === "notifications" && !id && m === "POST") {
-    const r = await addPush(db, await readJson(request));
-    if (r.error) throw new ApiError(400, `Notifications : ${r.error}.`);
-    return jsonOk({ ok: true, id: r.id, essai: (await sendPush(db, env, { title: "Memory", message: "Les notifications arrivent bien sur cet appareil." }, { only: r.id })) > 0 });
-  }
-  if (res === "notifications" && id && m === "DELETE") {
-    const r = await db.prepare("DELETE FROM push_devices WHERE id = ?").bind(Number(id)).run();
-    if (!r.meta.changes) throw new ApiError(404, "Appareil introuvable.");
-    return jsonOk({ ok: true });
-  }
   // Comptes Claude connectés, et coupure de la clé maîtresse.
   if (res === "connexions" && !id && m === "GET") return jsonOk({ connexions: await listGrants(db) });
   if (res === "connexions" && id && m === "DELETE") {
