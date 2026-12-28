@@ -20,6 +20,7 @@ export async function purgeOnce(db, at = new Date()) {
   const s = await commSettings(db);
   const cutoff = new Date(at.getTime() - settingInt(s, "comm_retention_jours") * 86400_000).toISOString().slice(0, 19) + "Z";
   const n = await deleteMessagesWhere(db, "sent_at < ?", [cutoff]);
+  await db.prepare("DELETE FROM comm_outbox WHERE created_at < ?").bind(cutoff).run();
   await db.prepare("DELETE FROM comm_usage WHERE day < ? AND day NOT LIKE '-%' AND length(day) = 10").bind(utcDay(new Date(at.getTime() - 400 * 86400_000))).run();
   return n;
 }

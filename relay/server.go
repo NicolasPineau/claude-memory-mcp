@@ -13,7 +13,7 @@ import (
 )
 
 // Serveur HTTP du relais (port 8080, joignable seulement par le Durable Object CommRelay).
-//   POST /sync  { session, since, max_seconds } → { status: ok|logged_out|error, session, chats, messages, error }
+//   POST /sync  { session, since, max_seconds, send? } → { status: ok|logged_out|error, session, chats, messages, sent?, error }
 //   POST /link  { session: null } → { status: "qr", qr, expires_in } tant que le code n'est pas scanné, puis { status: "linked", session }
 //   GET  /health → 200
 // Le relais ne garde rien : le disque est éphémère, la session circule à chaque appel. Aucun texte de message dans les journaux.
@@ -42,6 +42,8 @@ type syncReq struct {
 	Session    *string `json:"session"`
 	Since      string  `json:"since"`
 	MaxSeconds int     `json:"max_seconds"`
+	// Send : messages à envoyer après la réception (vide pour une synchro ordinaire).
+	Send []Outgoing `json:"send"`
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -85,10 +87,18 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	writeJSON(w, s.sync(r.Context(), *req.Session, since, time.Duration(req.MaxSeconds)*time.Second))
+	writeJSON(w, s.sync(r.Context(), *req.Session, since, time.Duration(req.MaxSeconds)*time.Second, req.Send))
 }
 
-func (s *Server) sync(parent context.Context, session string, since time.Time, max time.Duration) map[string]any {
+func (s *Server) sync(parent context.Context, session string, since time.Time, max time.Duration, send []Outgoing) map[string]any {
+	var sent []SendResult
+	// L'issue des envois accompagne toute réponse, même une erreur survenue après l'envoi.
+	reply := func(m map[string]any) map[string]any {
+		if len(sent) > 0 {
+			m["sent"] = sent
+		}
+		return m
+	}
 	start := time.Now()
 	path := filepath.Join(s.dir, "sync.db")
 	os.Remove(path)
@@ -106,25 +116,29 @@ func (s *Server) sync(parent context.Context, session string, since time.Time, m
 		wa.Close()
 		return map[string]any{"status": "logged_out", "error": "appareil non lié"}
 	}
-	raw, chats, err := wa.Collect(ctx, s.idle)
+	raw, chats, results, err := wa.Collect(ctx, s.idle, send)
+	sent = results
 	closeErr := wa.Close()
 	if errors.Is(err, ErrLoggedOut) {
 		return map[string]any{"status": "logged_out", "error": err.Error()}
 	}
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		return errResp(err)
+		return reply(errResp(err))
 	}
 	if closeErr != nil {
-		return errResp(closeErr)
+		return reply(errResp(closeErr))
 	}
 	newSession, err := readSession(path)
 	if err != nil {
-		return errResp(err)
+		return reply(errResp(err))
 	}
 	msgs, list := normalize(raw, chats, historySince(since, time.Now()))
 	bad, empty := tally(raw)
 	log.Printf("synchro : %d message(s) dont %d illisible(s), %d sans contenu repris, %d conversation(s), %s", len(msgs), bad, empty, len(list), time.Since(start).Round(time.Second))
-	return map[string]any{"status": "ok", "session": newSession, "chats": list, "messages": msgs, "error": nil}
+	if len(send) > 0 {
+		log.Printf("envoi : %d message(s) demandé(s), %d issue(s)", len(send), len(sent))
+	}
+	return reply(map[string]any{"status": "ok", "session": newSession, "chats": list, "messages": msgs, "error": nil})
 }
 
 // Liaison : le premier appel lance l'appairage et attend le premier QR code ; les suivants rendent l'état courant.
