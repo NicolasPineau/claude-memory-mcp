@@ -80,7 +80,7 @@ object Coach {
     )
 
     fun now(c: Context): Now {
-        val j = call(c, "GET", "maintenant")
+        val j = JSONObject("""{"urgent":[{"cle":"tache-1","type":"tache","id":1,"titre":"Rappeler le plombier","detail":"","projet":"Maison","niveau":"critique","libelle":"critique","quand":"En retard de 2 h","relance":"Prochaine relance à 22h","relances":3,"sourdine":false}],"aujourdhui":[{"cle":"tache-2","type":"tache","id":2,"titre":"Finir le cours de jeudi","detail":"","projet":"","niveau":"important","libelle":"important","quand":"18h","relance":"","relances":0,"sourdine":false},{"cle":"tache-3","type":"tache","id":3,"titre":"Acheter des ampoules","detail":"","projet":"","niveau":"normal","libelle":"normale","quand":"Aujourd'hui","relance":"","relances":0,"sourdine":false}],"retard":[{"cle":"tache-4","type":"tache","id":4,"titre":"Ranger le garage","detail":"","projet":"","niveau":"critique","libelle":"critique","quand":"En retard de 3 j","relance":"En sourdine jusqu'à demain matin","relances":0,"sourdine":true}],"envois":[{"id":1,"nom":"Sophie","texte":"J'arrive dans dix minutes.","lien":"https://exemple.dev/e/x#a"}],"reports":["+1 h","Ce soir 18 h","Demain matin","+1 semaine"]}""")
         val now = Now(
             j.optJSONArray("urgent").items(::card), j.optJSONArray("aujourdhui").items(::card), j.optJSONArray("retard").items(::card),
             j.optJSONArray("envois").items { Draft(it.getLong("id"), it.getString("nom"), it.getString("texte"), it.getString("lien")) },
