@@ -14,8 +14,7 @@ import { now } from "../util.js";
 // Sinon, retour aux vérifications régulières.
 export const FRESH_MS = 2 * 3600_000;
 export const DOUBT_MS = 2 * 3600_000;
-export const CHECK_MS = 2 * 3600_000; // vérification du relais même sans signal : conversations en sourdine, réponses envoyées
-const REPLY_MS = 6 * 3600_000;
+export const ALIVE_MS = 29 * 60_000; // 30 min, avec une minute de tolérance pour le Cron
 const GAP_MS = 4 * 60_000; // conversation animée : au plus un réveil toutes les 4 min
 const K = { ecoute: "comm_sig_ecoute", tout: "comm_sig_message", rapide: "comm_sig_rapide", lu: "comm_sig_lu", doute: "comm_sig_doute" };
 
@@ -64,15 +63,12 @@ export async function handleSignal(request, env) {
   return json(200, { ok: true });
 }
 
-// Passage normal (minutes 00 et 30) : faut-il réveiller le relais ?
+// Passage normal (minutes 00 et 30) : réveiller le relais si le téléphone ne fait pas foi, si un message signalé attend, ou
+// si WhatsApp n'a donné aucun signe de vie (notification) depuis 30 min : silence normal ou appli arrêtée, on ne peut pas
+// savoir, donc on contrôle.
 export async function regularDue(db, at) {
   const g = await signalState(db);
-  if (!reliable(g, at) || g.tout > g.lu || at.getTime() - g.lu >= CHECK_MS - 60_000) return true;
-  // Une fiche rapide existe : contrôle toutes les 30 min quoi qu'il arrive, au cas où WhatsApp serait arrêté sur le téléphone.
-  if ((await names(db)).rapides.length) return true;
-  // Réponse attendue récente : Nicolas a peut-être déjà répondu, et ses propres messages n'affichent aucune notification.
-  return !!(await db.prepare("SELECT 1 FROM comm_messages m JOIN comm_chats c ON c.id = m.chat_id WHERE m.needs_reply = 1 AND c.channel = 'whatsapp' AND m.sent_at > ? LIMIT 1")
-    .bind(new Date(at.getTime() - REPLY_MS).toISOString().slice(0, 19) + "Z").first());
+  return !reliable(g, at) || g.tout > g.lu || at.getTime() - g.tout >= ALIVE_MS;
 }
 
 // Passage de chaque minute : null si le téléphone ne fait pas foi (retour au rythme de 5 min), sinon réveiller ou non.

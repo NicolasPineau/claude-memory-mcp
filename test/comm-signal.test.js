@@ -68,19 +68,15 @@ describe("signal WhatsApp du téléphone", () => {
     expect(await fastDue(env.DB, later(126))).toBe(false);
   });
 
-  it("passage normal : rien à faire sans signal, sauf fiche rapide ou contrôle toutes les 2 h", async () => {
+  it("passage normal : contrôle seulement si WhatsApp n'a pas donné signe de vie depuis 30 min, ou si un message attend", async () => {
     const k = await key();
-    await add("33600000002", "Paul Durand");
-    await env.DB.prepare("UPDATE comm_messages SET needs_reply = 0").run();
-    await send(k, { ecoute: true });
-    await afterSync(env.DB, later(0));
-    expect(await regularDue(env.DB, later(30))).toBe(false);
-    expect(await regularDue(env.DB, later(120))).toBe(true);
-    await env.DB.prepare("UPDATE comm_messages SET needs_reply = 1").run();
+    await send(k, { ecoute: true, titres: ["Paul Durand"] });
+    expect(await regularDue(env.DB, later(1))).toBe(true); // message signalé, pas encore lu
+    await afterSync(env.DB, later(2));
+    expect(await regularDue(env.DB, later(20))).toBe(false);
     expect(await regularDue(env.DB, later(30))).toBe(true);
-    await env.DB.prepare("UPDATE comm_messages SET needs_reply = 0").run();
-    await call(MASTER, "comm_follow", { fiche: "+33600000002", priorite: "maximale" });
-    expect(await regularDue(env.DB, later(30))).toBe(true);
+    await afterSync(env.DB, later(30));
+    expect(await regularDue(env.DB, later(60))).toBe(true);
   });
 
   it("passage de chaque minute : relevé dès le signal, hors des multiples de 5", async () => {
