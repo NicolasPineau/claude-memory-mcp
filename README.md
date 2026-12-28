@@ -122,13 +122,23 @@ In `/admin`, open **Groups** to build your tree (existing data starts in `Perso`
 https://<your-worker>.<subdomain>.workers.dev/<key>/mcp
 ```
 
-In Claude, go to **Settings → Connectors → Add custom connector** and paste it. Do this on every Claude account, each with its own key.
+In Claude, go to **Settings → Connectors → Add custom connector**. Prefer the address without a secret:
 
-`MEMORY_SECRET` is the **master key**: `/<MEMORY_SECRET>/mcp` sees and edits everything. Once every account uses its own key, set the variable `MASTER_KEY_ENABLED` to `false` to turn it off.
+```
+https://<your-worker>.<subdomain>.workers.dev/mcp
+```
+
+Claude then sends you to `/admin/connexion`, where you pick a key (its rights) and approve with a passkey. Do this on every Claude account, then cut that key's old address in `/admin` → **Keys**. A connection lasts 30 days, and can be cut at any time.
+
+### 7. Lock `/admin` with a passkey
+
+In `/admin` → **Keys**, add your device (Touch ID, fingerprint). From then on `/admin` asks for it, on top of Cloudflare Access, every 12 hours. Add other devices with an 8-digit code created from a device already admitted. If you lose them all, set the variable `ADMIN_SANS_EMPREINTE` to `true` on the Worker, add a new device, then remove the variable.
+
+`MEMORY_SECRET` is the **master key**: `/<MEMORY_SECRET>/mcp` sees and edits everything. Once every account uses its own key, turn it off in `/admin` → **Keys**, or set the variable `MASTER_KEY_ENABLED` to `false`.
 
 ## Security notes
 
-- The MCP endpoint is protected by the key in its URL. Access keys are stored only as SHA-256 hashes; the master key is compared in constant time. Treat every connector URL like a password, and revoke a key in `/admin` if it leaks.
+- `/mcp` is protected by OAuth 2.1 (PKCE, one-hour tokens stored as hashes, rotated refresh tokens, only Claude's callback addresses). The old `/<key>/mcp` addresses are protected by the key in the URL. Access keys are stored only as SHA-256 hashes; the master key is compared in constant time. Treat every connector URL like a password, and revoke a key in `/admin` if it leaks.
 - A key never sees anything outside its groups: out-of-scope items answer exactly like missing ones.
 - Upload and download links are random, single-purpose tokens that expire.
 - Don't store passwords or other secrets in the memory. The built-in instructions also tell Claude not to.

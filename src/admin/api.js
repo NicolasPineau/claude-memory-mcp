@@ -1,12 +1,15 @@
 import { MAX_BYTES, MAX_FILE_MB, STATUTS } from "../config.js";
 import { KIND_NAME, TASK_KIND, listKinds, resolveKind } from "../db/kinds.js";
-import { generateKey, masterKeyEnabled, sha256hex } from "../auth/keys.js";
+import { listGrants, revokeGrant } from "../auth/oauth.js";
+import { announceDevice, newInvite } from "./lock.js";
+import { generateKey, masterKeyEnabled, masterOn, sha256hex } from "../auth/keys.js";
 import { ACCESS, MAX_DEPTH, effectiveRights, loadGroups } from "../db/groups.js";
 import { deleteMemory, ftsQuery, moveProject, parentError, reindex, reindexProject, setParent, setTags, syncMemoryFiles, touchProject } from "../db/memories.js";
 import { deleteFile, storeFile } from "../files/storage.js";
 import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, getSetting, parseReports, recurrenceLabel } from "../db/tasks.js";
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
+import { listPasskeys, newChallenge, registerPasskey } from "../auth/passkeys.js";
 import { CommApiError, commApi } from "./comm-api.js";
 import { callsApi } from "./calls-api.js";
 
@@ -269,12 +272,41 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     return jsonOk({ ok: true });
   }
 
+  // --- empreintes (clés d'accès WebAuthn) : appareils qui valident les envois
+  if (res === "empreintes" && !id && m === "GET") return jsonOk({ empreintes: (await listPasskeys(db)).map(({ cred_id, ...k }) => k) });
+  if (res === "empreintes" && id === "defi" && m === "POST")
+    return jsonOk({ ok: true, defi: await newChallenge(db, "enregistrer"), connues: (await listPasskeys(db)).map((k) => k.cred_id) });
+  if (res === "empreintes" && !id && m === "POST") {
+    const r = await registerPasskey(db, await readJson(request), { origin: url.origin });
+    if (r.error) throw new ApiError(400, `Appareil non enregistré : ${r.error}.`);
+    // Prévenir : un ajout qui ne vient pas de lui doit se voir.
+    await announceDevice(db, env, r);
+    return jsonOk({ ok: true, id: r.id });
+  }
+  if (res === "empreintes" && id === "code" && m === "POST") return jsonOk({ ok: true, code: await newInvite(db) });
+  // Comptes Claude connectés, et coupure de la clé maîtresse.
+  if (res === "connexions" && !id && m === "GET") return jsonOk({ connexions: await listGrants(db) });
+  if (res === "connexions" && id && m === "DELETE") {
+    if (!(await revokeGrant(db, Number(id)))) throw new ApiError(404, "Connexion introuvable.");
+    return jsonOk({ ok: true });
+  }
+  if (res === "cle-maitresse" && m === "PATCH") {
+    const on = (await readJson(request)).active === true;
+    await db.prepare("INSERT INTO settings(key, value) VALUES ('cle_maitresse', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(on ? "1" : "0").run();
+    return jsonOk({ ok: true });
+  }
+  if (res === "empreintes" && id && m === "DELETE") {
+    const r = await db.prepare("UPDATE passkeys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), Number(id)).run();
+    if (!r.meta.changes) throw new ApiError(404, "Appareil introuvable.");
+    return jsonOk({ ok: true });
+  }
+
   // --- clés d'accès (une par compte Claude)
   if (res === "cles" && !id && m === "GET") {
-    const keys = (await db.prepare("SELECT id, name, default_group_id, show_reminders, can_create_groups, can_send, created_at, last_used_at, revoked_at FROM api_keys ORDER BY revoked_at IS NOT NULL, created_at").all()).results;
+    const keys = (await db.prepare("SELECT id, name, default_group_id, show_reminders, can_create_groups, can_send, url_off, created_at, last_used_at, revoked_at FROM api_keys ORDER BY revoked_at IS NOT NULL, created_at").all()).results;
     const rules = (await db.prepare("SELECT key_id, group_id, access FROM api_key_rules").all()).results;
     for (const k of keys) k.regles = Object.fromEntries(rules.filter((r) => r.key_id === k.id).map((r) => [r.group_id, r.access]));
-    return jsonOk({ cles: keys, cle_maitresse_active: masterKeyEnabled(env) });
+    return jsonOk({ cles: keys, cle_maitresse_active: await masterOn(db, env), cle_maitresse_variable: masterKeyEnabled(env) });
   }
   if (res === "cles" && !id && m === "POST") {
     const b = await readJson(request);
@@ -300,10 +332,11 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
     const rules = b.regles != null ? await rulesFrom(db, b.regles)
       : new Map((await db.prepare("SELECT group_id, access FROM api_key_rules WHERE key_id = ?").bind(k.id).all()).results.map((r) => [r.group_id, r.access]));
     await checkDefaultGroup(db, def, rules);
+    const coupee = b.adresse_coupee != null ? (b.adresse_coupee ? 1 : 0) : k.url_off;
     const rappels = b.rappels != null ? (b.rappels ? 1 : 0) : k.show_reminders;
     const creer = b.creer_groupes != null ? (b.creer_groupes ? 1 : 0) : k.can_create_groups;
     const envoyer = b.envoyer != null ? (b.envoyer ? 1 : 0) : k.can_send;
-    await db.batch([db.prepare("UPDATE api_keys SET name = ?, default_group_id = ?, show_reminders = ?, can_create_groups = ?, can_send = ? WHERE id = ?").bind(nom, def, rappels, creer, envoyer, k.id), ...ruleStmts(db, k.id, rules)]);
+    await db.batch([db.prepare("UPDATE api_keys SET name = ?, default_group_id = ?, show_reminders = ?, can_create_groups = ?, can_send = ?, url_off = ? WHERE id = ?").bind(nom, def, rappels, creer, envoyer, coupee, k.id), ...ruleStmts(db, k.id, rules)]);
     return jsonOk({ ok: true });
   }
   if (res === "cles" && id && m === "DELETE") {

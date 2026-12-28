@@ -19,6 +19,7 @@
 import { handleAdmin } from "./admin/index.js";
 import { ensureSchema } from "./db/schema.js";
 import { downloadResponse, handlePutUpload } from "./files/storage.js";
+import { authenticateBearer, metadata, register, token, unauthorized } from "./auth/oauth.js";
 import { authenticate, buildAcl } from "./auth/keys.js";
 import { blockedMessage, checkQuota } from "./quota/guard.js";
 import { handleRpc } from "./mcp/protocol.js";
@@ -28,12 +29,13 @@ import { syncGoogle } from "./google/calendar.js";
 export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
 import { isCommMinute, runComm } from "./comm/run.js";
+import { handleSendLink } from "./comm/approve.js";
 import { handleIngest } from "./comm/ingest.js";
 import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
 
 // ------------------------------------------------------------------ routage
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
     const secret = env.MEMORY_SECRET || "";
@@ -98,11 +100,31 @@ export default {
       return handleCommLink(request, env, parts);
     }
 
-    // Connecteur MCP : /<clé>/mcp, avec une clé de /admin ou la clé maîtresse (MEMORY_SECRET).
-    if (parts.length !== 2 || parts[1] !== "mcp") return notFound();
+    // Validation d'un envoi WhatsApp par empreinte : /e/<jeton signé>[/envoyer|/annuler].
+    if (parts[0] === "e" && (parts.length === 2 || parts.length === 3)) {
+      await ensureSchema(db);
+      const refused = await quotaRefusal();
+      if (refused) return refused;
+      return handleSendLink(request, env, parts, ctx);
+    }
+
+    // Connexion sans secret dans l'adresse (OAuth) : découverte, enregistrement de Claude, jetons.
+    if (parts[0] === ".well-known") return (request.method === "GET" && metadata(parts, url.origin)) || notFound();
+    if (parts[0] === "oauth" && parts.length === 2) {
+      if (request.method !== "POST") return notFound();
+      if (parts[1] === "register") return register(request);
+      if (parts[1] !== "token") return notFound();
+      await ensureSchema(db);
+      if ((await checkQuota(db, env)).blocked.length) return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+      return token(request, db, { origin: url.origin });
+    }
+
+    // Connecteur MCP : /mcp (compte connecté), ou /<clé>/mcp avec une clé de /admin ou la clé maîtresse (ancienne adresse).
+    const open = parts.length === 1 && parts[0] === "mcp";
+    if (!open && (parts.length !== 2 || parts[1] !== "mcp")) return notFound();
     await ensureSchema(db);
-    const auth = await authenticate(db, env, parts[0]);
-    if (!auth) return notFound();
+    const auth = open ? await authenticateBearer(db, request) : await authenticate(db, env, parts[0]);
+    if (!auth) return open ? unauthorized(url.origin) : notFound();
 
     if (request.method === "GET") return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
     if (request.method === "DELETE") return new Response(null, { status: 204 });
@@ -112,9 +134,9 @@ export default {
     try { body = await request.json(); }
     catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON invalide" } }, { status: 400 }); }
 
-    const ctx = { origin: url.origin, env, auth, acl: await buildAcl(db, auth), quota: await checkQuota(db, env) };
+    const rpc = { origin: url.origin, env, auth, acl: await buildAcl(db, auth), quota: await checkQuota(db, env) };
     const batch = Array.isArray(body);
-    const replies = (await Promise.all((batch ? body : [body]).map((m) => handleRpc(m, env, ctx)))).filter(Boolean);
+    const replies = (await Promise.all((batch ? body : [body]).map((m) => handleRpc(m, env, rpc)))).filter(Boolean);
     if (!replies.length) return new Response(null, { status: 202 });
     return Response.json(batch ? replies : replies[0]);
   },
