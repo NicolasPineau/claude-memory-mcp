@@ -1,3 +1,4 @@
+import { sendCoach } from "../app/push.js";
 import { TASK_SELECT, getSetting, parisNow, shortDate, shortTime } from "../db/tasks.js";
 
 // ------------------------------------------------------------------ alertes ntfy (Cron du Worker, toutes les 15 min)
@@ -55,6 +56,7 @@ export function ntfyMessage(env, t, today, token) {
     message: when + detail,
     priority: t.alert === "alarme" ? 5 : 4,
     tags: [t.alert === "alarme" ? "rotating_light" : "bell"],
+    cle: `tache-${t.memory_id}`, // une seule carte par tâche dans Coach
   };
   const base = String(env.PUBLIC_URL || "").replace(/\/+$/, "");
   if (base && token) {
@@ -69,7 +71,13 @@ export function ntfyMessage(env, t, today, token) {
   return msg;
 }
 
+// Coach d'abord (src/app/push.js) ; ntfy si le téléphone n'est pas relié à Firebase, ou s'il ne confirme pas l'affichage.
 export async function sendNtfy(env, msg) {
+  if (env.DB && (await sendCoach(env.DB, env, msg).catch(() => false))) return true;
+  return sendNtfyOnly(env, msg);
+}
+
+export async function sendNtfyOnly(env, { cle, ...msg }) {
   const headers = { "Content-Type": "application/json" };
   if (env.NTFY_TOKEN) headers.Authorization = `Bearer ${env.NTFY_TOKEN}`;
   const res = await fetch(String(env.NTFY_URL || "https://ntfy.sh").replace(/\/+$/, "") + "/", { method: "POST", headers, body: JSON.stringify(msg) });

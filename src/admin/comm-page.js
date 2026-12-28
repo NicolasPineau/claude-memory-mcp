@@ -404,7 +404,8 @@ function commClient(qrMatrix) {
       '<section class="card"><h3>WhatsApp</h3><p class="meta">' + (!j.relais_configure ? "Relais non configuré sur le Worker." : wa.linked ? "Lié." : "Non lié. Le QR code se scanne avec le téléphone : ouvre cette page sur un ordinateur.") + (wa.pending ? " Un lot attend d'être stocké." : "") + (wa.erreur ? " " + esc(wa.erreur) : "") + "</p>" +
       (j.relais_configure ? '<div class="acts"><button type="button" class="p" data-a="walink">' + (wa.linked ? "Relier" : "Lier") + ' (QR code)</button>' + (wa.linked ? '<button type="button" data-a="wasync">Synchroniser maintenant</button><button type="button" class="d" data-a="waunlink">Délier</button>' : "") + "</div>" : "") + '<div id="waqr"></div></section>' +
       googleHtml(j) +
-      '<section class="card"><h3>Appareils (appli Android)</h3><p class="meta">SMS, appels manqués et notifications envoyés par le téléphone. Installation : dossier android/ du dépôt.</p><div id="dlist"></div><form id="df" class="row"><div><label>Nouvel appareil</label><input name="nom" placeholder="ex. Mon téléphone" required></div><div style="align-self:end"><button class="p">Créer une clé</button></div></form><div id="dnew"></div></section>';
+      '<section class="card"><h3>Appareils (appli Android)</h3><p class="meta">SMS, appels manqués et notifications envoyés par le téléphone. Installation : dossier android/ du dépôt.</p><div id="dlist"></div><form id="df" class="row"><div><label>Nouvel appareil</label><input name="nom" placeholder="ex. Mon téléphone" required></div><div style="align-self:end"><button class="p">Créer une clé</button></div></form><div id="dnew"></div></section>' +
+      '<section class="card" id="fb"><h3>Sonnerie de Coach (Firebase)</h3><p class="meta">Pour que ton téléphone sonne. Dépose les deux fichiers de la console Firebase, dans n\'importe quel ordre : google-services.json et la clé privée du compte de service. La clé est chiffrée et ne ressort plus.</p><p id="fbs"></p><input type="file" id="fbf" accept=".json,application/json" multiple><div class="acts"><button type="button" class="d" id="fbd" hidden>Retirer Firebase</button></div></section>';
     $$("[data-cgroup]").forEach((s) => s.onchange = async () => { await api("PUT", "comm-canaux/" + s.dataset.cgroup, { groupe_id: s.value ? Number(s.value) : null }); toast("Enregistré"); });
     const wl = $('[data-a="walink"]');
     if (wl) wl.onclick = waLink;
@@ -416,6 +417,16 @@ function commClient(qrMatrix) {
     if (go) go.onclick = async () => { if (!confirm("Déconnecter Google ? Le jeton est oublié ; les mails déjà gardés restent.")) return; await api("DELETE", "comm-lien/gmail"); toast("Google déconnecté"); canauxPage(); };
     const un = $('[data-a="waunlink"]');
     if (un) un.onclick = async () => { if (!confirm("Délier WhatsApp ? La session est oubliée ; il faudra scanner un nouveau QR code.")) return; await api("DELETE", "comm-lien/whatsapp"); toast("Délié"); canauxPage(); };
+    const fbShow = (s) => {
+      $("#fbs").textContent = (s.appli ? "✓ Appli" : "○ google-services.json attendu") + "  ·  " + (s.compte ? "✓ Clé privée" : "○ clé privée attendue") + "  ·  " + (s.appareils ? "✓ Téléphone relié" : s.appli && s.compte ? "○ ouvre Coach sur le téléphone, puis Réglages › Vérifier la connexion" : "○ téléphone pas encore relié");
+      $("#fbd").hidden = !(s.appli || s.compte);
+    };
+    api("GET", "comm-firebase").then(fbShow);
+    $("#fbf").onchange = async (e) => {
+      for (const f of e.target.files) { try { fbShow(await api("POST", "comm-firebase", { fichier: await f.text() })); toast(f.name + " : bien reçu"); } catch (_) { /* message déjà affiché */ } }
+      e.target.value = "";
+    };
+    $("#fbd").onclick = async () => { if (confirm("Retirer Firebase ? Coach ne sonnera plus, ntfy reprendra.")) { await api("DELETE", "comm-firebase"); fbShow(await api("GET", "comm-firebase")); } };
     $("#df").onsubmit = async (e) => {
       e.preventDefault();
       const x = await api("POST", "comm-appareils", { nom: e.target.nom.value });

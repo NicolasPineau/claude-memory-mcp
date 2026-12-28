@@ -23,7 +23,7 @@ export const alertTitle = (a) => `${CHANNEL_LABEL[a.channel] || a.channel} · ${
 
 export function alertMessage(env, a, token) {
   const msg = {
-    topic: env.NTFY_TOPIC,
+    cle: `alerte-${a.id}`, topic: env.NTFY_TOPIC,
     title: (a.priority === "critique" ? "!! " : "") + alertTitle(a),
     message: cut([a.summary, a.reason ? `Raison : ${a.reason}` : "", proposal(a)].filter(Boolean).join("\n"), MAX_MSG),
     priority: PRIO[a.priority] || 3,

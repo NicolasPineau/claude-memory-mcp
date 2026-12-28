@@ -18,8 +18,9 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
 | `src/app/api.js` | Appli Coach, `/app/*` : écran « Maintenant » (cartes des tâches, alertes, envois à valider), actions, notes. Clé d'appareil avec le droit `coach`, donné dans /admin |
 | `src/app/note.js` | Note dictée : comprise par Claude (tâche ou souvenir), ou gardée telle quelle avec le tag « à-trier » ; ne peut que créer |
+| `src/app/push.js` | Réveil du téléphone par Firebase : fichiers déposés dans /admin (clé privée chiffrée), sonnerie des appels, notifications de Coach avec confirmation d'affichage et ntfy en secours après 3 min. Google ne reçoit qu'un type et un numéro |
 | `src/calls/store.js` | Appels « Claude » : règles (`call_rules`), plages silencieuses (`call_quiet`), validation, comparaison de noms et de mots, plage en cours |
-| `src/calls/engine.js` | Appels « Claude » : moteur du Cron de chaque minute (sujets, report, sonnerie, relance unique, clôture), appel en cours en tête de `list_projects`, journal (`calls`), `POST /appel/etat`. L'envoi au téléphone (`deliver`) n'est pas encore branché |
+| `src/calls/engine.js` | Appels « Claude » : moteur du Cron de chaque minute (sujets, report, sonnerie, relance unique, clôture), appel en cours en tête de `list_projects`, journal (`calls`), `POST /appel/etat`. Sonnerie par `ring` (`src/app/push.js`) ; 30 min au moins entre deux sujets ordinaires |
 | `src/admin/calls-api.js`, `src/admin/calls-page.js` | `/admin/api/appels*` et page « Appels » (même principe que la page « Canaux ») |
 | `src/google/calendar.js` | Synchro bidirectionnelle des rendez-vous avec un agenda Google dédié : OAuth, lecture incrémentale (syncToken), envoi des tâches `gcal_dirty`, conflits (la dernière modification gagne) |
 | `src/google/people.js` | Contacts Google du compte perso (API People, même connexion que Gmail, scope `contacts`) : copie locale (`google_contacts`, `google_contact_keys`), synchro incrémentale, noms et fusion des fiches, lier / séparer / ajouter côté Google |

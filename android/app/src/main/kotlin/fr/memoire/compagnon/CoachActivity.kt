@@ -75,6 +75,7 @@ class CoachActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var info by mutableStateOf<Pair<String, (() -> Unit)?>?>(null)
     private var choosing by mutableStateOf<String?>(null)
+    private var tick by mutableStateOf(0)
     private var showLate by mutableStateOf(false)
     private var notes by mutableStateOf<List<Note>>(emptyList())
 
@@ -107,7 +108,7 @@ class CoachActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); if (screen == Screen.NOW) load() }
+    override fun onResume() { super.onResume(); tick++; if (screen == Screen.NOW) load() }
     override fun onStop() { super.onStop(); if (screen == Screen.VOICE && voice == Voice.LISTENING) go(Screen.NOW) }
     override fun onDestroy() { stopVoice(); super.onDestroy() }
 
@@ -366,9 +367,25 @@ class CoachActivity : ComponentActivity() {
             T(test.ifEmpty { if (Coach.configured(applicationContext)) "Ce téléphone est relié." else "Ce téléphone n'est pas encore relié." }, 16.sp, p.muted)
             Btn("Vérifier la connexion", p.main, p.onMain, Modifier.fillMaxWidth()) {
                 test = "Vérification…"
-                thread { val r = try { Coach.now(applicationContext); "Tout marche." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { test = r } }
+                thread { val r = try { Coach.now(applicationContext); "Tout marche. " + Push.connect(applicationContext) } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { test = r } }
             }
             Btn("Relier et autorisations", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(this@CoachActivity, MainActivity::class.java)) }
+        }
+        Panel(p) {
+            tick // relu au retour des réglages d'Android
+            T("Appels de Claude", 18.sp, p.ink, FontWeight.SemiBold)
+            val overlay = android.provider.Settings.canDrawOverlays(applicationContext); val voiceOn = VoiceService.enabled(applicationContext)
+            val battery = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+            T((if (overlay) "✓" else "○") + " Écran d'appel par-dessus les autres applis\n" + (if (voiceOn) "✓" else "○") + " Ouvrir Claude en vocal au décroché\n" + (if (battery) "✓" else "○") + " Coach reste éveillé (batterie)", 16.sp, p.muted)
+            if (!overlay) Btn("Autoriser l'écran d'appel", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            if (!voiceOn) Btn("Autoriser l'ouverture en vocal", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            if (!battery) Btn("Garder Coach éveillé", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            var trial by remember { mutableStateOf("") }
+            if (trial.isNotEmpty()) T(trial, 16.sp, p.ink)
+            Btn("Essayer un appel", p.main, p.onMain, Modifier.fillMaxWidth()) {
+                trial = "Demande envoyée…"
+                thread { val r = try { Push.connect(applicationContext); Coach.call(applicationContext, "POST", "essai"); "Ça va sonner dans la minute. Verrouille le téléphone pour un vrai essai." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { trial = r } }
+            }
         }
         Panel(p) {
             T("Notifications", 18.sp, p.ink, FontWeight.SemiBold)

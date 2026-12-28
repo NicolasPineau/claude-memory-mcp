@@ -24,7 +24,7 @@ import { authenticate, buildAcl } from "./auth/keys.js";
 import { blockedMessage, checkQuota } from "./quota/guard.js";
 import { handleRpc } from "./mcp/protocol.js";
 import { handleTaskLink } from "./alerts/link.js";
-import { runAlerts } from "./alerts/ntfy.js";
+import { runAlerts, sendNtfyOnly } from "./alerts/ntfy.js";
 import { syncGoogle } from "./google/calendar.js";
 export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
@@ -33,6 +33,7 @@ import { runFast } from "./comm/fast.js";
 import { handleSendLink } from "./comm/approve.js";
 import { handleIngest } from "./comm/ingest.js";
 import { handleApp } from "./app/api.js";
+import { fallback, ring } from "./app/push.js";
 import { handleSignal } from "./comm/signal.js";
 import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
 
@@ -166,8 +167,10 @@ export default {
       const at = new Date(controller.scheduledTime);
       // Cron de chaque minute : seulement les appels « Claude ». Le journal n'est écrit que s'il se passe quelque chose.
       if (controller.cron === CALLS_CRON) {
-        const r = await runCalls(env.DB, env, { at });
+        const r = await runCalls(env.DB, env, { at, deliver: ring });
         if (r.nouveaux || r.clos || r.sonne) console.log("appels :", JSON.stringify(r));
+        const n = await fallback(env.DB, env, sendNtfyOnly, at);
+        if (n) console.log(`coach : ${n} message(s) non confirmé(s), envoyé(s) par ntfy`);
         // Canaux au rythme de 5 à 25 min : rien ne se passe si aucune fiche ne le demande.
         const f = await runFast(env.DB, env, { at, whatsapp });
         if (f) console.log("canaux (rapide) :", JSON.stringify(f));

@@ -14,6 +14,7 @@ export const CALLS_CRON = "* * * * *";
 export const RELANCE_MIN = 30;
 export const MAX_ATTEMPTS = 2;
 const RING_S = 55; // sans réponse au passage suivant : manqué
+export const SPACING_MIN = 30; // deux sujets ordinaires : au moins 30 min entre deux sonneries (les autres sont dits pendant l'appel)
 const TALK_MIN = 10; // pas d'autre appel pendant la conversation
 export const ANSWERED_MIN = 30; // durée de vie de l'« appel en cours » lu par list_projects
 const KEEP_DAYS = 180;
@@ -111,7 +112,9 @@ export async function runCalls(db, env, { at = new Date(), deliver = null } = {}
     const wait = due.filter((c) => !c.override && c.status === "attente");
     if (wait.length) await db.batch(wait.map((c) => db.prepare("UPDATE calls SET status = 'differe' WHERE id = ? AND status = 'attente'").bind(c.id)));
   }
-  const c = due.find((x) => x.override || !quiet);
+  // Une règle prioritaire (Lucie, SOS) sonne toujours. Une relance est déjà espacée.
+  const recent = await db.prepare("SELECT 1 FROM calls WHERE rang_at > ? AND ref_kind <> 'test' LIMIT 1").bind(ago(at, SPACING_MIN)).first();
+  const c = due.find((x) => x.override || (!quiet && !recent));
   if (c) {
     const ring = await db.prepare("UPDATE calls SET status = 'sonne', attempts = attempts + 1, rang_at = ?, next_at = NULL, delivered = 0 WHERE id = ? AND status = ?").bind(iso(at), c.id, c.status).run();
     if (ring.meta.changes) {
@@ -142,11 +145,16 @@ export async function setCallState(db, id, etat, at = new Date()) {
 export const currentCall = (db, acl, scope = acl.readable, at = new Date()) =>
   db.prepare(`SELECT * FROM calls WHERE status = 'decroche' AND closed_at IS NULL AND answered_at > ? AND (ref_kind = 'test' OR ${acl.sqlIn("group_id", scope)}) ORDER BY answered_at DESC LIMIT 1`).bind(ago(at, ANSWERED_MIN)).first();
 
+// Autres sujets qui attendent leur tour : Claude les dit dans le même appel.
+export const waitingCalls = async (db, id, where = "1") =>
+  (await db.prepare(`SELECT id, reason FROM calls WHERE closed_at IS NULL AND id <> ? AND status IN ('attente', 'differe', 'manque', 'refuse') AND ${where} ORDER BY override DESC, id LIMIT 5`).bind(id).all()).results;
+
 export async function currentCallLine(db, acl, scope) {
   const c = await currentCall(db, acl, scope);
   if (!c) return "";
   const ref = c.ref_kind === "test" ? "" : ` (${c.ref_kind === "tache" ? "tâche" : c.ref_kind} #${c.ref_id})`;
-  return `APPEL EN COURS #${c.id} : c'est toi qui appelles l'utilisateur, il vient de décrocher. Motif${ref} : « ${c.reason} ». Commence par ce motif ; ensuite call_close (regle, reporter ou terminer).`;
+  const others = await waitingCalls(db, c.id, acl.sqlIn("group_id", scope));
+  return `APPEL EN COURS #${c.id} : c'est toi qui appelles l'utilisateur, il vient de décrocher. Motif${ref} : « ${c.reason} ». Commence par ce motif ; ensuite call_close (regle, reporter ou terminer).${others.length ? ` Dis ensuite les autres sujets en attente : ${others.map((o) => `#${o.id} « ${o.reason} »`).join(" ; ")}.` : ""}`;
 }
 
 // « C'est réglé » : ferme aussi le sujet (alerte traitée, réponse plus attendue, tâche faite). Renvoie un texte d'erreur ou "".

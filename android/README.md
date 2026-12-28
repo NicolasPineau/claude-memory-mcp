@@ -8,9 +8,20 @@ Connexions › Appareils, case « Coach ». Sans lui, le serveur refuse toute le
 |---|---|
 | `CoachActivity.kt` | Écrans (Jetpack Compose) : Maintenant, Note vocale, Mes notes, Réglages |
 | `Coach.kt` | Appels à `/app/*`, notes en attente de réseau, cartes de notification (une par tâche, mise à jour sur place) |
+| `Push.kt` | Firebase, réglé par le serveur (aucun `google-services.json` dans le dépôt) : arrivée d'un appel ou d'un message, sonnerie |
+| `CallActivity.kt` | Écran d'appel : décrocher, motif lu à voix haute, puis Claude en vocal |
+| `VoiceService.kt` | Accessibilité, limitée à l'appli Claude : appuie sur « Mode vocal » dans les 20 s après un décroché |
 
-Les cartes sont relevées toutes les 15 min environ et à l'ouverture, sans son : ntfy sonne encore, jusqu'à l'arrivée du
-canal de Google (Firebase).
+Google ne transporte qu'un type et un numéro ; le contenu est lu ensuite sur le serveur. Si Coach n'affiche pas une
+notification en 3 minutes, le serveur l'envoie par ntfy.
+
+### Relier Firebase (une fois, gratuit)
+
+1. <https://console.firebase.google.com> : créer un projet (sans Google Analytics).
+2. Ajouter une application Android, nom du package `fr.memoire.compagnon`, télécharger `google-services.json`.
+3. Paramètres du projet › Comptes de service › Générer une nouvelle clé privée.
+4. /admin › Canaux › Connexions › « Sonnerie de Coach (Firebase) » : déposer les deux fichiers, puis effacer la clé privée du téléphone.
+5. Dans Coach : Réglages › Vérifier la connexion, puis Essayer un appel.
 
 Appli Android du module Communications de Memory. Elle lit les **SMS reçus et envoyés**, les **appels manqués** et les
 **notifications** des applis (LinkedIn, Messenger, Instagram…), puis les pousse au Worker

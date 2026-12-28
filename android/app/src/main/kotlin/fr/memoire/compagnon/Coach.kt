@@ -8,6 +8,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -38,9 +40,9 @@ object Coach {
     fun configured(c: Context) = Config.valid(Prefs.url(c), Prefs.key(c)) && !Prefs.revoked(c)
 
     // Appel au serveur. À lancer hors du fil principal.
-    fun call(c: Context, method: String, path: String, body: JSONObject? = null): JSONObject {
+    fun call(c: Context, method: String, path: String, body: JSONObject? = null, endpoint: String = Config.appEndpoint(Prefs.url(c), path)): JSONObject {
         if (!configured(c)) throw ApiError("Relie d'abord ce téléphone à Memory, dans Réglages.")
-        val conn = URL(Config.appEndpoint(Prefs.url(c), path)).openConnection() as HttpURLConnection
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
         val status: Int
         val text: String
         try {
@@ -131,31 +133,55 @@ object Coach {
     fun sync(c: Context) {
         if (!configured(c)) return
         try { flush(c) } catch (e: ApiError) { return }
-        try { now(c) } catch (e: ApiError) { return }
+        try { now(c); if (System.currentTimeMillis() - Prefs.pushAt(c) > 6 * 3600_000L) Push.connect(c) } catch (e: Exception) { return }
     }
 
     // ---------------------------------------------------------------- cartes de notification : une par élément urgent
     private fun showCards(c: Context, now: Now) {
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        // Sans son : tant que Firebase n'est pas branché, ntfy sonne encore ; deux sonneries pour la même tâche seraient pires.
+        // Mise à jour silencieuse : le son vient avec le message poussé par le serveur (showMessage).
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Tâches et alertes", NotificationManager.IMPORTANCE_LOW))
+        val active = nm.activeNotifications.filter { it.tag != null && (it.tag.startsWith("tache-") || it.tag.startsWith("alerte-")) }
         val keys = now.urgent.map { it.key }.toSet()
-        nm.activeNotifications.filter { it.tag != null && it.notification.channelId == CHANNEL && it.tag !in keys }.forEach { nm.cancel(it.tag, it.id) }
+        active.filter { it.tag !in keys }.forEach { nm.cancel(it.tag, it.id) }
         if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         for (card in now.urgent.take(8)) {
-            val b = NotificationCompat.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_carte).setContentTitle(card.title)
-                .setContentText(subtitle(card)).setColor(0xFF14213D.toInt()).setOnlyAlertOnce(true).setAutoCancel(false)
-                .setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, CoachActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
-            if (card.type == "tache") b.addAction(0, "Fait", action(c, card, "fait")).addAction(0, "Vu", action(c, card, "vu"))
-            else b.addAction(0, "Réglé", action(c, card, "traite"))
-            nm.notify(card.key, 1, b.build())
+            val channel = active.firstOrNull { it.tag == card.key }?.notification?.channelId ?: CHANNEL
+            nm.notify(card.key, 1, build(c, channel, card.key, card.title, subtitle(card)).setOnlyAlertOnce(true).build())
         }
+    }
+
+    private fun build(c: Context, channel: String, key: String, title: String, text: String, link: String = ""): NotificationCompat.Builder {
+        // Un envoi à valider ouvre directement la demande d'empreinte.
+        val open = if (key.isEmpty() && link.startsWith("https://")) Intent(Intent.ACTION_VIEW, Uri.parse(if (link.contains("/e/") && !link.contains("#")) "$link#a" else link)) else Intent(c, CoachActivity::class.java)
+        val b = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_carte).setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setColor(0xFF14213D.toInt()).setAutoCancel(key.isEmpty())
+            .setContentIntent(PendingIntent.getActivity(c, (key + link).hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        val (type, id) = key.split("-").takeIf { it.size == 2 } ?: listOf("", "")
+        if (type == "tache") b.addAction(0, "Fait", action(c, type, id, "fait")).addAction(0, "Vu", action(c, type, id, "vu"))
+        if (type == "alerte") b.addAction(0, "Réglé", action(c, type, id, "traite"))
+        return b
+    }
+
+    // Notification poussée par le serveur. Renvoie false si Android empêche de l'afficher : le serveur passe alors par ntfy.
+    fun showMessage(c: Context, id: Long, m: JSONObject): Boolean {
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel("messages", "Alertes et rappels", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel("urgent", "Urgent", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+            enableVibration(true)
+        })
+        val channel = if (m.optInt("priorite") >= 5) "urgent" else "messages"
+        if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val key = m.optString("cle")
+        nm.notify(key.ifEmpty { "message-$id" }, 1, build(c, channel, key, m.optString("titre"), m.optString("texte"), m.optString("lien")).build())
+        return true
     }
 
     fun subtitle(card: Card) = listOf(card.whenText, card.next, if (card.repeats > 1) "relancée ${card.repeats} fois" else "").filter { it.isNotEmpty() }.joinToString(". ")
 
-    private fun action(c: Context, card: Card, action: String): PendingIntent =
-        PendingIntent.getBroadcast(c, 0, Intent(c, CardReceiver::class.java).setData(Uri.parse("coach:${card.type}/${card.id}/$action")).putExtra("key", card.key), PendingIntent.FLAG_IMMUTABLE)
+    private fun action(c: Context, type: String, id: String, action: String): PendingIntent =
+        PendingIntent.getBroadcast(c, 0, Intent(c, CardReceiver::class.java).setData(Uri.parse("coach:$type/$id/$action")).putExtra("key", "$type-$id"), PendingIntent.FLAG_IMMUTABLE)
 }
 
 // Bouton d'une carte dans le volet de notifications. La carte ne disparaît que si le serveur a accepté.
