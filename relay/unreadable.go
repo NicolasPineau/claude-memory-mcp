@@ -1,6 +1,10 @@
 package main
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // Messages reçus mais non déchiffrés (clé absente, typiquement au premier message d'une personne dans un groupe).
 // whatsmeow demande alors un renvoi à l'expéditeur, puis au téléphone de Nicolas : la synchro patiente un peu. Ce qui
@@ -67,6 +71,50 @@ func (u *unreadable) left() []RawMessage {
 		}
 	}
 	return out
+}
+
+// listed met en texte un sondage ou un événement : titre, puis lignes utiles.
+func listed(label, title string, lines []string) string {
+	out := label
+	if t := strings.TrimSpace(title); t != "" {
+		out += " " + t
+	}
+	for _, l := range lines {
+		if l = strings.TrimSpace(l); l != "" {
+			out += "\n- " + l
+		}
+	}
+	return out
+}
+
+// technical : enveloppes et signaux sans contenu à lire (clés, réactions, votes, suppressions). Leur absence est normale.
+var technical = map[string]bool{
+	"senderKeyDistributionMessage": true, "messageContextInfo": true, "protocolMessage": true, "reactionMessage": true, "encReactionMessage": true,
+	"pollUpdateMessage": true, "encEventResponseMessage": true, "keepInChatMessage": true, "pinInChatMessage": true, "albumMessage": true, "fastRatchetKeySenderKeyDistributionMessage": true,
+}
+
+// unknownTypes résume, pour le journal, les types de message non repris : « stickerPackMessage ×2 ».
+func unknownTypes(raw []RawMessage) string {
+	n, order := map[string]int{}, []string{}
+	for _, m := range raw {
+		if m.Text != "" || m.Media != "" {
+			continue
+		}
+		for _, t := range strings.Fields(m.Unknown) {
+			if technical[t] {
+				continue
+			}
+			if n[t] == 0 {
+				order = append(order, t)
+			}
+			n[t]++
+		}
+	}
+	out := []string{}
+	for _, t := range order {
+		out = append(out, fmt.Sprintf("%s ×%d", t, n[t]))
+	}
+	return strings.Join(out, ", ")
 }
 
 // tally compte, pour le journal, les messages illisibles et ceux sans contenu repris (réactions, messages système…).
