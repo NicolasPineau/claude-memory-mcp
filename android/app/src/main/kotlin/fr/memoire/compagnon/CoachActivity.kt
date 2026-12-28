@@ -246,7 +246,7 @@ class CoachActivity : ComponentActivity() {
         }
         Row(Modifier.fillMaxWidth().background(p.card).height(96.dp), verticalAlignment = Alignment.CenterVertically) {
             Btn("Mes notes", p.card, p.ink, Modifier.weight(1f)) { go(Screen.NOTES) }
-            Box(Modifier.size(72.dp).clip(CircleShape).background(Color(0xFF14213D)).clickable(role = Role.Button, onClickLabel = "Dicter une note") { go(Screen.VOICE) }, Alignment.Center) {
+            Box(Modifier.size(72.dp).clip(CircleShape).background(if (p === DARK) Color(0xFF4A6199) else p.main).clickable(role = Role.Button, onClickLabel = "Dicter une note") { go(Screen.VOICE) }, Alignment.Center) {
                 androidx.compose.foundation.Image(painterResource(R.drawable.ic_micro), "Dicter une note", Modifier.size(30.dp))
             }
             Btn("Réglages", p.card, p.ink, Modifier.weight(1f)) { go(Screen.SETTINGS) }
