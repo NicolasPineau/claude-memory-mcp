@@ -6,7 +6,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 
 | Fichier | Rôle |
 |---|---|
-| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/e/<jeton>`, `/comm/ingest`, `/appel/etat`, `/<clé>/mcp` ; `scheduled` (Cron de 15 min : synchro Google, alertes, puis module Communications aux minutes 00 et 30 ; Cron de chaque minute : appels « Claude » seulement) |
+| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/e/<jeton>`, `/comm/ingest`, `/appel/etat`, `/mcp` et `/oauth/*` (compte connecté), `/<clé>/mcp` (ancienne adresse) ; `scheduled` (Cron de 15 min : synchro Google, alertes, puis module Communications aux minutes 00 et 30 ; Cron de chaque minute : appels « Claude » seulement) |
 | `src/config.js` | Constantes (version, tailles, durées) et `INSTRUCTIONS` envoyées à Claude |
 | `src/util.js` | Utilitaires purs : dates, tags, base64, réponses JSON, comparaison à temps constant |
 | `src/db/schema.js` | Schéma SQL et migrations, appliqués à la première requête (`ensureSchema`) |
@@ -63,6 +63,9 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/auth/access.js` | Vérification du JWT Cloudflare Access pour `/admin` |
 | `src/auth/keys.js` | Clés d'accès (hash SHA-256), clé maîtresse, construction de l'`Acl` d'une requête |
 | `src/auth/passkeys.js` | Clés d'accès WebAuthn (empreinte) : enregistrement dans /admin, défis à usage unique, vérification des signatures, sans dépendance |
+| `src/auth/oauth.js` | Connexion des comptes Claude sans secret dans l'adresse (OAuth 2.1, spec MCP) : métadonnées, codes, jetons d'une heure, renouvellement à usage unique, 30 jours |
+| `src/admin/connect.js` | `/admin/connexion` : relier un compte Claude, avec choix des droits et empreinte |
+| `src/admin/lock.js` | Verrou de /admin par empreinte (session de 12 h), ajout d'un appareil par code, secours `ADMIN_SANS_EMPREINTE` |
 | `src/quota/limits.js` | Limites gratuites Cloudflare, seuils par défaut (50 %) et variables `QUOTA_*` |
 | `src/quota/analytics.js` | Lecture de la consommation du compte (API GraphQL Analytics), sans dépendance : partagé avec le script de sauvegarde |
 | `src/quota/guard.js` | Cache de la consommation (`usage_cache`), évaluation des seuils, messages de refus et lignes « ⚠️ Quota » |

@@ -19,6 +19,7 @@
 import { handleAdmin } from "./admin/index.js";
 import { ensureSchema } from "./db/schema.js";
 import { downloadResponse, handlePutUpload } from "./files/storage.js";
+import { authenticateBearer, metadata, register, token, unauthorized } from "./auth/oauth.js";
 import { authenticate, buildAcl } from "./auth/keys.js";
 import { blockedMessage, checkQuota } from "./quota/guard.js";
 import { handleRpc } from "./mcp/protocol.js";
@@ -107,11 +108,23 @@ export default {
       return handleSendLink(request, env, parts, ctx);
     }
 
-    // Connecteur MCP : /<clé>/mcp, avec une clé de /admin ou la clé maîtresse (MEMORY_SECRET).
-    if (parts.length !== 2 || parts[1] !== "mcp") return notFound();
+    // Connexion sans secret dans l'adresse (OAuth) : découverte, enregistrement de Claude, jetons.
+    if (parts[0] === ".well-known") return (request.method === "GET" && metadata(parts, url.origin)) || notFound();
+    if (parts[0] === "oauth" && parts.length === 2) {
+      if (request.method !== "POST") return notFound();
+      if (parts[1] === "register") return register(request);
+      if (parts[1] !== "token") return notFound();
+      await ensureSchema(db);
+      if ((await checkQuota(db, env)).blocked.length) return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+      return token(request, db, { origin: url.origin });
+    }
+
+    // Connecteur MCP : /mcp (compte connecté), ou /<clé>/mcp avec une clé de /admin ou la clé maîtresse (ancienne adresse).
+    const open = parts.length === 1 && parts[0] === "mcp";
+    if (!open && (parts.length !== 2 || parts[1] !== "mcp")) return notFound();
     await ensureSchema(db);
-    const auth = await authenticate(db, env, parts[0]);
-    if (!auth) return notFound();
+    const auth = open ? await authenticateBearer(db, request) : await authenticate(db, env, parts[0]);
+    if (!auth) return open ? unauthorized(url.origin) : notFound();
 
     if (request.method === "GET") return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
     if (request.method === "DELETE") return new Response(null, { status: 204 });

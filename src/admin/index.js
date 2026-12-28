@@ -1,5 +1,7 @@
 import { ApiError, adminApi } from "./api.js";
 import { PAGE_HEADERS, adminPage } from "./page.js";
+import { connect } from "./connect.js";
+import { lock } from "./lock.js";
 import { verifyAccess } from "../auth/access.js";
 import { ensureSchema } from "../db/schema.js";
 import { downloadResponse } from "../files/storage.js";
@@ -20,6 +22,12 @@ export async function handleAdmin(request, env, url, parts) {
   if (isWrite && request.headers.get("Origin") !== url.origin)
     return jsonErr(403, "Origine refusée.");
 
+  // Verrou par empreinte (la connexion d'un compte Claude demande déjà la sienne). Avant les garde-fous : pouvoir entrer même au plafond.
+  if (parts[1] !== "connexion") {
+    const locked = await lock(request, db, env, url, parts, auth.email);
+    if (locked) return locked;
+  }
+
   // Garde-fous : /admin reste consultable, mais les écritures sont refusées quand un seuil est atteint.
   const quota = await checkQuota(db, env);
   if (isWrite && quota.blocked.length) return jsonErr(429, blockedMessage(quota));
@@ -28,6 +36,7 @@ export async function handleAdmin(request, env, url, parts) {
     if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
     return new Response(adminPage(auth.email), { headers: PAGE_HEADERS });
   }
+  if (parts[1] === "connexion") return connect(request, db, env, url, parts);
   if (parts[1] === "fichiers" && parts.length === 3 && request.method === "GET") {
     const f = await db.prepare("SELECT * FROM files WHERE id = ?").bind(parts[2]).first();
     return f ? downloadResponse(db, env.FILES, f, { inline: url.searchParams.has("voir") }) : new Response("Not found", { status: 404 });
