@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +30,17 @@ func init() { newWA = func() WA { return &waClient{} } }
 type waClient struct {
 	store  *sqlstore.Container
 	client *whatsmeow.Client
+	diag   *diag
 }
+
+// quietLog : ne garde que le modèle des avertissements et des erreurs (diag.go), jamais leurs valeurs.
+type quietLog struct{ d *diag }
+
+func (l quietLog) Warnf(msg string, _ ...any)  { l.d.note(msg) }
+func (l quietLog) Errorf(msg string, _ ...any) { l.d.note(msg) }
+func (l quietLog) Infof(string, ...any)        {}
+func (l quietLog) Debugf(string, ...any)       {}
+func (l quietLog) Sub(string) waLog.Logger     { return l }
 
 func (w *waClient) Open(ctx context.Context, path string) error {
 	// Journal en mode DELETE : tout est dans un seul fichier, rendu tel quel au Durable Object.
@@ -43,7 +54,8 @@ func (w *waClient) Open(ctx context.Context, path string) error {
 		return err
 	}
 	w.store = c
-	w.client = whatsmeow.NewClient(dev, waLog.Noop)
+	w.diag = newDiag()
+	w.client = whatsmeow.NewClient(dev, quietLog{w.diag})
 	w.client.EnableAutoReconnect = false
 	// Message illisible : si l'expéditeur ne le renvoie pas, il est demandé au téléphone du compte.
 	w.client.AutomaticMessageRerequestFromPhone = true
@@ -222,6 +234,7 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgo
 	chats := map[string]RawChat{}
 	last := time.Now()
 	loggedOut, offline := false, false
+	announced, hidden := 0, 0 // messages annoncés par WhatsApp ; illisibles qu'il dit de cacher
 	unread := newUnreadable()
 	touch := func() { last = time.Now() }
 	w.client.AddEventHandler(func(evt any) {
@@ -239,6 +252,8 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgo
 				chat, sender := w.address(v.Info)
 				unread.add(RawMessage{ID: v.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(),
 					SenderName: v.Info.PushName, FromMe: v.Info.IsFromMe, Timestamp: v.Info.Timestamp}, time.Now())
+			} else {
+				hidden++
 			}
 			touch()
 		case *events.HistorySync:
@@ -264,6 +279,8 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgo
 			touch()
 		case *events.LoggedOut:
 			loggedOut = true
+		case *events.OfflineSyncPreview:
+			announced = v.Messages
 		case *events.OfflineSyncCompleted:
 			offline = true
 			touch()
@@ -332,6 +349,11 @@ wait:
 	list := make([]RawChat, 0, len(chats))
 	for _, c := range chats {
 		list = append(list, c)
+	}
+	// Messages annoncés mais absents de la synchro : l'écart dit s'ils se perdent ici ou s'ils n'arrivent jamais.
+	log.Printf("whatsapp : %d message(s) annoncé(s), %d événement(s) message, %d illisible(s) caché(s)", announced, len(msgs), hidden)
+	if t := w.diag.String(); t != "" {
+		log.Printf("whatsapp, avertissements : %s", t)
 	}
 	return append(msgs, unread.left()...), list, results, nil
 }
