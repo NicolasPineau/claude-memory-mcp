@@ -28,12 +28,13 @@ import { syncGoogle } from "./google/calendar.js";
 export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
 import { isCommMinute, runComm } from "./comm/run.js";
+import { handleSendLink } from "./comm/approve.js";
 import { handleIngest } from "./comm/ingest.js";
 import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
 
 // ------------------------------------------------------------------ routage
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
     const secret = env.MEMORY_SECRET || "";
@@ -98,6 +99,14 @@ export default {
       return handleCommLink(request, env, parts);
     }
 
+    // Validation d'un envoi WhatsApp par empreinte : /e/<jeton signé>[/envoyer|/annuler].
+    if (parts[0] === "e" && (parts.length === 2 || parts.length === 3)) {
+      await ensureSchema(db);
+      const refused = await quotaRefusal();
+      if (refused) return refused;
+      return handleSendLink(request, env, parts, ctx);
+    }
+
     // Connecteur MCP : /<clé>/mcp, avec une clé de /admin ou la clé maîtresse (MEMORY_SECRET).
     if (parts.length !== 2 || parts[1] !== "mcp") return notFound();
     await ensureSchema(db);
@@ -112,9 +121,9 @@ export default {
     try { body = await request.json(); }
     catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON invalide" } }, { status: 400 }); }
 
-    const ctx = { origin: url.origin, env, auth, acl: await buildAcl(db, auth), quota: await checkQuota(db, env) };
+    const rpc = { origin: url.origin, env, auth, acl: await buildAcl(db, auth), quota: await checkQuota(db, env) };
     const batch = Array.isArray(body);
-    const replies = (await Promise.all((batch ? body : [body]).map((m) => handleRpc(m, env, ctx)))).filter(Boolean);
+    const replies = (await Promise.all((batch ? body : [body]).map((m) => handleRpc(m, env, rpc)))).filter(Boolean);
     if (!replies.length) return new Response(null, { status: 202 });
     return Response.json(batch ? replies : replies[0]);
   },

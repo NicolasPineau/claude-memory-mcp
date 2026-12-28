@@ -7,6 +7,8 @@ import { deleteFile, storeFile } from "../files/storage.js";
 import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, getSetting, parseReports, recurrenceLabel } from "../db/tasks.js";
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
+import { listPasskeys, newChallenge, registerPasskey } from "../auth/passkeys.js";
+import { systemAlert } from "../comm/notify.js";
 import { CommApiError, commApi } from "./comm-api.js";
 import { callsApi } from "./calls-api.js";
 
@@ -266,6 +268,23 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
       db.prepare("DELETE FROM groups WHERE id = ?").bind(gid),
     ]);
     if (!r[1].meta.changes) throw new ApiError(404, "Groupe introuvable.");
+    return jsonOk({ ok: true });
+  }
+
+  // --- empreintes (clés d'accès WebAuthn) : appareils qui valident les envois
+  if (res === "empreintes" && !id && m === "GET") return jsonOk({ empreintes: (await listPasskeys(db)).map(({ cred_id, ...k }) => k) });
+  if (res === "empreintes" && id === "defi" && m === "POST")
+    return jsonOk({ ok: true, defi: await newChallenge(db, "enregistrer"), connues: (await listPasskeys(db)).map((k) => k.cred_id) });
+  if (res === "empreintes" && !id && m === "POST") {
+    const r = await registerPasskey(db, await readJson(request), { origin: url.origin });
+    if (r.error) throw new ApiError(400, `Appareil non enregistré : ${r.error}.`);
+    // Prévenir : un ajout qui ne vient pas de lui doit se voir.
+    await systemAlert(db, env, `empreinte-${r.id}`, `Nouvel appareil autorisé à valider les envois : « ${r.name} ». Si ce n'est pas toi, retire-le dans /admin › Clés.`, { period: "once", priority: 5 });
+    return jsonOk({ ok: true, id: r.id });
+  }
+  if (res === "empreintes" && id && m === "DELETE") {
+    const r = await db.prepare("UPDATE passkeys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), Number(id)).run();
+    if (!r.meta.changes) throw new ApiError(404, "Appareil introuvable.");
     return jsonOk({ ok: true });
   }
 

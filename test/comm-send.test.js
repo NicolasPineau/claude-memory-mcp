@@ -21,6 +21,7 @@ const setup = async () => {
   const perso = await groupId("Perso");
   KEY = await apiKey("moi", perso, { [perso]: "rw" });
   await allow("moi");
+  await env.DB.prepare("INSERT INTO passkeys(cred_id, name, alg, public_key, created_at) VALUES ('x', 'Téléphone', -7, '', '')").run();
   return ingest(env.DB, [raw(), raw({ chat: { source_id: "g1@g.us", name: "Chefs scouts", kind: "groupe" }, author: { address: "33600000001@s.whatsapp.net", name: "Paul" } })].map((m) => validateMessage(m).msg));
 };
 const draft = async (destinataire = "Léa", texte = "J'arrive à 19h") => {
@@ -46,16 +47,14 @@ describe("comm_send : brouillon", () => {
     expect((await draft("06 00 00 00 02")).d.address).toBe(LEA);
   });
 
-  it("refuse : destinataire inconnu, texte vide ou trop long, sans WhatsApp, confirmer avec un autre texte", async () => {
+  it("refuse : destinataire inconnu, texte vide ou trop long, sans WhatsApp", async () => {
     await setup();
     await ingest(env.DB, [validateMessage(raw({ channel: "sms", chat: { source_id: "+33600000009", name: "", kind: "prive" }, author: { address: "+33600000009", name: "" } })).msg]);
     expect((await draft("Zoé")).out).toMatch(/^Erreur : aucune fiche/);
     expect((await draft("Léa", "  ")).out).toMatch(/texte vide/);
     expect((await draft("Léa", "x".repeat(4001))).out).toMatch(/trop long/);
     expect((await draft("+33600000009")).out).toMatch(/pas de conversation WhatsApp/);
-    const { d } = await draft();
-    expect(await call(KEY, "comm_send", { confirmer: d.id, texte: "autre" })).toMatch(/^Erreur : confirmer/);
-    expect(await call(KEY, "comm_send", { confirmer: 999 })).toMatch(/introuvable/);
+    expect(await call(KEY, "comm_send", { etat: 999 })).toMatch(/introuvable/);
   });
 
   it("plusieurs numéros WhatsApp : demande lequel ; un numéro donné tranche", async () => {
@@ -71,20 +70,20 @@ describe("comm_send : brouillon", () => {
     const perso = await groupId("Perso"), pro = await group("Pro");
     const { d } = await draft();
     const ro = await apiKey("lecture", perso, { [perso]: "ro" }), other = await apiKey("pro", pro, { [pro]: "rw" });
-    for (const k of [ro, other, MASTER]) expect(await call(k, "comm_send", { confirmer: d.id })).toMatch(/Outil inconnu/);
+    for (const k of [ro, other, MASTER]) expect(await call(k, "comm_send", { etat: d.id })).toMatch(/Outil inconnu/);
     await allow("lecture"); await allow("pro");
     expect(await call(ro, "comm_send", { destinataire: "Léa", texte: "x" })).toMatch(/lecture seule/);
-    expect(await call(ro, "comm_send", { confirmer: d.id })).toMatch(/introuvable/);
+    expect(await call(ro, "comm_send", { etat: d.id })).toMatch(/introuvable/);
     expect(await call(other, "comm_send", { destinataire: "Léa", texte: "x" })).toMatch(/aucune fiche/);
     expect(await call(MASTER, "comm_settings", { regler: { comm_envoi_whatsapp: false } })).toMatch(/^ok/);
-    expect(await call(KEY, "comm_send", { confirmer: d.id })).toMatch(/désactivé/);
+    expect(await call(KEY, "comm_send", { destinataire: "Léa", texte: "x" })).toMatch(/désactivé/);
     expect(await status(d.id)).toBe("brouillon");
   });
 });
 
 describe("droit d'envoi d'une clé", () => {
   it("refusé par défaut, donné et retiré dans /admin", async () => {
-    const perso = await groupId("Perso"), sees = async (k) => /destinataire|fiche/.test(await call(k, "comm_send", {}));
+    const perso = await groupId("Perso"), sees = async (k) => !/inconnu/.test(await call(k, "comm_send", {}));
     const r = await admin("POST", "cles", { nom: "neuve", groupe_defaut_id: perso, regles: { [perso]: "rw" } });
     expect(await sees(r.cle)).toBe(false);
     for (const envoyer of [true, false]) {

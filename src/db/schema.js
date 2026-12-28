@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 21;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -74,6 +74,9 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS comm_probable_no (contact_id INTEGER NOT NULL, candidate TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (contact_id, candidate))`,
   // v20 : messages WhatsApp à envoyer (src/comm/send.js), purgés avec les messages. Pas sauvegardés.
   `CREATE TABLE IF NOT EXISTS comm_outbox (id INTEGER PRIMARY KEY, wa_id TEXT NOT NULL UNIQUE, address TEXT NOT NULL, name TEXT NOT NULL, group_id INTEGER, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'brouillon' CHECK (status IN ('brouillon', 'envoi', 'envoye', 'echec', 'incertain')), error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, sent_at TEXT)`,
+  // v21 : clés d'accès (empreinte) et défis à usage unique (src/auth/passkeys.js). Clés publiques seulement.
+  `CREATE TABLE IF NOT EXISTS passkeys (id INTEGER PRIMARY KEY, cred_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, alg INTEGER NOT NULL, public_key TEXT NOT NULL, sign_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS passkey_challenges (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL, ref INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS comm_activity (kind TEXT NOT NULL, ref_id INTEGER NOT NULL, channel TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, ref_id, channel, day))`,
   // v18 : appels « Claude » (src/calls/). Règles, plages silencieuses et journal. `since` : une règle ignore ce qui la précède.
   `CREATE TABLE IF NOT EXISTS call_rules (id INTEGER PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('alerte', 'sans_reponse', 'message', 'tache_retard')), target TEXT NOT NULL DEFAULT '', words TEXT NOT NULL DEFAULT '', level_id INTEGER REFERENCES task_levels(id) ON DELETE SET NULL, delay_min INTEGER NOT NULL DEFAULT 0, override INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, since TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
