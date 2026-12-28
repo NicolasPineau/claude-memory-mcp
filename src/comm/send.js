@@ -10,7 +10,7 @@ import { MAX_TEXT } from "./store.js";
 // même connexion. Un brouillon ne part qu'une fois : il est réservé (« envoi ») avant l'appel au relais, et un envoi
 // incertain n'est jamais retenté tout seul.
 export const DRAFT_MS = 30 * 60_000; // un brouillon plus vieux ne part plus
-export const MAX_SENDS_DAY = 30; // envois par 24 h : borne une erreur, et le risque de blocage du compte par WhatsApp
+export const MAX_SENDS_DAY = 5; // envois par 24 h : borne une erreur, et le risque de blocage du compte par WhatsApp
 
 const stamp = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
 

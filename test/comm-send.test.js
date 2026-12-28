@@ -106,6 +106,7 @@ describe("comm_send : envoi", () => {
       [() => ({ status: "error", error: "relais muet" }), "echec"],
       [() => ({ status: "logged_out" }), "echec"],
     ]) {
+      await env.DB.prepare("DELETE FROM comm_outbox").run(); // hors plafond de 24 h
       const { d } = await draft(), r = relay(step);
       expect((await sendDraft(env.DB, env, d, { relay: r })).status).toBe(want);
       expect(await status(d.id)).toBe(want);
