@@ -23,6 +23,7 @@ type RawMessage struct {
 	Text       string
 	Media      string // "", photo, vocal, video, document, autre
 	ReplyTo    string // identifiant du message cité
+	Unknown    string // type(s) WhatsApp non repris, pour le journal (jamais le contenu)
 	MentionsMe bool   // le message mentionne le compte lié (@Nicolas)
 	ReplyToMe  bool   // le message cite un message du compte lié
 	// History : message venu d'une synchro d'historique (events.HistorySync), pas d'une livraison en direct.
