@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -82,6 +82,8 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS oauth_grants (id INTEGER PRIMARY KEY, key_id INTEGER NOT NULL, secret TEXT NOT NULL, serial INTEGER NOT NULL, created_at TEXT NOT NULL, rotated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_at TEXT, revoked_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS oauth_tokens (token_hash TEXT PRIMARY KEY, grant_id INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, passkey_id INTEGER NOT NULL, email TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  // v23 : appareils abonnés aux notifications directes (src/alerts/push.js). Pas sauvegardés.
+  `CREATE TABLE IF NOT EXISTS push_devices (id INTEGER PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL, last_ok_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS comm_activity (kind TEXT NOT NULL, ref_id INTEGER NOT NULL, channel TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, ref_id, channel, day))`,
   // v18 : appels « Claude » (src/calls/). Règles, plages silencieuses et journal. `since` : une règle ignore ce qui la précède.
   `CREATE TABLE IF NOT EXISTS call_rules (id INTEGER PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('alerte', 'sans_reponse', 'message', 'tache_retard')), target TEXT NOT NULL DEFAULT '', words TEXT NOT NULL DEFAULT '', level_id INTEGER REFERENCES task_levels(id) ON DELETE SET NULL, delay_min INTEGER NOT NULL DEFAULT 0, override INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, since TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -294,6 +296,12 @@ async function migrate(db) {
 
   // v22 : ancienne adresse d'une clé (/<clé>/mcp) coupée une fois le compte connecté sans secret.
   if (version < 22) await addColumn(db, "api_keys", "url_off", "INTEGER NOT NULL DEFAULT 0");
+
+  // v23 : priorité « maximale » (critique + top, car la contrainte de `priority` ne se change pas) et rythme propre à une fiche.
+  if (version < 23) for (const t of ["comm_contacts", "comm_chats"]) {
+    await addColumn(db, t, "top", "INTEGER NOT NULL DEFAULT 0");
+    await addColumn(db, t, "freq_min", "INTEGER");
+  }
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

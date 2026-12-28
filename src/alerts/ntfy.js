@@ -1,3 +1,4 @@
+import { PUSH_TIMEOUT_MS, sendPush } from "./push.js";
 import { TASK_SELECT, getSetting, parisNow, shortDate, shortTime } from "../db/tasks.js";
 
 // ------------------------------------------------------------------ alertes ntfy (Cron du Worker, toutes les 15 min)
@@ -69,12 +70,18 @@ export function ntfyMessage(env, t, today, token) {
   return msg;
 }
 
+// ntfy.sh refuse souvent (quota partagé avec d'autres Workers) : la notification part alors directement au téléphone
+// (src/alerts/push.js), sans les boutons ni la sonnerie d'alarme de ntfy.
 export async function sendNtfy(env, msg) {
   const headers = { "Content-Type": "application/json" };
   if (env.NTFY_TOKEN) headers.Authorization = `Bearer ${env.NTFY_TOKEN}`;
-  const res = await fetch(String(env.NTFY_URL || "https://ntfy.sh").replace(/\/+$/, "") + "/", { method: "POST", headers, body: JSON.stringify(msg) });
-  if (!res.ok) console.log(`alertes : ntfy a répondu ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
-  return res.ok;
+  let ok = false;
+  try {
+    const res = await fetch(String(env.NTFY_URL || "https://ntfy.sh").replace(/\/+$/, "") + "/", { method: "POST", headers, body: JSON.stringify(msg), signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
+    ok = res.ok;
+    if (!ok) console.log(`alertes : ntfy a répondu ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
+  } catch (e) { console.log(`alertes : ntfy injoignable (${e.message})`); }
+  return ok || (!!env.DB && (await sendPush(env.DB, env, msg)) > 0);
 }
 
 // Envoie les alertes dues. Une tâche alerte quand son échéance est passée, dans la plage de son niveau, puis est relancée

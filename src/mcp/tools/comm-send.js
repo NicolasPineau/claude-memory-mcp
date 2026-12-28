@@ -32,7 +32,7 @@ export const COMM_SEND_TOOLS = {
       if (!acl.canWrite(t.group_id)) return readOnlyError(acl, t.group_id);
       const d = await createDraft(db, t, a.texte);
       if (d.error) return `Erreur : ${d.error}.`;
-      const url = await approveUrl(env, origin, d.id), told = await notifyDraft(env, url);
+      const url = await approveUrl(env, origin, d.id), told = await notifyDraft(env, url, { name: t.name, text: d.text });
       return `Brouillon #${d.id}, pas envoyé. À : ${t.name} (${f.ref[0] === "g" ? "groupe WhatsApp" : readableAddress("whatsapp", t.address)})\n« ${d.text} »\n${told ? "Notification envoyée : il valide avec son empreinte sur le téléphone." : `Pas de notification : donne-lui ce lien à ouvrir sur le téléphone : ${url}`}`;
     },
   },

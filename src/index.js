@@ -28,7 +28,9 @@ import { runAlerts } from "./alerts/ntfy.js";
 import { syncGoogle } from "./google/calendar.js";
 export { CommRelay } from "./comm/relay.js";
 import { handleCommLink } from "./comm/notify.js";
-import { isCommMinute, runComm } from "./comm/run.js";
+import { isCommMinute, runComm, whatsapp } from "./comm/run.js";
+import { runFast } from "./comm/fast.js";
+import { SERVICE_WORKER } from "./alerts/push.js";
 import { handleSendLink } from "./comm/approve.js";
 import { handleIngest } from "./comm/ingest.js";
 import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
@@ -108,6 +110,10 @@ export default {
       return handleSendLink(request, env, parts, ctx);
     }
 
+    // Notifications directes : service worker du navigateur (aucune donnée).
+    if (parts.length === 1 && parts[0] === "sw.js" && request.method === "GET")
+      return new Response(SERVICE_WORKER, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
+
     // Connexion sans secret dans l'adresse (OAuth) : découverte, enregistrement de Claude, jetons.
     if (parts[0] === ".well-known") return (request.method === "GET" && metadata(parts, url.origin)) || notFound();
     if (parts[0] === "oauth" && parts.length === 2) {
@@ -153,6 +159,9 @@ export default {
       if (controller.cron === CALLS_CRON) {
         const r = await runCalls(env.DB, env, { at });
         if (r.nouveaux || r.clos || r.sonne) console.log("appels :", JSON.stringify(r));
+        // Canaux au rythme de 5 à 25 min : rien ne se passe si aucune fiche ne le demande.
+        const f = await runFast(env.DB, env, { at, whatsapp });
+        if (f) console.log("canaux (rapide) :", JSON.stringify(f));
         return;
       }
       console.log("synchro Google :", JSON.stringify(await syncGoogle(env.DB, env, { at })));

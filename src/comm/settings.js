@@ -1,7 +1,11 @@
 import { MODELS, tariffSettings } from "./money.js";
 
 // ------------------------------------------------------------------ réglages du module Communications (table settings, clés comm_*)
+// Rythmes de vérification proposés, en minutes : de 5 min à un mois (43200 = 30 jours, 21600 = deux fois par mois).
+export const FREQS = ["5", "15", "30", "45", "60", "120", "240", "480", "1440", "2880", "4320", "7200", "10080", "21600", "43200"];
+
 export const COMM_DEFAULTS = {
+  comm_freq_maximale: "5", // minutes entre deux vérifications d'une conversation Maximale (passage rapide, src/comm/fast.js)
   comm_freq_critique: "30", // minutes entre deux analyses d'une conversation Critique
   comm_freq_important: "120", // minutes, Important
   comm_freq_normal: "120", // minutes, Normal
@@ -48,9 +52,10 @@ export const SETTINGS_META = [
   { key: "comm_envoi_whatsapp", type: "bool", section: "Canaux", label: "WhatsApp : Claude peut envoyer un message que tu as dicté, validé par ton empreinte" },
   { key: "comm_consigne_defaut", type: "text", min: 0, max: 2000, section: "Analyse", label: "Consigne par défaut, pour toutes les fiches (la consigne d'une fiche s'y ajoute)" },
   { key: "comm_profil", type: "text", min: 0, max: 2000, section: "Analyse", label: "Profil : qui tu es, tes rôles, ce qui compte pour toi (envoyé à l'IA qui trie)" },
-  { key: "comm_freq_critique", type: "int", min: 15, max: 1440, choices: ["15", "30", "60", "120"], unit: "min", section: "Priorités", label: "Critique (pastille rouge) : analyse toutes les… ; alerte tout de suite, jour et nuit" },
-  { key: "comm_freq_important", type: "int", min: 15, max: 1440, choices: ["30", "60", "120", "240", "480"], unit: "min", section: "Priorités", label: "Important (pastille violette) : analyse toutes les… ; alertes dans la plage horaire" },
-  { key: "comm_freq_normal", type: "int", min: 15, max: 1440, choices: ["30", "60", "120", "240", "480", "1440"], unit: "min", section: "Priorités", label: "Normal (pastille bleue) : analyse toutes les… ; alertes dans la plage horaire" },
+  { key: "comm_freq_maximale", type: "int", min: 5, max: 43200, choices: FREQS, unit: "min", section: "Priorités", label: "Maximale (pastille rouge foncé) : vérification toutes les… ; alerte tout de suite, jour et nuit" },
+  { key: "comm_freq_critique", type: "int", min: 5, max: 43200, choices: FREQS, unit: "min", section: "Priorités", label: "Critique (pastille rouge) : analyse toutes les… ; alerte tout de suite, jour et nuit" },
+  { key: "comm_freq_important", type: "int", min: 5, max: 43200, choices: FREQS, unit: "min", section: "Priorités", label: "Important (pastille violette) : analyse toutes les… ; alertes dans la plage horaire" },
+  { key: "comm_freq_normal", type: "int", min: 5, max: 43200, choices: FREQS, unit: "min", section: "Priorités", label: "Normal (pastille bleue) : analyse toutes les… ; alertes dans la plage horaire" },
   { key: "comm_point_heure", type: "hhmm", choices: hours(30), section: "Alertes", label: "Point du matin envoyé à… (heure de Paris)" },
   { key: "comm_alerte_debut", type: "hhmm", choices: hours(30), section: "Alertes", label: "Alertes Important et Normal à partir de…" },
   { key: "comm_alerte_fin", type: "hhmm", choices: hours(30), section: "Alertes", label: "…et jusqu'à" },

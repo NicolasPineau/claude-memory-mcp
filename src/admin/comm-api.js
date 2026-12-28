@@ -4,7 +4,7 @@ import { activeWatches, stopWatch } from "../comm/watch.js";
 import { jsonOk, now } from "../util.js";
 import { SETTINGS_META, commSettings, saveCommSettings, validateCommSettings } from "../comm/settings.js";
 import { MODELS, capCost, usdToEur } from "../comm/money.js";
-import { PRIORITIES } from "../comm/store.js";
+import { priorityFields, PRIORITIES } from "../comm/store.js";
 import { addUsage, usageOf } from "../comm/usage.js";
 import { collectWhatsApp, getAccount, relayStub, setAccount } from "../comm/collect.js";
 import { budgetState } from "../comm/claude.js";
@@ -45,7 +45,7 @@ async function followFields(db, b) {
   if (b.consigne != null) f.instruction = String(b.consigne).trim().slice(0, 2000);
   if (b.priorite != null) {
     if (!PRIORITIES.includes(b.priorite)) fail(400, `Priorité invalide (${PRIORITIES.join(", ")}).`);
-    f.priority = b.priorite;
+    Object.assign(f, priorityFields(b.priorite));
   }
   if (b.projet_id !== undefined) {
     if (!b.projet_id) f.project_id = null;

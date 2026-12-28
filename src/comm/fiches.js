@@ -6,7 +6,7 @@ import { identityKey, refreshNames } from "./identity.js";
 // Réglages d'une fiche : suivi (mode auto, toujours, jamais), priorité, consigne, projet (NULL : « auto », l'IA choisit
 // info par info), groupe Memory, canaux coupés (channels_off, liste « whatsapp,gmail,tel »).
 export const MODES = ["auto", "toujours", "jamais"];
-export const PRIORITIES = ["critique", "important", "normal"];
+export const PRIORITIES = ["maximale", "critique", "important", "normal"];
 // Interrupteurs : WhatsApp, Gmail, Téléphone (SMS, appels et notifications de l'appli Android).
 export const SWITCHES = ["whatsapp", "gmail", "tel"];
 export const switchOf = (channel) => (channel === "sms" || channel === "call" || channel === "notification" || channel === "tel" ? "tel" : channel);
@@ -35,8 +35,8 @@ export async function mergeContacts(db, keepId, dropId) {
     db.prepare(`INSERT INTO comm_activity(kind, ref_id, channel, day, n) SELECT 'contact', ?, channel, day, n FROM comm_activity WHERE kind = 'contact' AND ref_id = ? AND 1
       ON CONFLICT(kind, ref_id, channel, day) DO UPDATE SET n = n + excluded.n`).bind(keepId, dropId),
     db.prepare("DELETE FROM comm_activity WHERE kind = 'contact' AND ref_id = ?").bind(dropId),
-    db.prepare(`UPDATE comm_contacts SET mode = ?, priority = ?, instruction = ?, project_id = ?, group_id = ?, memory_name = ?, google_name = ?, seen_name = ?, google_id = ?,
-      last_activity_at = ?, updated_at = ? WHERE id = ?`).bind(mode, priority, pick("instruction"), pick("project_id"), pick("group_id"), pick("memory_name"), pick("google_name"),
+    db.prepare(`UPDATE comm_contacts SET top = ?, freq_min = ?, mode = ?, priority = ?, instruction = ?, project_id = ?, group_id = ?, memory_name = ?, google_name = ?, seen_name = ?, google_id = ?,
+      last_activity_at = ?, updated_at = ? WHERE id = ?`).bind(Math.max(...[keep, drop].map((c) => (c.mode !== "jamais" && c.top ? 1 : 0))), pick("freq_min"), mode, priority, pick("instruction"), pick("project_id"), pick("group_id"), pick("memory_name"), pick("google_name"),
       pick("seen_name"), pick("google_id"), last, now(), keepId),
     db.prepare("DELETE FROM comm_contacts WHERE id = ?").bind(dropId),
   ]);
