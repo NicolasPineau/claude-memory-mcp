@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func init() { newWA = func() WA { return &waClient{} } }
@@ -72,10 +74,50 @@ func content(m *waE2E.Message) (text, media string, ci *waE2E.ContextInfo) {
 		if text == "" {
 			text = d.GetFileName()
 		}
+	case m.GetPtvMessage() != nil:
+		media, ci = "video", m.GetPtvMessage().GetContextInfo()
+	case poll(m) != nil:
+		p := poll(m)
+		opts := []string{}
+		for _, o := range p.GetOptions() {
+			opts = append(opts, o.GetOptionName())
+		}
+		text, ci = listed("[sondage]", p.GetName(), opts), p.GetContextInfo()
+	case m.GetEventMessage() != nil:
+		e := m.GetEventMessage()
+		lines := []string{e.GetDescription()}
+		if t := e.GetStartTime(); t > 0 {
+			lines = append(lines, "début : "+iso(time.Unix(t, 0)))
+		}
+		text, ci = listed("[événement]", e.GetName(), lines), e.GetContextInfo()
+	case m.GetLiveLocationMessage() != nil, m.GetContactsArrayMessage() != nil:
+		media = "autre"
 	case m.GetStickerMessage() != nil, m.GetLocationMessage() != nil, m.GetContactMessage() != nil:
 		media = "autre"
 	}
 	return
+}
+
+// poll : un sondage a changé trois fois de champ dans le protocole.
+func poll(m *waE2E.Message) *waE2E.PollCreationMessage {
+	for _, p := range []*waE2E.PollCreationMessage{m.GetPollCreationMessage(), m.GetPollCreationMessageV2(), m.GetPollCreationMessageV3()} {
+		if p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
+// types : noms des champs remplis d'un message sans contenu repris (pour le journal, sans le contenu).
+func msgTypes(m *waE2E.Message) string {
+	names := []string{}
+	if m != nil {
+		m.ProtoReflect().Range(func(f protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+			names = append(names, string(f.Name()))
+			return true
+		})
+	}
+	return strings.Join(names, " ")
 }
 
 // pn ramène une adresse masquée (@lid) au numéro de téléphone (@s.whatsapp.net) : WhatsApp adresse une même
@@ -129,8 +171,13 @@ func (w *waClient) raw(e *events.Message) RawMessage {
 	}
 	replyToMe := reply != "" && w.isMe(ci.GetParticipant())
 	chat, sender := w.address(e.Info)
+	unknown := ""
+	if text == "" && media == "" {
+		unknown = msgTypes(e.Message)
+	}
 	return RawMessage{
-		ID: e.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(), SenderName: e.Info.PushName,
+		Unknown: unknown,
+		ID:      e.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(), SenderName: e.Info.PushName,
 		FromMe: e.Info.IsFromMe, Timestamp: e.Info.Timestamp, Text: text, Media: media, ReplyTo: reply,
 		MentionsMe: mentionsMe && !e.Info.IsFromMe, ReplyToMe: replyToMe && !e.Info.IsFromMe,
 	}

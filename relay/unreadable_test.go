@@ -45,3 +45,19 @@ func TestUnreadable(t *testing.T) {
 		t.Fatal(n, e)
 	}
 }
+
+// Un sondage ou un événement posté par Nicolas dans un groupe arrive en texte ; un type inconnu laisse une trace au journal.
+func TestListedAndUnknown(t *testing.T) {
+	poll := listed("[sondage]", "Qui vient samedi ?", []string{"Oui", " ", "Non"})
+	if poll != "[sondage] Qui vient samedi ?\n- Oui\n- Non" {
+		t.Fatalf("sondage : %q", poll)
+	}
+	msgs, _ := normalize([]RawMessage{{ID: "P", ChatJID: "1-2@g.us", SenderJID: "33600000000@s.whatsapp.net", FromMe: true, Text: poll}}, nil, time.Time{})
+	if len(msgs) != 1 || !msgs[0].FromMe || msgs[0].Text != poll || msgs[0].Chat.Kind != "groupe" {
+		t.Fatalf("message perdu : %+v", msgs)
+	}
+	got := unknownTypes([]RawMessage{{Unknown: "messageContextInfo reactionMessage"}, {Unknown: "stickerPackMessage"}, {Unknown: "stickerPackMessage"}, {Unknown: "x", Text: "lu"}})
+	if got != "stickerPackMessage ×2" {
+		t.Fatalf("types : %q", got)
+	}
+}

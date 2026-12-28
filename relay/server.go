@@ -135,6 +135,9 @@ func (s *Server) sync(parent context.Context, session string, since time.Time, m
 	msgs, list := normalize(raw, chats, historySince(since, time.Now()))
 	bad, empty := tally(raw)
 	log.Printf("synchro : %d message(s) dont %d illisible(s), %d sans contenu repris, %d conversation(s), %s", len(msgs), bad, empty, len(list), time.Since(start).Round(time.Second))
+	if u := unknownTypes(raw); u != "" {
+		log.Printf("types de message non repris : %s", u)
+	}
 	if len(send) > 0 {
 		log.Printf("envoi : %d message(s) demandé(s), %d issue(s)", len(send), len(sent))
 	}
