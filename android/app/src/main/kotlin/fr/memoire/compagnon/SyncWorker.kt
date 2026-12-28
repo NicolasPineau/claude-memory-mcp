@@ -32,6 +32,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         sentSms(c)
         rebind(c)
         val told = signal(c)
+        Coach.sync(c)
         return when (flush(c)) {
             Outcome.RETRY -> Result.retry()
             else -> if (told) Result.success() else Result.retry()

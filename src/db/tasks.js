@@ -203,12 +203,13 @@ export async function applyTaskUpdate(db, t, a) {
   const becomesDone = n.status === "fait" && t.status !== "fait";
   n.done_at = n.status === "fait" ? (becomesDone ? ts : t.done_at) : null;
   const rearm = n.due_date !== t.due_date || n.due_time !== t.due_time || n.status !== t.status || n.level_id !== t.level_id;
-  const ack = a.vu ? 1 : rearm ? 0 : t.alert_ack;
-  const changed = Object.keys(a).some((k) => !["id", "vu", "fromGoogle"].includes(k) && a[k] != null);
+  // « Vu » : silence définitif (1) ; depuis l'appli Coach (« demain »), jusqu'au lendemain matin (2).
+  const ack = a.vu ? (a.vu === "demain" ? 2 : 1) : rearm || a.reveiller ? 0 : t.alert_ack;
+  const changed = Object.keys(a).some((k) => !["id", "vu", "reveiller", "fromGoogle"].includes(k) && a[k] != null);
   const syncNew = n.type_id === t.type_id ? t.type_sync : (await db.prepare("SELECT sync FROM task_types WHERE id = ?").bind(n.type_id).first())?.sync;
   const dirty = a.fromGoogle ? 0 : changed && (t.type_sync === "google" || syncNew === "google") ? 1 : t.gcal_dirty ?? 0;
-  await db.prepare("UPDATE tasks SET type_id=?, level_id=?, status=?, due_date=?, due_time=?, recur_every=?, recur_unit=?, done_at=?, alert_last=?, alert_ack=?, gcal_dirty=?, updated_at=? WHERE memory_id=?")
-    .bind(n.type_id, n.level_id, n.status, n.due_date, n.due_time, n.recur_every, n.recur_unit, n.done_at, rearm ? null : t.alert_last, ack, dirty, ts, t.memory_id).run();
+  await db.prepare("UPDATE tasks SET type_id=?, level_id=?, status=?, due_date=?, due_time=?, recur_every=?, recur_unit=?, done_at=?, alert_last=?, alert_count=?, alert_ack=?, gcal_dirty=?, updated_at=? WHERE memory_id=?")
+    .bind(n.type_id, n.level_id, n.status, n.due_date, n.due_time, n.recur_every, n.recur_unit, n.done_at, rearm ? null : t.alert_last, rearm ? 0 : t.alert_count ?? 0, ack, dirty, ts, t.memory_id).run();
   const titre = a.titre != null ? String(a.titre).trim() : "";
   if (titre || a.detail != null) {
     const title = titre || t.title;

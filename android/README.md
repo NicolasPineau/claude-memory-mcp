@@ -1,4 +1,16 @@
-# Memory compagnon (appli Android)
+# Coach (appli Android, ex « Memory compagnon »)
+
+Deux rôles dans la même appli : **Coach** (écran « Maintenant », cartes, note dictée, « Mes notes »), et la remontée des
+SMS, appels et notifications décrite plus bas. Coach demande le droit « Coach » pour l'appareil : /admin › Canaux ›
+Connexions › Appareils, case « Coach ». Sans lui, le serveur refuse toute lecture (403).
+
+| Fichier | Rôle |
+|---|---|
+| `CoachActivity.kt` | Écrans (Jetpack Compose) : Maintenant, Note vocale, Mes notes, Réglages |
+| `Coach.kt` | Appels à `/app/*`, notes en attente de réseau, cartes de notification (une par tâche, mise à jour sur place) |
+
+Les cartes sont relevées toutes les 15 min environ et à l'ouverture, sans son : ntfy sonne encore, jusqu'à l'arrivée du
+canal de Google (Firebase).
 
 Appli Android du module Communications de Memory. Elle lit les **SMS reçus et envoyés**, les **appels manqués** et les
 **notifications** des applis (LinkedIn, Messenger, Instagram…), puis les pousse au Worker

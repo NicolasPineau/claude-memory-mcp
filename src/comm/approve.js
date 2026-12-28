@@ -78,6 +78,7 @@ catch(e){$("s").textContent=e.name==="NotAllowedError"?"Empreinte non validée. 
 $("s").textContent="Envoi en cours, environ 30 secondes…";
 try{await post("envoyer",{id:c.id,clientDataJSON:enc(c.response.clientDataJSON),authenticatorData:enc(c.response.authenticatorData),signature:enc(c.response.signature)})}
 catch(e){$("s").textContent="Connexion coupée : vérifie dans WhatsApp avant de recommencer.";$("b").remove()}};
+if(location.hash==="#a")$("ok").click();
 $("no").onclick=async()=>{lock(true);try{await post("annuler")}catch(e){$("s").textContent="Connexion coupée.";lock(false)}};
 </script>`}</section></body></html>`;
 }
