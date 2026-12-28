@@ -123,7 +123,7 @@ class CallActivity : ComponentActivity() {
                 override fun onDone(u: String?) { spoken = true }
                 @Deprecated("Android") override fun onError(u: String?) { spoken = true }
             })
-            if (t.speak("C'est Claude. $reason.", TextToSpeech.QUEUE_FLUSH, null, "motif") != TextToSpeech.SUCCESS) spoken = true
+            if (t.speak("C'est Claude. $reason. Dis allô quand je suis là.", TextToSpeech.QUEUE_FLUSH, null, "motif") != TextToSpeech.SUCCESS) spoken = true
         }
         val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
@@ -144,7 +144,7 @@ class CallActivity : ComponentActivity() {
             Text(if (answered) "Décroché" else if (unlocking) "Pose ton doigt pour décrocher" else "Appel entrant", color = soft, fontSize = 17.sp)
             Text("Claude", color = Color.White, fontSize = 60.sp, fontWeight = FontWeight.Bold)
             Text(reason, color = Color.White, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-            Text(if (answered) "Claude s'ouvre en vocal." else if (others > 0) "et $others autre${if (others > 1) "s" else ""} sujet${if (others > 1) "s" else ""}" else "", color = soft, fontSize = 17.sp, textAlign = TextAlign.Center)
+            Text(if (answered) "Claude s'ouvre. Dis « Allô » pour qu'il te parle." else if (others > 0) "et $others autre${if (others > 1) "s" else ""} sujet${if (others > 1) "s" else ""}" else "", color = soft, fontSize = 17.sp, textAlign = TextAlign.Center)
         }
         if (!answered) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
             Choice("Refuser", Color(0xFFB3261E), 135f) { refuse() }

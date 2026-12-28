@@ -111,6 +111,30 @@ describe("appels dans Coach", () => {
     expect((await app(k, "GET", "appel/999")).status).toBe(404);
   });
 
+  it("deux essais de suite sonnent, et remplacent le précédent même décroché", async () => {
+    const k = await phone(), rung = [], deliver = async (_, c) => { rung.push(c.id); return true; };
+    const a = (await app(k, "POST", "essai")).id;
+    await runCalls(env.DB, env, { deliver });
+    await setCallState(env.DB, a, "decroche");
+    await app(k, "POST", "essai");
+    const c = (await app(k, "POST", "essai")).id;
+    await runCalls(env.DB, env, { deliver });
+    expect(rung).toEqual([a, c]);
+    expect((await q("SELECT COUNT(*) n FROM calls WHERE closed_at IS NULL"))[0].n).toBe(1);
+  });
+
+  it("pendant une conversation : un sujet prioritaire sonne, un sujet ordinaire attend", async () => {
+    const at = new Date("2026-12-28T10:00:00Z"), rung = [], deliver = async (_, c) => { rung.push(c.reason); return true; };
+    await ingest(env.DB, [validateMessage({ channel: "sms", source_id: "m1", from_me: false, sent_at: "2026-12-28T09:00:00Z", text: "t", chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" } }).msg], { at });
+    const add = (reason, override, status, answered = null) => env.DB.prepare("INSERT INTO calls(rule_type, ref_kind, ref_id, ref_key, reason, override, status, next_at, answered_at, created_at) VALUES ('x', 'message', (SELECT id FROM comm_messages LIMIT 1), ?, ?, ?, ?, ?, ?, '2026-12-28T09:00:00Z')").bind("k:" + reason, reason, override, status, answered ? null : "2026-12-28T10:00:00Z", answered).run();
+    await add("en cours", 0, "decroche", "2026-12-28T09:58:00Z"); await add("ordinaire", 0, "attente");
+    await runCalls(env.DB, env, { at, deliver });
+    expect(rung).toEqual([]);
+    await add("prioritaire", 1, "attente");
+    await runCalls(env.DB, env, { at, deliver });
+    expect(rung).toEqual(["prioritaire"]);
+  });
+
   it("deux sujets ordinaires ne sonnent pas coup sur coup ; un sujet prioritaire, si ; Claude dit les autres", async () => {
     const at = new Date("2026-12-28T10:00:00Z"), min = (n) => new Date(at.getTime() + n * 60_000), rung = [];
     const deliver = async (_, c) => { rung.push(c.reason); return true; };

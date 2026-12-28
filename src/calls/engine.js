@@ -105,8 +105,10 @@ export async function runCalls(db, env, { at = new Date(), deliver = null } = {}
     }
   }
 
-  const busy = await db.prepare("SELECT 1 FROM calls WHERE status = 'sonne' OR (status = 'decroche' AND closed_at IS NULL AND answered_at > ?)").bind(ago(at, TALK_MIN)).first();
-  const due = busy ? [] : (await db.prepare("SELECT * FROM calls WHERE closed_at IS NULL AND next_at IS NOT NULL AND next_at <= ? ORDER BY override DESC, next_at, id").bind(iso(at)).all()).results;
+  // Un seul téléphone qui sonne à la fois. Pendant une conversation, seuls passent un sujet prioritaire (Lucie, SOS) et un essai.
+  const ringing = await db.prepare("SELECT 1 FROM calls WHERE status = 'sonne'").first();
+  const talking = await db.prepare("SELECT 1 FROM calls WHERE status = 'decroche' AND closed_at IS NULL AND answered_at > ? AND ref_kind <> 'test'").bind(ago(at, TALK_MIN)).first();
+  const due = ringing ? [] : (await db.prepare("SELECT * FROM calls WHERE closed_at IS NULL AND next_at IS NOT NULL AND next_at <= ? ORDER BY override DESC, next_at, id").bind(iso(at)).all()).results;
   const quiet = due.some((c) => !c.override) ? await quietNow(db, at) : null;
   if (quiet) {
     const wait = due.filter((c) => !c.override && c.status === "attente");
@@ -114,7 +116,7 @@ export async function runCalls(db, env, { at = new Date(), deliver = null } = {}
   }
   // Une règle prioritaire (Lucie, SOS) sonne toujours. Une relance est déjà espacée.
   const recent = await db.prepare("SELECT 1 FROM calls WHERE rang_at > ? AND ref_kind <> 'test' LIMIT 1").bind(ago(at, SPACING_MIN)).first();
-  const c = due.find((x) => x.override || (!quiet && !recent));
+  const c = due.find((x) => x.override || (!quiet && !recent && !talking));
   if (c) {
     const ring = await db.prepare("UPDATE calls SET status = 'sonne', attempts = attempts + 1, rang_at = ?, next_at = NULL, delivered = 0 WHERE id = ? AND status = ?").bind(iso(at), c.id, c.status).run();
     if (ring.meta.changes) {
@@ -178,7 +180,9 @@ export const endCall = (db, c, at = new Date()) => close(db, c.id, at, "conversa
 export const snoozeCall = (db, c, min, at = new Date()) =>
   db.prepare("UPDATE calls SET status = 'attente', attempts = 0, override = 1, next_at = ?, answered_at = NULL, closed_at = NULL, closed_reason = '' WHERE id = ?").bind(iso(at.getTime() + min * 60_000), c.id).run();
 
+// Un nouvel essai remplace les précédents, sonnés, décrochés ou encore en attente.
 export async function testCall(db, at = new Date()) {
+  await db.prepare("UPDATE calls SET status = 'clos', next_at = NULL, closed_at = ?, closed_reason = 'nouvel essai' WHERE ref_kind = 'test' AND closed_at IS NULL").bind(iso(at)).run();
   const r = await db.prepare("INSERT INTO calls(rule_name, rule_type, ref_kind, ref_key, reason, override, status, next_at, created_at) VALUES ('Test', 'test', 'test', ?, 'Appel de test', 1, 'attente', ?, ?)")
     .bind(`test:${crypto.randomUUID()}`, iso(at), iso(at)).run();
   return r.meta.last_row_id;
