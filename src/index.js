@@ -32,6 +32,7 @@ import { isCommMinute, runComm, whatsapp } from "./comm/run.js";
 import { runFast } from "./comm/fast.js";
 import { handleSendLink } from "./comm/approve.js";
 import { handleIngest } from "./comm/ingest.js";
+import { handleApp } from "./app/api.js";
 import { handleSignal } from "./comm/signal.js";
 import { CALLS_CRON, handleCallState, runCalls } from "./calls/engine.js";
 
@@ -92,6 +93,12 @@ export default {
     if (parts.length === 2 && parts[0] === "comm" && parts[1] === "signal") {
       await ensureSchema(db);
       return handleSignal(request, env);
+    }
+
+    // Appli Coach : /app/* (clé d'appareil avec le droit Coach, quota vérifié).
+    if (parts[0] === "app" && parts.length >= 2 && parts.length <= 4) {
+      await ensureSchema(db);
+      return handleApp(request, env, url, parts);
     }
 
     // Appels « Claude » : POST /appel/etat, le téléphone dit si l'appel est décroché, refusé ou manqué (clé d'appareil, quota vérifié).

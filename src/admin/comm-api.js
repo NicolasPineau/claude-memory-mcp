@@ -231,7 +231,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
   }
   // Appareils (appli Android) : la clé n'est affichée qu'une fois, en texte et en QR code ; seul son hash est stocké.
   if (res === "comm-appareils" && !id && m === "GET") {
-    const appareils = (await db.prepare("SELECT id, name, created_at, last_seen_at, revoked_at FROM comm_devices ORDER BY revoked_at IS NOT NULL, created_at DESC").all()).results;
+    const appareils = (await db.prepare("SELECT id, name, coach, created_at, last_seen_at, revoked_at FROM comm_devices ORDER BY revoked_at IS NOT NULL, created_at DESC").all()).results;
     const limit = new Date(Date.now() - 86400_000).toISOString();
     for (const a of appareils) a.muet = !a.revoked_at && (!a.last_seen_at || a.last_seen_at < limit);
     return jsonOk({ appareils });
@@ -242,6 +242,12 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const key = generateKey();
     const r = await db.prepare("INSERT INTO comm_devices(name, key_hash, created_at) VALUES (?, ?, ?)").bind(nom, await sha256hex(key), now()).run();
     return jsonOk({ ok: true, id: r.meta.last_row_id, cle: key, url: url.origin, qr: JSON.stringify({ url: url.origin, key }) });
+  }
+  // Droit Coach : l'appareil peut lire les tâches et agir dessus (src/app/api.js).
+  if (res === "comm-appareils" && id && m === "PUT") {
+    const r = await db.prepare("UPDATE comm_devices SET coach = ? WHERE id = ? AND revoked_at IS NULL").bind((await body(request)).coach ? 1 : 0, Number(id)).run();
+    if (!r.meta.changes) fail(404, "Appareil introuvable ou révoqué.");
+    return jsonOk({ ok: true });
   }
   if (res === "comm-appareils" && id && m === "DELETE") {
     const r = await db.prepare("UPDATE comm_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), Number(id)).run();

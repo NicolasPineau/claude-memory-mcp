@@ -63,5 +63,7 @@ object Config {
 
     fun endpoint(url: String): String = url.trimEnd('/') + "/comm/ingest"
 
+    fun appEndpoint(url: String, path: String): String = url.trimEnd('/') + "/app/" + path
+
     fun signalEndpoint(url: String): String = url.trimEnd('/') + "/comm/signal"
 }

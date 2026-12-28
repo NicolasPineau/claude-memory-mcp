@@ -278,7 +278,7 @@ async function markFailed(db, chat, batch, reason, at) {
   ]);
 }
 
-async function recordUsage(db, usage, s, at) {
+export async function recordUsage(db, usage, s, at) {
   if (!usage) return;
   await addUsage(db, {
     tokens_in: (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0),

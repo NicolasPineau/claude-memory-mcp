@@ -77,6 +77,12 @@ export async function sendNtfy(env, msg) {
   return res.ok;
 }
 
+// Minuit à Paris, en UTC : une tâche mise en sourdine un jour précédent (alert_ack = 2) alerte de nouveau.
+function parisMidnight(at) {
+  const p = parisNow(at), min = Number(p.time.slice(0, 2)) * 60 + Number(p.time.slice(3));
+  return new Date(at.getTime() - min * 60_000).toISOString().slice(0, 16) + ":00Z";
+}
+
 // Envoie les alertes dues. Une tâche alerte quand son échéance est passée, dans la plage de son niveau, puis est relancée
 // toutes les `repeat_minutes` (0 = jamais) tant qu'elle n'est ni « Vu », ni faite, ni repoussée. Renvoie le nombre envoyé.
 export async function runAlerts(db, env, { at = new Date(), send = sendNtfy } = {}) {
@@ -84,8 +90,8 @@ export async function runAlerts(db, env, { at = new Date(), send = sendNtfy } = 
   const p = parisNow(at), nowKey = `${p.date} ${p.time}`;
   const morning = await getSetting(db, "alerte_matin");
   const rows = (await db.prepare(`${TASK_SELECT} WHERE t.status = 'a_faire' AND l.alert != 'aucune' AND t.due_date IS NOT NULL
-    AND t.due_date <= ? AND t.alert_ack = 0 AND (t.alert_last IS NULL OR l.repeat_minutes > 0)
-    ORDER BY l.position, t.due_date, COALESCE(t.due_time, '')`).bind(p.date).all()).results;
+    AND t.due_date <= ? AND (t.alert_ack = 0 OR (t.alert_ack = 2 AND t.updated_at < ?)) AND (t.alert_last IS NULL OR l.repeat_minutes > 0)
+    ORDER BY l.position, t.due_date, COALESCE(t.due_time, '')`).bind(p.date, parisMidnight(at)).all()).results;
   let sent = 0;
   // Journal (onglet Logs du Worker) : pas le nom du topic, seulement sa longueur et ses 7 premiers caractères.
   console.log(`alertes ${nowKey} (Paris) : ${rows.length} candidate(s), topic ${String(env.NTFY_TOPIC).slice(0, 7)}… (${String(env.NTFY_TOPIC).length} car.), liens ${env.PUBLIC_URL ? "oui" : "non"}`);
@@ -102,7 +108,7 @@ export async function runAlerts(db, env, { at = new Date(), send = sendNtfy } = 
     catch (e) { console.log(`alertes : envoi de #${t.memory_id} en échec : ${e.message}`); ok = false; }
     console.log(`alertes : #${t.memory_id} ${ok ? "envoyée" : "non envoyée"}`);
     if (!ok) continue; // réessayé au prochain passage
-    await db.prepare("UPDATE tasks SET alert_last = ? WHERE memory_id = ?").bind(new Date(at).toISOString().slice(0, 19) + "Z", t.memory_id).run();
+    await db.prepare("UPDATE tasks SET alert_last = ?, alert_count = alert_count + 1 WHERE memory_id = ?").bind(new Date(at).toISOString().slice(0, 19) + "Z", t.memory_id).run();
     sent++;
   }
   return sent;

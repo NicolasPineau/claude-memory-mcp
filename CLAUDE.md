@@ -6,7 +6,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 
 | Fichier | Rôle |
 |---|---|
-| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/e/<jeton>`, `/comm/ingest`, `/comm/signal`, `/appel/etat`, `/mcp` et `/oauth/*` (compte connecté), `/<clé>/mcp` (ancienne adresse) ; `scheduled` (Cron de 15 min : synchro Google, alertes, puis module Communications aux minutes 00 et 30 ; Cron de chaque minute : appels « Claude » seulement) |
+| `src/index.js` | Point d'entrée : routage `/admin`, `/dl/<jeton>`, `/upload/<jeton>`, `/t/<jeton>`, `/c/<jeton>`, `/e/<jeton>`, `/comm/ingest`, `/comm/signal`, `/app/*`, `/appel/etat`, `/mcp` et `/oauth/*` (compte connecté), `/<clé>/mcp` (ancienne adresse) ; `scheduled` (Cron de 15 min : synchro Google, alertes, puis module Communications aux minutes 00 et 30 ; Cron de chaque minute : appels « Claude » seulement) |
 | `src/config.js` | Constantes (version, tailles, durées) et `INSTRUCTIONS` envoyées à Claude |
 | `src/util.js` | Utilitaires purs : dates, tags, base64, réponses JSON, comparaison à temps constant |
 | `src/db/schema.js` | Schéma SQL et migrations, appliqués à la première requête (`ensureSchema`) |
@@ -16,6 +16,8 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/db/tasks.js` | Tâches : dates en heure de Paris, échéances et récurrences, ligne compacte, rappels du début de conversation, réglages (`settings`) |
 | `src/alerts/ntfy.js` | Alertes ntfy des tâches (Cron toutes les 15 min) : plages, relances, liens signés (HMAC, 7 jours) |
 | `src/alerts/link.js` | Liens des notifications `/t/<jeton>` : Fait, Vu, Repousser, Modifier, page mobile |
+| `src/app/api.js` | Appli Coach, `/app/*` : écran « Maintenant » (cartes des tâches, alertes, envois à valider), actions, notes. Clé d'appareil avec le droit `coach`, donné dans /admin |
+| `src/app/note.js` | Note dictée : comprise par Claude (tâche ou souvenir), ou gardée telle quelle avec le tag « à-trier » ; ne peut que créer |
 | `src/calls/store.js` | Appels « Claude » : règles (`call_rules`), plages silencieuses (`call_quiet`), validation, comparaison de noms et de mots, plage en cours |
 | `src/calls/engine.js` | Appels « Claude » : moteur du Cron de chaque minute (sujets, report, sonnerie, relance unique, clôture), appel en cours en tête de `list_projects`, journal (`calls`), `POST /appel/etat`. L'envoi au téléphone (`deliver`) n'est pas encore branché |
 | `src/admin/calls-api.js`, `src/admin/calls-page.js` | `/admin/api/appels*` et page « Appels » (même principe que la page « Canaux ») |

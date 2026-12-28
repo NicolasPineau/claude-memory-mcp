@@ -19,10 +19,10 @@ export const json = (status, body) => Response.json(body, { status, headers: { "
 // Appareil d'une requête (clé non révoquée), ou null ; puis refus commun aux routes de l'appli, ou null.
 export async function deviceOf(request, db) {
   const m = /^Bearer\s+([0-9a-f]{64})$/i.exec(request.headers.get("Authorization") || "");
-  return m && db.prepare("SELECT id FROM comm_devices WHERE key_hash = ? AND revoked_at IS NULL").bind(await sha256hex(m[1].toLowerCase())).first();
+  return m && db.prepare("SELECT id, coach FROM comm_devices WHERE key_hash = ? AND revoked_at IS NULL").bind(await sha256hex(m[1].toLowerCase())).first();
 }
-export async function refusal(request, env, device) {
-  if (request.method !== "POST") return json(405, { ok: false, erreur: "Méthode non autorisée." });
+export async function refusal(request, env, device, methods = ["POST"]) {
+  if (!methods.includes(request.method)) return json(405, { ok: false, erreur: "Méthode non autorisée." });
   if (!device) return json(401, { ok: false, erreur: "Clé d'appareil inconnue ou révoquée." });
   const q = await checkQuota(env.DB, env);
   if (q.blocked.length) return json(429, { ok: false, erreur: blockedMessage(q) });
