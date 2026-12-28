@@ -405,7 +405,7 @@ class CoachActivity : ComponentActivity() {
             if (trial.isNotEmpty()) T(trial, 16.sp, p.ink)
             Btn("Essayer un appel", p.main, p.onMain, Modifier.fillMaxWidth()) {
                 trial = "Demande envoyée…"
-                thread { val r = try { Push.connect(applicationContext); Coach.call(applicationContext, "POST", "essai"); "Ça va sonner dans la minute. Verrouille le téléphone pour un vrai essai." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { trial = r } }
+                thread { val r = try { Push.connect(applicationContext); Coach.call(applicationContext, "POST", "essai"); "Ça va sonner dans 15 secondes environ. Verrouille le téléphone pour un vrai essai." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { trial = r } }
             }
         }
         Panel(p) {

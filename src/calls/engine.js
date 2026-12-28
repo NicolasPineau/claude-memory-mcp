@@ -181,10 +181,10 @@ export const snoozeCall = (db, c, min, at = new Date()) =>
   db.prepare("UPDATE calls SET status = 'attente', attempts = 0, override = 1, next_at = ?, answered_at = NULL, closed_at = NULL, closed_reason = '' WHERE id = ?").bind(iso(at.getTime() + min * 60_000), c.id).run();
 
 // Un nouvel essai remplace les précédents, sonnés, décrochés ou encore en attente.
-export async function testCall(db, at = new Date()) {
+export async function testCall(db, at = new Date(), delayS = 0) {
   await db.prepare("UPDATE calls SET status = 'clos', next_at = NULL, closed_at = ?, closed_reason = 'nouvel essai' WHERE ref_kind = 'test' AND closed_at IS NULL").bind(iso(at)).run();
   const r = await db.prepare("INSERT INTO calls(rule_name, rule_type, ref_kind, ref_key, reason, override, status, next_at, created_at) VALUES ('Test', 'test', 'test', ?, 'Appel de test', 1, 'attente', ?, ?)")
-    .bind(`test:${crypto.randomUUID()}`, iso(at), iso(at)).run();
+    .bind(`test:${crypto.randomUUID()}`, iso(at.getTime() + delayS * 1000), iso(at)).run();
   return r.meta.last_row_id;
 }
 
