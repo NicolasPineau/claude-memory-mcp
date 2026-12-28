@@ -47,13 +47,14 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlin.concurrent.thread
 
-// Écran d'appel, d'après la maquette validée le 28/12/2026. Au décroché : motif lu à voix haute, déverrouillage, puis Claude en
-// vocal. Claude trouve le motif dans Memory (« APPEL EN COURS » en tête de list_projects).
+// Écran d'appel, d'après la maquette validée le 28/12/2026. Téléphone verrouillé : « Décrocher » demande d'abord l'empreinte
+// (ou le code) ; l'appel n'est décroché qu'une fois le téléphone déverrouillé. Ensuite : motif lu à voix haute, puis Claude en vocal. Claude trouve le motif dans Memory (« APPEL EN COURS » en tête de list_projects).
 class CallActivity : ComponentActivity() {
     private var id by mutableStateOf(0L)
     private var reason by mutableStateOf("")
     private var others by mutableStateOf(0)
     private var answered by mutableStateOf(false)
+    private var unlocking by mutableStateOf(false)
     private var ended = false
     private val handler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -74,7 +75,7 @@ class CallActivity : ComponentActivity() {
 
     private fun read(i: Intent) {
         val n = i.getLongExtra("id", 0L)
-        if (n != id) { id = n; answered = false; ended = false; spoken = false; handler.removeCallbacksAndMessages(null); handler.postDelayed({ if (!answered) finish() }, Ring.RING_MS + 2000) }
+        if (n != id) { id = n; answered = false; unlocking = false; ended = false; spoken = false; handler.removeCallbacksAndMessages(null); handler.postDelayed({ if (!answered) finish() }, Ring.RING_MS + 2000) }
         reason = i.getStringExtra("reason").orEmpty(); others = i.getIntExtra("others", 0)
         if (i.getBooleanExtra("answer", false)) answer()
     }
@@ -83,9 +84,25 @@ class CallActivity : ComponentActivity() {
 
     private fun refuse() { Ring.stop(this); val n = id; val c = applicationContext; thread { Ring.tell(c, n, "refuse") }; finish() }
 
+    // L'empreinte vient du verrouillage d'Android : rien n'est lu ni ouvert sans elle.
     private fun answer() {
+        if (answered || unlocking) return
+        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (!km.isKeyguardLocked) { accept(); return }
+        unlocking = true
+        Ring.stop(this) // la sonnerie se tait dès l'appui
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed({ if (!answered) finish() }, 60_000)
+        km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() = accept()
+            override fun onDismissCancelled() { unlocking = false }
+            override fun onDismissError() { if (km.isKeyguardLocked) unlocking = false else accept() }
+        })
+    }
+
+    private fun accept() {
         if (answered) return
-        answered = true
+        answered = true; unlocking = false
         answeredAt = SystemClock.elapsedRealtime()
         handler.removeCallbacksAndMessages(null)
         Ring.stop(this)
@@ -102,26 +119,22 @@ class CallActivity : ComponentActivity() {
             })
             if (t.speak("C'est Claude. $reason.", TextToSpeech.QUEUE_FLUSH, null, "motif") != TextToSpeech.SUCCESS) spoken = true
         }
-        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-        if (Build.VERSION.SDK_INT >= 26 && km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
-        waitUnlock(km)
+        openWhenRead()
     }
 
-    // Claude ne peut pas s'ouvrir sur un téléphone verrouillé : on attend le déverrouillage, une minute au plus.
-    private fun waitUnlock(km: KeyguardManager) {
-        val ms = SystemClock.elapsedRealtime() - answeredAt
-        if (!km.isKeyguardLocked && (spoken || ms > 8000)) { if (!ended) { ended = true; VoiceService.openClaude(this); finish() }; return }
-        if (ms > 60_000) { finish(); return }
-        handler.postDelayed({ waitUnlock(km) }, 250)
+    // Claude s'ouvre une fois le motif lu, ou au bout de 8 s si la voix du téléphone ne répond pas.
+    private fun openWhenRead() {
+        if (spoken || SystemClock.elapsedRealtime() - answeredAt > 8000) { if (!ended) { ended = true; VoiceService.openClaude(this); finish() }; return }
+        handler.postDelayed({ openWhenRead() }, 250)
     }
 
     @Composable private fun Screen() = Column(Modifier.fillMaxSize().background(Color(0xFF14213D)).systemBarsPadding().padding(horizontal = 28.dp, vertical = 56.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
         val soft = Color(0xFFC3CEE0)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(if (answered) "Décroché" else "Appel entrant", color = soft, fontSize = 17.sp)
+            Text(if (answered) "Décroché" else if (unlocking) "Pose ton doigt pour décrocher" else "Appel entrant", color = soft, fontSize = 17.sp)
             Text("Claude", color = Color.White, fontSize = 60.sp, fontWeight = FontWeight.Bold)
             Text(reason, color = Color.White, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-            Text(if (answered) "Déverrouille ton téléphone, Claude s'ouvre ensuite en vocal." else if (others > 0) "et $others autre${if (others > 1) "s" else ""} sujet${if (others > 1) "s" else ""}" else "", color = soft, fontSize = 17.sp, textAlign = TextAlign.Center)
+            Text(if (answered) "Claude s'ouvre en vocal." else if (others > 0) "et $others autre${if (others > 1) "s" else ""} sujet${if (others > 1) "s" else ""}" else "", color = soft, fontSize = 17.sp, textAlign = TextAlign.Center)
         }
         if (!answered) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
             Choice("Refuser", Color(0xFFB3261E), 135f) { refuse() }
