@@ -4,7 +4,8 @@ Petit serveur Go qui lit un compte WhatsApp perso comme un appareil lié (WhatsA
 [whatsmeow](https://github.com/tulir/whatsmeow). Il tourne dans un Cloudflare Container piloté par le Durable Object
 `CommRelay` (`src/comm/relay.js`), réveillé seulement le temps d'une synchro, puis arrêté.
 
-- Lecture seule : aucun message envoyé, aucune modification du compte. Un message illisible (clé de chiffrement absente)
+- Envoi seulement sur demande : les messages texte de `send`, confirmés par l'utilisateur (`src/comm/send.js`), partent après
+  la réception, sur la même connexion. Une synchro ordinaire n'envoie rien. Aucune autre modification du compte. Un message illisible (clé de chiffrement absente)
   est redemandé à l'expéditeur, puis au téléphone du compte ; la synchro attend jusqu'à 20 s. S'il le reste, il est
   transmis avec le texte « [message illisible : à lire sur le téléphone] », remplacé plus tard si le vrai arrive.
 - Sans état : la session (fichier SQLite de whatsmeow, gzip + base64) arrive avec chaque appel et repart dans la réponse.
@@ -14,7 +15,7 @@ Petit serveur Go qui lit un compte WhatsApp perso comme un appareil lié (WhatsA
 
 | Route | Corps | Réponse |
 |---|---|---|
-| `POST /sync` | `{ session, since, max_seconds }` | `{ status: ok \| logged_out \| error, session, chats, messages, error }` |
+| `POST /sync` | `{ session, since, max_seconds, send?: [{ id, to, text }] }` | `{ status: ok \| logged_out \| error, session, chats, messages, sent?: [{ id, status: ok \| erreur \| incertain, sent_at, error }], error }` |
 | `POST /link` | `{ session: null }` | `{ status: "qr", qr, expires_in }`, puis `{ status: "linked", session }` |
 | `GET /health` | — | `200` |
 

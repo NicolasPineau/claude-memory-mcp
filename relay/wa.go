@@ -39,6 +39,22 @@ type RawChat struct {
 	Participants []string
 }
 
+// Outgoing : message texte à envoyer, dicté et confirmé par l'utilisateur. ID est choisi par le Worker : renvoyé avec le même
+// identifiant, un message n'apparaît qu'une fois.
+type Outgoing struct {
+	ID   string `json:"id"`
+	To   string `json:"to"`
+	Text string `json:"text"`
+}
+
+// SendResult : issue d'un envoi. « incertain » : WhatsApp n'a pas confirmé, le message est peut-être parti.
+type SendResult struct {
+	ID     string `json:"id"`
+	Status string `json:"status"` // ok, erreur, incertain
+	SentAt string `json:"sent_at,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
 // PairEvent : étape de la liaison par QR code.
 type PairEvent struct {
 	Code    string
@@ -52,8 +68,9 @@ type WA interface {
 	Open(ctx context.Context, dbPath string) error
 	LoggedIn() bool
 	// Collect se connecte, reçoit les messages en attente, et rend la main quand plus rien n'arrive depuis `idle`
-	// ou quand ctx expire. Renvoie ErrLoggedOut si la session est refusée.
-	Collect(ctx context.Context, idle time.Duration) ([]RawMessage, []RawChat, error)
+	// ou quand ctx expire. Renvoie ErrLoggedOut si la session est refusée. Les messages de `send` partent ensuite, sur la
+	// même connexion : une connexion à part recevrait des messages entrants sans les rendre, et ils seraient perdus.
+	Collect(ctx context.Context, idle time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []SendResult, error)
 	// StartPairing se connecte sans session et rend les QR codes successifs, puis Done.
 	StartPairing(ctx context.Context) (<-chan PairEvent, error)
 	// Close déconnecte et ferme la base (le fichier est alors complet).

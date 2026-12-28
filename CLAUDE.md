@@ -47,6 +47,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/ingest.js` | `POST /comm/ingest` : envoi de l'appli Android (clé d'appareil, canaux sms, call, notification) |
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, `SETTINGS_META` : libellés détaillés, listes de choix, sections ; validation) |
 | `src/comm/money.js` | Montants en euros : taux de la BCE (une fois par jour, repli réglable), modèles d'analyse et leurs tarifs, coût du plafond de tokens |
+| `src/comm/send.js` | Envoi WhatsApp : brouillon (`comm_outbox`), confirmation, départ pendant une synchro du relais, jamais de second essai automatique, plafond par 24 h |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/comm/fiche-view.js` | Fiches vues par /admin et les outils MCP : liste des plus actives (30 jours), détail (blocs de l'écran), réglages, recherche d'identités à lier |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » à onglets : Fiches, Alertes, Ménage, Réglages (tableau), Connexions (code client sérialisé dans la page ; vérifier sa syntaxe avec `node` après modification) |
@@ -57,7 +58,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/mcp/protocol.js` | JSON-RPC MCP (Streamable HTTP sans état) : `initialize`, `tools/list`, `tools/call` |
 | `src/mcp/tool-helpers.js` | Annotations (`RO`, `WR`, `DE`) et aides pour les schémas d'entrée |
 | `src/mcp/placement.js` | Où ranger un souvenir ou un fichier (projet, groupe, création de projet) selon les droits |
-| `src/mcp/tools/*.js` | Outils MCP par domaine : `memories`, `projects`, `tasks`, `groups`, `files`, `comm` (canaux : messages, alertes, briefing), `comm-fiches` (fiches, suivi, réglages, ménage Google, désinscriptions) ; `index.js` fixe l'ordre d'exposition |
+| `src/mcp/tools/*.js` | Outils MCP par domaine : `memories`, `projects`, `tasks`, `groups`, `files`, `comm` (canaux : messages, alertes, briefing), `comm-fiches` (fiches, suivi, réglages, ménage Google, désinscriptions), `comm-send` (envoi WhatsApp en deux temps) ; `index.js` fixe l'ordre d'exposition |
 | `src/auth/access.js` | Vérification du JWT Cloudflare Access pour `/admin` |
 | `src/auth/keys.js` | Clés d'accès (hash SHA-256), clé maîtresse, construction de l'`Acl` d'une requête |
 | `src/quota/limits.js` | Limites gratuites Cloudflare, seuils par défaut (50 %) et variables `QUOTA_*` |

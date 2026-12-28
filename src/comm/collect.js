@@ -30,16 +30,18 @@ export async function storeBatch(db, channel, messages, chats = [], at = new Dat
 
 // Synchro WhatsApp : réveille le relais, stocke le lot, confirme (ack), met à jour l'état du compte.
 // Renvoie { status: ok | expire | erreur | ignore, accepted, … }. Ne lève pas d'exception.
-export async function collectWhatsApp(db, env, { at = new Date(), relay = relayStub(env) } = {}) {
+// `send` : messages à envoyer pendant cette synchro (src/comm/send.js) ; le résultat porte `sent`, `unsure` et `replay`.
+export async function collectWhatsApp(db, env, { at = new Date(), relay = relayStub(env), send = null } = {}) {
   const acc = await getAccount(db, "whatsapp");
   if (!relay) return { status: "ignore", reason: "relais non configuré" };
   if (acc?.status === "expire" || acc?.status === "deconnecte") return { status: "ignore", reason: "WhatsApp non lié" };
   const ts = new Date(at).toISOString().slice(0, 19) + "Z";
   let r;
-  try { r = await relay.sync({ since: acc?.cursor || null }); }
+  try { r = await relay.sync({ since: acc?.cursor || null, ...(send ? { send, maxSeconds: 60 } : {}) }); }
   // Appel interrompu (DO redémarré, délai) : le container a pu tourner sans que sa durée revienne. Le compteur du jour
   // prend alors la durée maximale d'une synchro : le plafond ne doit jamais être sous-estimé.
-  catch (e) { r = { status: "error", error: e.message, seconds: Math.round(SYNC_DEADLINE_MS / 1000) }; }
+  catch (e) { r = { status: "error", error: e.message, seconds: Math.round(SYNC_DEADLINE_MS / 1000), ...(send ? { unsure: true } : {}) }; }
+  const sending = { ...(r.sent ? { sent: r.sent } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.replay ? { replay: true } : {}) };
   if (r.seconds) await addUsage(db, { container_seconds: r.seconds }, at);
   if (r.status === "logged_out") {
     await setAccount(db, "whatsapp", { status: "expire", last_attempt: ts, last_error: r.error || "session expirée" });
@@ -47,11 +49,11 @@ export async function collectWhatsApp(db, env, { at = new Date(), relay = relayS
   }
   if (r.status !== "ok") {
     await setAccount(db, "whatsapp", { status: "erreur", last_attempt: ts, last_error: String(r.error || "erreur").slice(0, 300), fail_count: (acc?.fail_count || 0) + 1 });
-    return { status: "erreur", error: r.error, fail_count: (acc?.fail_count || 0) + 1 };
+    return { status: "erreur", error: r.error, fail_count: (acc?.fail_count || 0) + 1, ...sending };
   }
   const s = await storeBatch(db, "whatsapp", r.messages || [], r.chats || [], at);
   await relay.ack(r.batch_id ?? null);
   const cursor = s.last && (!acc?.cursor || s.last > acc.cursor) ? s.last : acc?.cursor ?? null;
   await setAccount(db, "whatsapp", { status: "connecte", cursor, last_sync: ts, last_attempt: ts, last_error: null, fail_count: 0 });
-  return { status: "ok", ...s, ...(r.dropped ? { dropped: r.dropped } : {}) };
+  return { status: "ok", ...s, ...(r.dropped ? { dropped: r.dropped } : {}), ...sending };
 }

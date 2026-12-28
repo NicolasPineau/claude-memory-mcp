@@ -18,6 +18,7 @@ export const COMM_DEFAULTS = {
   comm_canal_whatsapp: "1",
   comm_canal_gmail: "1",
   comm_canal_tel: "1",
+  comm_envoi_whatsapp: "1", // envoi par comm_send (brouillon puis confirmation) ; 0 : lecture seule
   // Consigne par défaut, ajoutée à toutes les analyses ; la consigne d'une fiche s'y ajoute.
   comm_consigne_defaut: "Les rendez-vous et leurs changements ; ce qu'on me demande directement ; ce qu'on demande à tout le groupe.",
   // Facturation (décision du 19/12 : coût quasi nul). Budget mensuel de l'API Claude, en euros (V2 : montants en euros,
@@ -44,6 +45,7 @@ export const SETTINGS_META = [
   { key: "comm_canal_whatsapp", type: "bool", section: "Canaux", label: "WhatsApp : suivi automatique des conversations privées et des groupes actifs" },
   { key: "comm_canal_gmail", type: "bool", section: "Canaux", label: "Gmail : suivi automatique de l'onglet Principale" },
   { key: "comm_canal_tel", type: "bool", section: "Canaux", label: "Téléphone : SMS, appels manqués et notifications de l'appli Android" },
+  { key: "comm_envoi_whatsapp", type: "bool", section: "Canaux", label: "WhatsApp : Claude peut envoyer un message que tu as dicté, après ta confirmation" },
   { key: "comm_consigne_defaut", type: "text", min: 0, max: 2000, section: "Analyse", label: "Consigne par défaut, pour toutes les fiches (la consigne d'une fiche s'y ajoute)" },
   { key: "comm_profil", type: "text", min: 0, max: 2000, section: "Analyse", label: "Profil : qui tu es, tes rôles, ce qui compte pour toi (envoyé à l'IA qui trie)" },
   { key: "comm_freq_critique", type: "int", min: 15, max: 1440, choices: ["15", "30", "60", "120"], unit: "min", section: "Priorités", label: "Critique (pastille rouge) : analyse toutes les… ; alerte tout de suite, jour et nuit" },

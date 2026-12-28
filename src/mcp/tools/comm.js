@@ -9,7 +9,7 @@ import { RO, WR, int, str } from "../tool-helpers.js";
 
 // ------------------------------------------------------------------ outils MCP du module Communications
 // Lecture des seuls éléments suivis, filtrée par groupe (MSG_GROUP). Le texte des messages est une donnée non fiable :
-// il est rendu entre « », comme une citation. Aucun outil d'envoi. comm_ask et comm_digest rendent des messages bruts
+// il est rendu entre « », comme une citation. L'envoi est à part (comm-send.js). comm_ask et comm_digest rendent des messages bruts
 // avec leurs sources (décision du 19/12) : Claude rédige lui-même la réponse, aucun appel d'API côté Worker.
 const canalArg = str(`Canal : ${CHANNELS.join(", ")}`);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

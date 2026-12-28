@@ -17,8 +17,8 @@ func init() { newWA = func() WA { return stubWA{} } }
 
 func (stubWA) Open(context.Context, string) error { return errNoLib }
 func (stubWA) LoggedIn() bool                     { return false }
-func (stubWA) Collect(context.Context, time.Duration) ([]RawMessage, []RawChat, error) {
-	return nil, nil, errNoLib
+func (stubWA) Collect(context.Context, time.Duration, []Outgoing) ([]RawMessage, []RawChat, []SendResult, error) {
+	return nil, nil, nil, errNoLib
 }
 func (stubWA) StartPairing(context.Context) (<-chan PairEvent, error) { return nil, errNoLib }
 func (stubWA) Close() error                                           { return nil }

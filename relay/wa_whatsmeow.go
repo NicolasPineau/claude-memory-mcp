@@ -3,8 +3,8 @@
 package main
 
 // Implémentation de WA avec whatsmeow (go.mau.fi/whatsmeow), compilée par le Dockerfile (-tags whatsmeow).
-// Lecture seule : aucun message envoyé à qui que ce soit, aucune modification du compte. Seules partent les demandes
-// techniques de renvoi d'un message illisible (à l'expéditeur, puis au téléphone du compte).
+// N'envoie que les messages donnés dans `send` (confirmés par l'utilisateur, voir src/comm/send.js) ; aucune autre
+// modification du compte. Une synchro ordinaire n'envoie rien, sauf les demandes techniques de renvoi d'un message illisible (à l'expéditeur, puis au téléphone du compte).
 
 import (
 	"context"
@@ -136,7 +136,40 @@ func (w *waClient) raw(e *events.Message) RawMessage {
 	}
 }
 
-func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessage, []RawChat, error) {
+// sendTimeout : attente maximale de la confirmation de WhatsApp, pour chaque message.
+const sendTimeout = 30 * time.Second
+
+// sendText envoie un message texte. Renvoie son issue et, s'il est confirmé, le message à ranger avec ceux reçus
+// (WhatsApp ne renvoie pas à un appareil ses propres envois). Jamais de second essai : un message n'est pas envoyé deux fois.
+func (w *waClient) sendText(o Outgoing) (SendResult, *RawMessage) {
+	to, err := types.ParseJID(o.To)
+	if err != nil || to.User == "" || o.Text == "" || o.ID == "" ||
+		(to.Server != types.DefaultUserServer && to.Server != types.HiddenUserServer && to.Server != types.GroupServer) {
+		return SendResult{ID: o.ID, Status: "erreur", Error: "destinataire ou texte invalide"}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
+	defer cancel()
+	text := o.Text
+	resp, err := w.client.SendMessage(ctx, to.ToNonAD(), &waE2E.Message{Conversation: &text}, whatsmeow.SendRequestExtra{ID: types.MessageID(o.ID)})
+	if err != nil {
+		// Seuls ces refus garantissent que rien n'est parti.
+		status := "incertain"
+		for _, e := range []error{whatsmeow.ErrNotConnected, whatsmeow.ErrNotLoggedIn, whatsmeow.ErrServerReturnedError} {
+			if errors.Is(err, e) {
+				status = "erreur"
+			}
+		}
+		return SendResult{ID: o.ID, Status: status, Error: err.Error()}, nil
+	}
+	sender := ""
+	if w.client.Store.ID != nil {
+		sender = w.client.Store.ID.ToNonAD().String()
+	}
+	return SendResult{ID: o.ID, Status: "ok", SentAt: iso(resp.Timestamp)},
+		&RawMessage{ID: o.ID, ChatJID: to.ToNonAD().String(), SenderJID: sender, FromMe: true, Timestamp: resp.Timestamp, Text: o.Text}
+}
+
+func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []SendResult, error) {
 	var mu sync.Mutex
 	msgs := []RawMessage{}
 	chats := map[string]RawChat{}
@@ -190,7 +223,7 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration) ([]RawMessag
 		}
 	})
 	if err := w.client.Connect(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 wait:
 	for {
@@ -198,7 +231,7 @@ wait:
 		quiet, lo, off, retry := time.Since(last), loggedOut, offline, unread.waiting(time.Now())
 		mu.Unlock()
 		if lo {
-			return nil, nil, ErrLoggedOut
+			return nil, nil, nil, ErrLoggedOut
 		}
 		// Fin : file hors ligne reçue et 3 s de calme, ou `idle` sans rien de neuf. Un renvoi attendu prolonge l'attente.
 		if !retry && ((off && quiet > 3*time.Second) || quiet > idle) {
@@ -208,6 +241,17 @@ wait:
 		case <-ctx.Done():
 			break wait
 		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	// Envois : hors du verrou, les messages reçus pendant ce temps sont toujours recueillis.
+	results := make([]SendResult, 0, len(send))
+	for _, o := range send {
+		r, m := w.sendText(o)
+		results = append(results, r)
+		if m != nil {
+			mu.Lock()
+			msgs = append(msgs, *m)
+			mu.Unlock()
 		}
 	}
 	// Noms des groupes et des contacts (découverte) ; échecs sans gravité.
@@ -242,7 +286,7 @@ wait:
 	for _, c := range chats {
 		list = append(list, c)
 	}
-	return append(msgs, unread.left()...), list, nil
+	return append(msgs, unread.left()...), list, results, nil
 }
 
 func (w *waClient) StartPairing(ctx context.Context) (<-chan PairEvent, error) {

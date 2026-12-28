@@ -125,12 +125,15 @@ export class RelayCore {
   }
 
   // Synchro : { status: ok | logged_out | error, chats, messages, seconds, error }. Ne lève pas d'exception.
-  sync(opts = {}) {
+  // Avec `send` (messages à envoyer), elle attend la fin d'une synchro en cours au lieu de la partager : le résultat porte
+  // alors `sent`. Un lot en attente est rendu d'abord (replay), sans rien envoyer.
+  async sync(opts = {}) {
+    if (opts.send?.length) while (this.currentRun) await this.currentRun;
     this.currentRun ??= this.runSync(opts).finally(() => { this.currentRun = null; });
     return this.currentRun;
   }
 
-  async runSync({ since = null, maxSeconds = 120 } = {}) {
+  async runSync({ since = null, maxSeconds = 120, send = [] } = {}) {
     // Lot déjà récupéré mais pas encore confirmé par le Worker : rendu tel quel, sans réveiller le container.
     const pending = await getBlob(this.storage, "pending");
     if (pending) return { ...JSON.parse(pending), seconds: 0, replay: true };
@@ -141,23 +144,26 @@ export class RelayCore {
     if (!enc) return { status: "logged_out", chats: [], messages: [], seconds: 0, error: "WhatsApp n'est pas lié" };
     const session = await decryptText(this.secret, enc);
     const t0 = this.clock(), deadline = t0 + SYNC_DEADLINE_MS;
-    let out;
+    let out, posted = false;
     try {
       await this.start();
       await this.waitReady(deadline);
-      const r = await this.post("/sync", { session, since, max_seconds: Math.min(Math.max(10, maxSeconds), 140) }, deadline);
-      out = { status: ["ok", "logged_out", "error"].includes(r.status) ? r.status : "error", chats: r.chats || [], messages: r.messages || [], error: r.error || null, session: r.session || null };
+      posted = true;
+      const r = await this.post("/sync", { session, since, max_seconds: Math.min(Math.max(10, maxSeconds), 140), ...(send.length ? { send } : {}) }, deadline);
+      out = { status: ["ok", "logged_out", "error"].includes(r.status) ? r.status : "error", chats: r.chats || [], messages: r.messages || [], error: r.error || null, session: r.session || null, sent: r.sent };
     } catch (e) {
-      out = { status: "error", chats: [], messages: [], error: e.message, session: null };
+      // `unsure` : le relais a reçu les messages à envoyer mais n'a pas répondu ; ils sont peut-être partis.
+      out = { status: "error", chats: [], messages: [], error: e.message, session: null, unsure: posted && send.length > 0 };
     } finally {
       await this.stop();
     }
     const seconds = Math.round((this.clock() - t0) / 1000);
+    const sending = { ...(out.sent?.length ? { sent: out.sent } : {}), ...(out.unsure ? { unsure: true } : {}) };
     if (out.status === "logged_out") {
       await deleteBlob(this.storage, "session");
       return { status: "logged_out", chats: [], messages: [], seconds, error: out.error || "session WhatsApp expirée" };
     }
-    if (out.status !== "ok") return { status: "error", chats: [], messages: [], seconds, error: out.error || "erreur du relais" };
+    if (out.status !== "ok") return { status: "error", chats: [], messages: [], seconds, error: out.error || "erreur du relais", ...sending };
     // Lot borné : un premier historique de plusieurs milliers de messages ferait échouer le stockage à chaque passage
     // (lot rejoué sans fin). Seuls les plus récents sont gardés ; `dropped` compte les autres.
     let messages = Array.isArray(out.messages) ? out.messages : [], dropped = 0;
@@ -165,7 +171,7 @@ export class RelayCore {
       dropped = messages.length - MAX_BATCH;
       messages = [...messages].sort((a, b) => String(a?.sent_at).localeCompare(String(b?.sent_at))).slice(-MAX_BATCH);
     }
-    const batch = { status: "ok", batch_id: crypto.randomUUID(), chats: Array.isArray(out.chats) ? out.chats : [], messages, dropped, error: null };
+    const batch = { status: "ok", batch_id: crypto.randomUUID(), chats: Array.isArray(out.chats) ? out.chats : [], messages, dropped, error: null, ...sending };
     // Session et lot ensemble (une transaction) : si l'écriture échoue, rien n'est rendu et la session précédente reste.
     // Le temps de container est quand même rendu, pour le compteur du jour.
     try {
@@ -173,7 +179,7 @@ export class RelayCore {
       if (out.session) blobs.session = await encryptText(this.secret, out.session);
       await putBlobs(this.storage, blobs);
     } catch (e) {
-      return { status: "error", chats: [], messages: [], seconds, error: `stockage du lot impossible (${e.message})` };
+      return { status: "error", chats: [], messages: [], seconds, error: `stockage du lot impossible (${e.message})`, ...sending };
     }
     return { ...batch, seconds };
   }

@@ -38,7 +38,7 @@ const OWNER_ONLY = "Erreur : réglage global du module, réservé à une clé qu
 const line = (f) => `${f.ref} ${f.name || "(sans nom)"}${f.type === "g" ? " (groupe)" : ""} · ${f.channels.map(swLabel).join(", ") || "-"} · ${f.volume} msg/30 j · ${f.mode}${PRI_MARK[status(f)] ? " " + PRI_MARK[status(f)] : ""}`;
 
 // Trouve une fiche visible : référence, numéro ou adresse (identité), sinon nom. Renvoie { ref } ou { error }.
-async function resolveFiche(db, acl, input) {
+export async function resolveFiche(db, acl, input) {
   const raw = String(input ?? "").trim();
   if (!raw) return { error: "Erreur : fiche obligatoire." };
   const scope = (col) => acl.sqlIn(col);

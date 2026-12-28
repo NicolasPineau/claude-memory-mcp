@@ -21,6 +21,8 @@ type fakeWA struct {
 	pairing  []PairEvent
 	closeCh  bool // ferme le canal après les événements (QR code expiré)
 	loggedIn bool
+	sent     []SendResult
+	asked    []Outgoing
 }
 
 func (f *fakeWA) Open(_ context.Context, p string) error {
@@ -30,9 +32,10 @@ func (f *fakeWA) Open(_ context.Context, p string) error {
 	return nil
 }
 func (f *fakeWA) LoggedIn() bool { return f.loggedIn }
-func (f *fakeWA) Collect(context.Context, time.Duration) ([]RawMessage, []RawChat, error) {
+func (f *fakeWA) Collect(_ context.Context, _ time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []SendResult, error) {
+	f.asked = send
 	os.WriteFile(f.path, []byte("lié"), 0o600) // la session évolue à chaque connexion
-	return f.msgs, f.chats, f.err
+	return f.msgs, f.chats, f.sent, f.err
 }
 func (f *fakeWA) StartPairing(context.Context) (<-chan PairEvent, error) {
 	ch := make(chan PairEvent, len(f.pairing))
@@ -258,5 +261,24 @@ func TestNormalizeUnnamedGroupParticipants(t *testing.T) {
 	}
 	if p := byID["6@g.us"].Participants; len(p) != 0 {
 		t.Fatal(p)
+	}
+}
+
+// Envoi : les messages demandés vont à la bibliothèque, leur issue revient, même si la synchro échoue ensuite.
+func TestSyncSend(t *testing.T) {
+	send := []Outgoing{{ID: "3EB0A", To: "33600000002@s.whatsapp.net", Text: "J'arrive"}}
+	for _, err := range []error{nil, os.ErrPermission} {
+		f := &fakeWA{err: err, sent: []SendResult{{ID: "3EB0A", Status: "ok", SentAt: "2026-12-18T10:00:00Z"}}}
+		out := post(t, server(t, f), "/sync", map[string]any{"session": session(t, "lié"), "send": send})
+		if len(f.asked) != 1 || f.asked[0] != send[0] {
+			t.Fatal(f.asked)
+		}
+		if r := out["sent"].([]any)[0].(map[string]any); r["id"] != "3EB0A" || r["status"] != "ok" {
+			t.Fatal(out)
+		}
+	}
+	f := &fakeWA{}
+	if out := post(t, server(t, f), "/sync", map[string]any{"session": session(t, "lié")}); len(f.asked) != 0 || out["sent"] != nil {
+		t.Fatal(out)
 	}
 }
