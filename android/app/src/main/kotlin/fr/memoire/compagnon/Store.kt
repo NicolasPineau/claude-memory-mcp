@@ -38,6 +38,18 @@ object Prefs {
     fun lastSent(c: Context) = sp(c).getLong("last_sent", 0L)
     fun setLastSent(c: Context, ms: Long) = sp(c).edit().putLong("last_sent", ms).apply()
 
+    // Réglages Firebase reçus du serveur (publics), et jeton déjà transmis.
+    fun firebase(c: Context): String = sp(c).getString("firebase", "") ?: ""
+    fun setFirebase(c: Context, v: String) = sp(c).edit().putString("firebase", v).commit()
+    fun pushToken(c: Context): String = sp(c).getString("push_token", "") ?: ""
+    fun setPushToken(c: Context, v: String) = sp(c).edit().putString("push_token", v).commit()
+    fun pushAt(c: Context) = sp(c).getLong("push_at", 0L)
+    fun setPushAt(c: Context, ms: Long) = sp(c).edit().putLong("push_at", ms).apply()
+
+    // Jusqu'à quand VoiceService peut appuyer sur « Mode vocal ».
+    fun voiceUntil(c: Context) = sp(c).getLong("voice_until", 0L)
+    fun setVoiceUntil(c: Context, ms: Long) = sp(c).edit().putLong("voice_until", ms).commit()
+
     // Titres des notifications WhatsApp à signaler au serveur (20 au plus).
     @Synchronized fun signals(c: Context): Set<String> = sp(c).getStringSet("signals", emptySet())!!.toSet()
     @Synchronized fun addSignal(c: Context, title: String) { sp(c).edit().putStringSet("signals", (signals(c) + title).toList().takeLast(20).toSet()).commit() }

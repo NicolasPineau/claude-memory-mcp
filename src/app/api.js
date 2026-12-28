@@ -8,6 +8,8 @@ import { deviceOf, json, refusal } from "../comm/ingest.js";
 import { CHANNEL_LABEL, handleAlerts } from "../comm/notify.js";
 import { DRAFT_MS } from "../comm/send.js";
 import { now } from "../util.js";
+import { testCall, waitingCalls } from "../calls/engine.js";
+import { firebaseClient } from "./push.js";
 import { MAX_NOTE, saveNote } from "./note.js";
 
 // ------------------------------------------------------------------ appli Coach : /app/* (clé d'appareil dans Authorization)
@@ -18,6 +20,10 @@ import { MAX_NOTE, saveNote } from "./note.js";
 // POST /app/alerte/<id>/traite
 // POST /app/note { cle, texte }                          note dictée ; `cle` : la même note envoyée deux fois n'est créée qu'une fois
 // GET  /app/notes ; DELETE /app/note/<id>                dernières notes ; annuler retire ce que la note a créé
+// GET  /app/push ; POST /app/jeton { jeton }             réglages Firebase de l'appli, puis jeton du téléphone
+// GET  /app/appel/<id>                                  motif d'un appel qui sonne (jamais transmis par Google)
+// GET  /app/message/<id> ; POST /app/message/<id>/recu   notification à afficher, puis preuve qu'elle l'a été
+// POST /app/essai                                       appel d'essai, dans la minute
 const err = (status, erreur) => json(status, { ok: false, erreur });
 
 const asUtc = (date, time) => Date.parse(`${date}T${time || "23:59"}:00Z`);
@@ -88,7 +94,7 @@ export async function handleApp(request, env, url, parts, { at = new Date(), fet
   if (!device.coach) return err(403, "Cet appareil n'a pas le droit Coach : /admin › Canaux › Connexions › Appareils.");
   const [, res, rawId, action] = parts, id = Number(rawId);
   let body = null;
-  if (m === "POST" && (res === "note" || action === "repousser")) { try { body = await request.json(); } catch { return err(400, "JSON invalide."); } }
+  if (m === "POST" && (res === "note" || res === "jeton" || action === "repousser")) { try { body = await request.json(); } catch { return err(400, "JSON invalide."); } }
 
   if (m === "GET" && res === "maintenant") return json(200, { ok: true, ...(await nowScreen(db, env, url.origin, at)) });
   if (m === "POST" && res === "tache" && Number.isInteger(id)) return taskAction(db, id, action, body, at);
@@ -106,5 +112,26 @@ export async function handleApp(request, env, url, parts, { at = new Date(), fet
     await db.prepare("UPDATE app_notes SET cancelled = 1, memory_id = NULL, text = '' WHERE id = ?").bind(id).run();
     return json(200, { ok: true });
   }
+  if (m === "GET" && res === "push") return json(200, { ok: true, firebase: await firebaseClient(db) });
+  if (m === "POST" && res === "jeton") {
+    const t = String(body?.jeton ?? "");
+    if (!/^[\w:.-]{20,4096}$/.test(t)) return err(400, "Jeton invalide.");
+    await db.batch([db.prepare("UPDATE comm_devices SET push_token = NULL WHERE push_token = ? AND id <> ?").bind(t, device.id), db.prepare("UPDATE comm_devices SET push_token = ? WHERE id = ?").bind(t, device.id)]);
+    return json(200, { ok: true });
+  }
+  if (m === "GET" && res === "appel" && Number.isInteger(id)) {
+    const c = await db.prepare("SELECT id, reason, status FROM calls WHERE id = ?").bind(id).first();
+    return c ? json(200, { ok: true, motif: c.reason, sonne: c.status === "sonne", autres: (await waitingCalls(db, id)).length }) : err(404, "Appel inconnu.");
+  }
+  if (res === "message" && Number.isInteger(id)) {
+    if (m === "GET") {
+      const r = await db.prepare("SELECT payload, shown_at FROM app_messages WHERE id = ?").bind(id).first();
+      if (!r) return err(404, "Message inconnu.");
+      const p = JSON.parse(r.payload);
+      return json(200, { ok: true, deja: !!r.shown_at, titre: p.title || "Coach", texte: p.message || "", priorite: p.priority || 3, cle: p.cle || "", lien: p.click || "" });
+    }
+    if (action === "recu") { await db.prepare("UPDATE app_messages SET shown_at = COALESCE(shown_at, ?) WHERE id = ?").bind(now(), id).run(); return json(200, { ok: true }); }
+  }
+  if (m === "POST" && res === "essai") return device.push_token ? json(200, { ok: true, id: await testCall(db, at) }) : err(409, "Ce téléphone n'est pas encore relié à Firebase.");
   return err(404, "Adresse inconnue.");
 }

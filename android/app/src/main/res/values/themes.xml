@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="voix">Sert uniquement à appuyer sur « Mode vocal » dans l\'appli Claude, dans les 20 secondes qui suivent un appel que tu décroches. Ne voit aucune autre appli.</string>
     <style name="Coach" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/fond</item>
     </style>

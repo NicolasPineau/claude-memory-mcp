@@ -1,3 +1,4 @@
+import { dropFirebase, firebaseState, saveFirebase } from "../app/push.js";
 import { readGmail, searchGmail } from "../comm/mailsearch.js";
 import { attachProbable, probableList, refuseProbable, resolveCandidate } from "../comm/probable.js";
 import { activeWatches, stopWatch } from "../comm/watch.js";
@@ -243,6 +244,14 @@ export async function commApi(request, db, path, url, env, quota = null) {
     const r = await db.prepare("INSERT INTO comm_devices(name, key_hash, created_at) VALUES (?, ?, ?)").bind(nom, await sha256hex(key), now()).run();
     return jsonOk({ ok: true, id: r.meta.last_row_id, cle: key, url: url.origin, qr: JSON.stringify({ url: url.origin, key }) });
   }
+  // Firebase (réveil du téléphone) : dépôt des deux fichiers, état, retrait.
+  if (res === "comm-firebase" && !id && m === "GET") return jsonOk(await firebaseState(db));
+  if (res === "comm-firebase" && !id && m === "POST") {
+    const r = await saveFirebase(db, env, String((await body(request)).fichier || ""));
+    if (r.error) fail(400, `Firebase : ${r.error}.`);
+    return jsonOk({ ok: true, ...r, ...(await firebaseState(db)) });
+  }
+  if (res === "comm-firebase" && !id && m === "DELETE") { await dropFirebase(db); return jsonOk({ ok: true }); }
   // Droit Coach : l'appareil peut lire les tâches et agir dessus (src/app/api.js).
   if (res === "comm-appareils" && id && m === "PUT") {
     const r = await db.prepare("UPDATE comm_devices SET coach = ? WHERE id = ? AND revoked_at IS NULL").bind((await body(request)).coach ? 1 : 0, Number(id)).run();
