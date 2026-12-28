@@ -65,5 +65,7 @@ object Config {
 
     fun appEndpoint(url: String, path: String): String = url.trimEnd('/') + "/app/" + path
 
+    fun callEndpoint(url: String): String = url.trimEnd('/') + "/appel/etat"
+
     fun signalEndpoint(url: String): String = url.trimEnd('/') + "/comm/signal"
 }

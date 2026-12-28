@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -54,6 +54,8 @@ export const SCHEMA = [
   // la purge de rétention le remet à NULL elle-même) ; level « echec » : ligne d'historique (analyse en échec, rangement douteux).
   `CREATE TABLE IF NOT EXISTS comm_alerts (id INTEGER PRIMARY KEY, message_id INTEGER UNIQUE, chat_id INTEGER REFERENCES comm_chats(id) ON DELETE CASCADE, level TEXT NOT NULL CHECK (level IN ('alerte', 'a_ranger', 'echec')), priority TEXT NOT NULL DEFAULT 'normal', summary TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', event_date TEXT, event_time TEXT, event_title TEXT, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, memory_id INTEGER REFERENCES memories(id) ON DELETE SET NULL, sent_at TEXT, handled_at TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS comm_alerts_open ON comm_alerts(handled_at, chat_id)`,
+  // v25 : notifications à lire par Coach ; shown_at : affichée sur le téléphone, ou « ntfy » (secours).
+  `CREATE TABLE IF NOT EXISTS app_messages (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL, shown_at TEXT)`,
   // v24 : notes dictées dans l'appli Coach (src/app/note.js) ; `cle` vient du téléphone et évite les doublons.
   `CREATE TABLE IF NOT EXISTS app_notes (id INTEGER PRIMARY KEY, cle TEXT NOT NULL UNIQUE, text TEXT NOT NULL, result TEXT NOT NULL DEFAULT 'En cours', memory_id INTEGER REFERENCES memories(id) ON DELETE SET NULL, cancelled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS comm_devices (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_seen_at TEXT, revoked_at TEXT)`,
@@ -308,6 +310,9 @@ async function migrate(db) {
     await addColumn(db, "comm_devices", "coach", "INTEGER NOT NULL DEFAULT 0");
     await addColumn(db, "tasks", "alert_count", "INTEGER NOT NULL DEFAULT 0");
   }
+
+  // v25 : jeton Firebase de chaque téléphone.
+  if (version < 25) await addColumn(db, "comm_devices", "push_token", "TEXT");
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

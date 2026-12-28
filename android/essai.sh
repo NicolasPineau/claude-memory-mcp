@@ -12,12 +12,16 @@ for m in re.finditer(r'<node [^>]*>',s):
         a=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n).group(1)))); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
 PY
 echo "$1: $(cat xy)"; [ -s xy ] && adb shell input tap $(cat xy); }
-adb shell am start -W -n $P/.CoachActivity; sleep 8; shot 1-maintenant
-tapon Repousser; sleep 2; shot 2-repousser
-adb shell cmd statusbar expand-notifications; sleep 3; shot 3-volet; adb shell cmd statusbar collapse; sleep 1
-tapon "Dicter une note"; sleep 3; shot 4-voix; sleep 8; shot 5-voix-fin
-adb shell input keyevent BACK; sleep 1; adb shell am start -W -n $P/.CoachActivity; sleep 2
-tapon Réglages; sleep 2; shot 6-reglages
-tapon "Relier et autorisations"; sleep 2; shot 7-relier
-adb shell input keyevent BACK; adb shell input keyevent BACK; adb shell cmd uimode night yes; sleep 3; adb shell am start -W -n $P/.CoachActivity; sleep 3; shot 8-sombre
+adb shell settings put secure accessibility_enabled 1
+adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+adb shell am start -W -n $P/.CoachActivity; sleep 5
+tapon Réglages; sleep 2; shot 1-reglages
+adb shell am force-stop $P; adb shell am start -W -n $P/.CoachActivity --es essai 1; sleep 4; shot 2-appel
+adb shell dumpsys notification --noredact | grep -A25 "tag=appel" | head -40 > ecrans/notif.txt
+adb shell dumpsys audio | grep -i "$P\|usage=USAGE_NOTIFICATION_RINGTONE" | head -8 > ecrans/son.txt
+tapon Décrocher; sleep 2; shot 3-decroche; sleep 9; shot 4-apres
+adb shell am force-stop $P; adb shell locksettings set-pin 1234; adb shell am start -W -n $P/.CoachActivity --es essai 1; adb shell input keyevent POWER; sleep 1
+adb shell am force-stop $P; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; adb shell input text 1234; adb shell input keyevent ENTER; sleep 2
+adb shell am start -W -n $P/.CoachActivity; sleep 2; adb shell am start -W -n $P/.CoachActivity --es essai 1 >/dev/null; sleep 50; shot 5-manque
+adb shell cmd statusbar expand-notifications; sleep 3; shot 6-volet; adb shell cmd statusbar collapse
 adb logcat -d -b crash > ecrans/crash.txt; adb logcat -d | grep -i "AndroidRuntime\|$P" | tail -60 > ecrans/log.txt; true

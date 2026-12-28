@@ -75,6 +75,7 @@ class CoachActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var info by mutableStateOf<Pair<String, (() -> Unit)?>?>(null)
     private var choosing by mutableStateOf<String?>(null)
+    private var tick by mutableStateOf(0)
     private var showLate by mutableStateOf(false)
     private var notes by mutableStateOf<List<Note>>(emptyList())
 
@@ -92,6 +93,7 @@ class CoachActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         SyncWorker.schedule(this)
+        if (intent.hasExtra("essai")) Ring.start(applicationContext, 7L, "Message de Sophie, 16h31", 2)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             val p = if (isSystemInDarkTheme()) DARK else LIGHT
@@ -107,7 +109,7 @@ class CoachActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); if (screen == Screen.NOW) load() }
+    override fun onResume() { super.onResume(); tick++; if (screen == Screen.NOW) load() }
     override fun onStop() { super.onStop(); if (screen == Screen.VOICE && voice == Voice.LISTENING) go(Screen.NOW) }
     override fun onDestroy() { stopVoice(); super.onDestroy() }
 
@@ -246,7 +248,7 @@ class CoachActivity : ComponentActivity() {
         }
         Row(Modifier.fillMaxWidth().background(p.card).height(96.dp), verticalAlignment = Alignment.CenterVertically) {
             Btn("Mes notes", p.card, p.ink, Modifier.weight(1f)) { go(Screen.NOTES) }
-            Box(Modifier.size(72.dp).clip(CircleShape).background(Color(0xFF14213D)).clickable(role = Role.Button, onClickLabel = "Dicter une note") { go(Screen.VOICE) }, Alignment.Center) {
+            Box(Modifier.size(72.dp).clip(CircleShape).background(if (p === DARK) Color(0xFF4A6199) else p.main).clickable(role = Role.Button, onClickLabel = "Dicter une note") { go(Screen.VOICE) }, Alignment.Center) {
                 androidx.compose.foundation.Image(painterResource(R.drawable.ic_micro), "Dicter une note", Modifier.size(30.dp))
             }
             Btn("Réglages", p.card, p.ink, Modifier.weight(1f)) { go(Screen.SETTINGS) }
@@ -366,9 +368,25 @@ class CoachActivity : ComponentActivity() {
             T(test.ifEmpty { if (Coach.configured(applicationContext)) "Ce téléphone est relié." else "Ce téléphone n'est pas encore relié." }, 16.sp, p.muted)
             Btn("Vérifier la connexion", p.main, p.onMain, Modifier.fillMaxWidth()) {
                 test = "Vérification…"
-                thread { val r = try { Coach.now(applicationContext); "Tout marche." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { test = r } }
+                thread { val r = try { Coach.now(applicationContext); "Tout marche. " + Push.connect(applicationContext) } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { test = r } }
             }
             Btn("Relier et autorisations", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(this@CoachActivity, MainActivity::class.java)) }
+        }
+        Panel(p) {
+            tick // relu au retour des réglages d'Android
+            T("Appels de Claude", 18.sp, p.ink, FontWeight.SemiBold)
+            val overlay = android.provider.Settings.canDrawOverlays(applicationContext); val voiceOn = VoiceService.enabled(applicationContext)
+            val battery = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+            T((if (overlay) "✓" else "○") + " Écran d'appel par-dessus les autres applis\n" + (if (voiceOn) "✓" else "○") + " Ouvrir Claude en vocal au décroché\n" + (if (battery) "✓" else "○") + " Coach reste éveillé (batterie)", 16.sp, p.muted)
+            if (!overlay) Btn("Autoriser l'écran d'appel", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            if (!voiceOn) Btn("Autoriser l'ouverture en vocal", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            if (!battery) Btn("Garder Coach éveillé", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            var trial by remember { mutableStateOf("") }
+            if (trial.isNotEmpty()) T(trial, 16.sp, p.ink)
+            Btn("Essayer un appel", p.main, p.onMain, Modifier.fillMaxWidth()) {
+                trial = "Demande envoyée…"
+                thread { val r = try { Push.connect(applicationContext); Coach.call(applicationContext, "POST", "essai"); "Ça va sonner dans la minute. Verrouille le téléphone pour un vrai essai." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { trial = r } }
+            }
         }
         Panel(p) {
             T("Notifications", 18.sp, p.ink, FontWeight.SemiBold)
