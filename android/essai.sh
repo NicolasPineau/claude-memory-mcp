@@ -14,9 +14,9 @@ PY
 echo "$1: $(cat xy)"; [ -s xy ] && adb shell input tap $(cat xy); }
 adb shell appops set $P SYSTEM_ALERT_WINDOW allow
 adb shell locksettings set-pin 1234
-adb shell am start -W -n $P/.CoachActivity --es essai 1; sleep 2
-adb shell input keyevent POWER; sleep 2; adb shell input keyevent WAKEUP; sleep 2; shot 1-verrouille
-tapon Décrocher; sleep 2; shot 2-code
-adb shell input text 1234; adb shell input keyevent ENTER; sleep 1; shot 3-decroche; sleep 9; shot 4-apres
-adb shell dumpsys window | grep -i "mCurrentFocus\|isKeyguardShowing\|mShowingLockscreen" | head > ecrans/etat.txt
+code(){ adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; }
+adb shell am start -W -n $P/.CoachActivity --es essai 1; sleep 3
+tapon Décrocher; sleep 3; shot 1-ouvert-demande; code; shot 2-decroche; sleep 9
+adb shell am force-stop $P; adb shell am start -W -n $P/.CoachActivity; sleep 3; tapon Réglages; sleep 2; shot 3-option
+tapon "Empreinte pour décrocher"; sleep 3; shot 4-changer; code; shot 5-coupee
 adb logcat -d -b crash > ecrans/crash.txt; adb logcat -d | grep -i "AndroidRuntime\|$P" | tail -60 > ecrans/log.txt; true

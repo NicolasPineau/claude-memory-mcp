@@ -12,6 +12,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
@@ -84,15 +85,20 @@ class CallActivity : ComponentActivity() {
 
     private fun refuse() { Ring.stop(this); val n = id; val c = applicationContext; thread { Ring.tell(c, n, "refuse") }; finish() }
 
-    // L'empreinte vient du verrouillage d'Android : rien n'est lu ni ouvert sans elle.
+    private val confirm = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == RESULT_OK) accept() else unlocking = false }
+
+    // Option « Empreinte pour décrocher » : verrouillé, c'est le déverrouillage d'Android ; déjà ouvert, sa demande d'identité.
+    // Rien n'est lu ni ouvert sans elle. Option coupée : on décroche tout de suite, Android demande le déverrouillage ensuite.
     private fun answer() {
         if (answered || unlocking) return
         val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-        if (!km.isKeyguardLocked) { accept(); return }
+        if (!Prefs.printToAnswer(this) || !km.isDeviceSecure) { accept(); return }
         unlocking = true
         Ring.stop(this) // la sonnerie se tait dès l'appui
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ if (!answered) finish() }, 60_000)
+        @Suppress("DEPRECATION")
+        if (!km.isKeyguardLocked) { confirm.launch(km.createConfirmDeviceCredentialIntent("Décrocher", "Confirme que c'est toi")); return }
         km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() = accept()
             override fun onDismissCancelled() { unlocking = false }
@@ -119,13 +125,17 @@ class CallActivity : ComponentActivity() {
             })
             if (t.speak("C'est Claude. $reason.", TextToSpeech.QUEUE_FLUSH, null, "motif") != TextToSpeech.SUCCESS) spoken = true
         }
-        openWhenRead()
+        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
+        openWhenReady(km)
     }
 
-    // Claude s'ouvre une fois le motif lu, ou au bout de 8 s si la voix du téléphone ne répond pas.
-    private fun openWhenRead() {
-        if (spoken || SystemClock.elapsedRealtime() - answeredAt > 8000) { if (!ended) { ended = true; VoiceService.openClaude(this); finish() }; return }
-        handler.postDelayed({ openWhenRead() }, 250)
+    // Claude s'ouvre une fois le motif lu (8 s au plus) et le téléphone déverrouillé (une minute au plus).
+    private fun openWhenReady(km: KeyguardManager) {
+        val ms = SystemClock.elapsedRealtime() - answeredAt
+        if (ms > 60_000) { finish(); return }
+        if (!km.isKeyguardLocked && (spoken || ms > 8000)) { if (!ended) { ended = true; VoiceService.openClaude(this); finish() }; return }
+        handler.postDelayed({ openWhenReady(km) }, 250)
     }
 
     @Composable private fun Screen() = Column(Modifier.fillMaxSize().background(Color(0xFF14213D)).systemBarsPadding().padding(horizontal = 28.dp, vertical = 56.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {

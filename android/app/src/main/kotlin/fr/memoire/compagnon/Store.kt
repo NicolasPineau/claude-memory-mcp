@@ -46,6 +46,10 @@ object Prefs {
     fun pushAt(c: Context) = sp(c).getLong("push_at", 0L)
     fun setPushAt(c: Context, ms: Long) = sp(c).edit().putLong("push_at", ms).apply()
 
+    // Empreinte (ou code) demandée pour décrocher : activée par défaut ; la changer demande aussi l'empreinte.
+    fun printToAnswer(c: Context) = sp(c).getBoolean("empreinte_appel", true)
+    fun setPrintToAnswer(c: Context, v: Boolean) = sp(c).edit().putBoolean("empreinte_appel", v).commit()
+
     // Jusqu'à quand VoiceService peut appuyer sur « Mode vocal ».
     fun voiceUntil(c: Context) = sp(c).getLong("voice_until", 0L)
     fun setVoiceUntil(c: Context, ms: Long) = sp(c).edit().putLong("voice_until", ms).commit()

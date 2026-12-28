@@ -9,7 +9,7 @@ Connexions › Appareils, case « Coach ». Sans lui, le serveur refuse toute le
 | `CoachActivity.kt` | Écrans (Jetpack Compose) : Maintenant, Note vocale, Mes notes, Réglages |
 | `Coach.kt` | Appels à `/app/*`, notes en attente de réseau, cartes de notification (une par tâche, mise à jour sur place) |
 | `Push.kt` | Firebase, réglé par le serveur (aucun `google-services.json` dans le dépôt) : arrivée d'un appel ou d'un message, sonnerie |
-| `CallActivity.kt` | Écran d'appel : décrocher (empreinte ou code si le téléphone est verrouillé), motif lu à voix haute, puis Claude en vocal |
+| `CallActivity.kt` | Écran d'appel : décrocher (empreinte ou code, option dans Réglages), motif lu à voix haute, puis Claude en vocal |
 | `VoiceService.kt` | Accessibilité, limitée à l'appli Claude : appuie sur « Mode vocal » dans les 20 s après un décroché |
 
 Google ne transporte qu'un type et un numéro ; le contenu est lu ensuite sur le serveur. Si Coach n'affiche pas une

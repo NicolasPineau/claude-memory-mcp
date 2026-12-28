@@ -34,7 +34,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -88,6 +90,15 @@ class CoachActivity : ComponentActivity() {
 
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) listen() else voiceEnd("Autorise le micro pour dicter une note.") }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { load() }
+
+    // Changer « Empreinte pour décrocher » demande l'empreinte (ou le code) : sinon n'importe qui la couperait.
+    private val confirmPrint = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == RESULT_OK) { Prefs.setPrintToAnswer(this, !Prefs.printToAnswer(this)); tick++ } }
+    @Suppress("DEPRECATION")
+    private fun togglePrint() {
+        val km = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (!km.isDeviceSecure) { android.widget.Toast.makeText(this, "Ajoute d'abord un verrouillage à ton téléphone.", android.widget.Toast.LENGTH_LONG).show(); return }
+        confirmPrint.launch(km.createConfirmDeviceCredentialIntent("Empreinte pour décrocher", "Confirme que c'est toi"))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -381,6 +392,14 @@ class CoachActivity : ComponentActivity() {
             if (!overlay) Btn("Autoriser l'écran d'appel", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
             if (!voiceOn) Btn("Autoriser l'ouverture en vocal", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             if (!battery) Btn("Garder Coach éveillé", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            val printOn = remember(tick) { Prefs.printToAnswer(applicationContext) }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).toggleable(printOn, role = Role.Switch) { togglePrint() }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    T("Empreinte pour décrocher", 16.sp, p.ink, FontWeight.Medium)
+                    T(if (printOn) "Demandée à chaque appel" else "Coupée", 14.sp, p.muted)
+                }
+                Switch(checked = printOn, onCheckedChange = null)
+            }
             var trial by remember { mutableStateOf("") }
             if (trial.isNotEmpty()) T(trial, 16.sp, p.ink)
             Btn("Essayer un appel", p.main, p.onMain, Modifier.fillMaxWidth()) {
