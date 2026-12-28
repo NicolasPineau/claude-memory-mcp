@@ -1,0 +1,60 @@
+12-28 21:14:10.158   763   763 D InterruptionStateProvider: No bubble up: not allowed to bubble: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:10.166   763   763 D InterruptionStateProvider: No heads up: unimportant notification: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:10.171   763   854 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 21:14:10.386   763   763 D InterruptionStateProvider: No bubble up: not allowed to bubble: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:10.386   763   763 D InterruptionStateProvider: No heads up: unimportant notification: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:10.407   763   854 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 21:14:12.512  2519  2673 I WM-WorkerWrapper: Worker result SUCCESS for Work [ id=f79fa24c-08ca-4f01-9228-694378290ef3, tags={ fr.memoire.compagnon.SyncWorker } ]
+12-28 21:14:13.233  2519  3153 D ProfileInstaller: Installing profile for fr.memoire.compagnon
+12-28 21:14:13.239   522  2320 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.packageinstaller/com.android.packageinstaller.PackageInstalledReceiver
+12-28 21:14:13.240   522   565 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.gms/.games.chimera.GamesSystemBroadcastReceiverProxy
+12-28 21:14:13.240   522   565 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.gms/.gass.chimera.PackageChangeBroadcastReceiver
+12-28 21:14:13.240   522   565 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.gms/.chimera.GmsIntentOperationService$PersistentTrustedReceiver
+12-28 21:14:13.240   522   565 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:fr.memoire.compagnon flg=0x4000010 (has extras) } to com.google.android.googlequicksearchbox/com.google.android.apps.gsa.googlequicksearchbox.GelStubAppWatcher
+12-28 21:14:13.575  2578  2860 I Fitness : OnPackageChangedOperation got intent: Intent { act=android.intent.action.PACKAGE_CHANGED dat=package:fr.memoire.compagnon flg=0x5000010 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) } [CONTEXT service_id=17 ]
+12-28 21:14:13.621  2578  2858 I Fitness : OnPackageChangedOperation got intent: Intent { act=android.intent.action.PACKAGE_CHANGED dat=package:fr.memoire.compagnon flg=0x45000010 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) } [CONTEXT service_id=17 ]
+12-28 21:14:18.400  3812  3812 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-28 21:14:18.427  3812  3812 I AndroidRuntime: Using default boot image
+12-28 21:14:18.427  3812  3812 I AndroidRuntime: Leaving lock profiling enabled
+12-28 21:14:18.661  3812  3812 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 21:14:20.066  3812  3812 D AndroidRuntime: Shutting down VM
+12-28 21:14:22.780  3910  3932 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-28 21:14:28.133  4492  4492 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-28 21:14:28.141  4492  4492 I AndroidRuntime: Using default boot image
+12-28 21:14:28.142  4492  4492 I AndroidRuntime: Leaving lock profiling enabled
+12-28 21:14:28.301  4492  4492 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 21:14:29.429  4492  4492 D AndroidRuntime: Shutting down VM
+12-28 21:14:32.157  2519  2519 D WM-RescheduleReceiver: Received intent Intent { act=android.intent.action.BOOT_COMPLETED flg=0x89000010 cmp=fr.memoire.compagnon/androidx.work.impl.background.systemalarm.RescheduleReceiver (has extras) }
+12-28 21:14:35.487  5247  5263 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-28 21:14:42.825   763   763 D InterruptionStateProvider: No bubble up: not allowed to bubble: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:42.826   763   763 D InterruptionStateProvider: No heads up: unimportant notification: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:42.836   763   854 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 21:14:43.820   522  1883 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=fr.memoire.compagnon/.CoachActivity} from uid 2000
+12-28 21:14:43.850   763   763 D InterruptionStateProvider: No bubble up: not allowed to bubble: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:43.852   763   763 D InterruptionStateProvider: No heads up: unimportant notification: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:43.854   763   854 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 21:14:45.898  5858  5858 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-28 21:14:45.910  5858  5858 I AndroidRuntime: Using default boot image
+12-28 21:14:45.910  5858  5858 I AndroidRuntime: Leaving lock profiling enabled
+12-28 21:14:46.045  5858  5858 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 21:14:47.128  5858  5858 D AndroidRuntime: Shutting down VM
+12-28 21:14:50.445  6136  6136 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-28 21:14:50.447  6136  6136 I AndroidRuntime: Using default boot image
+12-28 21:14:50.447  6136  6136 I AndroidRuntime: Leaving lock profiling enabled
+12-28 21:14:50.566  6136  6136 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 21:14:51.611  6136  6136 D AndroidRuntime: Shutting down VM
+12-28 21:14:52.528   522  2054 I ActivityTaskManager: START u0 {cmp=fr.memoire.compagnon/.MainActivity} from uid 10145
+12-28 21:14:53.229   522   554 I ActivityTaskManager: Displayed fr.memoire.compagnon/.MainActivity: +699ms
+12-28 21:14:55.515   522  1883 W InputManager-JNI: Input channel object 'c964a16 fr.memoire.compagnon/fr.memoire.compagnon.MainActivity (client)' was disposed without first being removed with the input manager!
+12-28 21:14:55.592   763   763 D InterruptionStateProvider: No bubble up: not allowed to bubble: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:55.592   763   763 D InterruptionStateProvider: No heads up: unimportant notification: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:55.595   763   854 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 21:14:55.908   522   897 W InputManager-JNI: Input channel object 'a524e72 fr.memoire.compagnon/fr.memoire.compagnon.CoachActivity (client)' was disposed without first being removed with the input manager!
+12-28 21:14:56.117   522  1273 I WindowManager: finishDrawing of relaunch: Window{29c2843 u0 fr.memoire.compagnon/fr.memoire.compagnon.CoachActivity} 257ms
+12-28 21:14:56.450   763   763 D InterruptionStateProvider: No bubble up: not allowed to bubble: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:56.450   763   763 D InterruptionStateProvider: No heads up: unimportant notification: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:56.454   763   854 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
+12-28 21:14:58.909   522   810 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=fr.memoire.compagnon/.CoachActivity} from uid 2000
+12-28 21:14:58.946   763   763 D InterruptionStateProvider: No bubble up: not allowed to bubble: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:58.947   763   763 D InterruptionStateProvider: No heads up: unimportant notification: 0|fr.memoire.compagnon|1|tache-1|10145
+12-28 21:14:58.955   763   854 D PeopleSpaceWidgetMgr: Sbn doesn't contain valid PeopleTileKey: null/0/fr.memoire.compagnon
