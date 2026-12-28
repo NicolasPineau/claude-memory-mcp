@@ -31,6 +31,8 @@ enabled = true
 
 [observability.logs]
 enabled = true
+# Pas de journal par requête : il contient l'adresse, donc la clé du connecteur (/<clé>/mcp).
+invocation_logs = false
 
 # Buckets R2 privés. Ils doivent exister AVANT le déploiement, sinon celui-ci échoue (l'ancienne version reste en ligne).
 # Contenu des fichiers joints (objets f/<id>). Pas de règle de cycle de vie sur ce bucket.

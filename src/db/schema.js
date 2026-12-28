@@ -281,6 +281,9 @@ async function migrate(db) {
     await db.prepare("UPDATE call_rules SET urgent = 1, level_id = NULL WHERE type = 'alerte' AND level_id IS NOT NULL").run();
   }
 
+  // v20 : droit d'envoyer un message WhatsApp, clé par clé, refusé par défaut.
+  if (version < 20) await addColumn(db, "api_keys", "can_send", "INTEGER NOT NULL DEFAULT 0");
+
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }
 

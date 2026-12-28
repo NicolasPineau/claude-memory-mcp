@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { MASTER, apiKey, call, env, group, groupId, schema } from "./helpers.js";
+import { MASTER, admin, apiKey, call, env, group, groupId, schema } from "./helpers.js";
 import { ingest, validateMessage } from "../src/comm/store.js";
 import { MAX_SENDS_DAY, getDraft, sendDraft } from "../src/comm/send.js";
 import { setAccount } from "../src/comm/collect.js";
@@ -15,9 +15,16 @@ const raw = (o = {}) => ({
   channel: "whatsapp", source_id: "m" + ++n, from_me: false, sent_at: new Date(Date.now() - 3600_000).toISOString(), text: "Tu viens ?",
   chat: { source_id: LEA, name: "Léa", kind: "prive" }, author: { address: LEA, name: "Léa" }, ...o,
 });
-const setup = () => ingest(env.DB, [raw(), raw({ chat: { source_id: "g1@g.us", name: "Chefs scouts", kind: "groupe" }, author: { address: "33600000001@s.whatsapp.net", name: "Paul" } })].map((m) => validateMessage(m).msg));
+let KEY;
+const allow = (name) => env.DB.prepare("UPDATE api_keys SET can_send = 1 WHERE name = ?").bind(name).run();
+const setup = async () => {
+  const perso = await groupId("Perso");
+  KEY = await apiKey("moi", perso, { [perso]: "rw" });
+  await allow("moi");
+  return ingest(env.DB, [raw(), raw({ chat: { source_id: "g1@g.us", name: "Chefs scouts", kind: "groupe" }, author: { address: "33600000001@s.whatsapp.net", name: "Paul" } })].map((m) => validateMessage(m).msg));
+};
 const draft = async (destinataire = "Léa", texte = "J'arrive à 19h") => {
-  const out = await call(MASTER, "comm_send", { destinataire, texte });
+  const out = await call(KEY, "comm_send", { destinataire, texte });
   return { out, d: await getDraft(env.DB, Number(/^Brouillon #(\d+)/.exec(out)?.[1])) };
 };
 // Relais simulé : les réponses de `steps`, dans l'ordre, puis la dernière.
@@ -47,8 +54,8 @@ describe("comm_send : brouillon", () => {
     expect((await draft("Léa", "x".repeat(4001))).out).toMatch(/trop long/);
     expect((await draft("+33600000009")).out).toMatch(/pas de conversation WhatsApp/);
     const { d } = await draft();
-    expect(await call(MASTER, "comm_send", { confirmer: d.id, texte: "autre" })).toMatch(/^Erreur : confirmer/);
-    expect(await call(MASTER, "comm_send", { confirmer: 999 })).toMatch(/introuvable/);
+    expect(await call(KEY, "comm_send", { confirmer: d.id, texte: "autre" })).toMatch(/^Erreur : confirmer/);
+    expect(await call(KEY, "comm_send", { confirmer: 999 })).toMatch(/introuvable/);
   });
 
   it("plusieurs numéros WhatsApp : demande lequel ; un numéro donné tranche", async () => {
@@ -64,12 +71,26 @@ describe("comm_send : brouillon", () => {
     const perso = await groupId("Perso"), pro = await group("Pro");
     const { d } = await draft();
     const ro = await apiKey("lecture", perso, { [perso]: "ro" }), other = await apiKey("pro", pro, { [pro]: "rw" });
+    for (const k of [ro, other, MASTER]) expect(await call(k, "comm_send", { confirmer: d.id })).toMatch(/Outil inconnu/);
+    await allow("lecture"); await allow("pro");
     expect(await call(ro, "comm_send", { destinataire: "Léa", texte: "x" })).toMatch(/lecture seule/);
     expect(await call(ro, "comm_send", { confirmer: d.id })).toMatch(/introuvable/);
     expect(await call(other, "comm_send", { destinataire: "Léa", texte: "x" })).toMatch(/aucune fiche/);
     expect(await call(MASTER, "comm_settings", { regler: { comm_envoi_whatsapp: false } })).toMatch(/^ok/);
-    expect(await call(MASTER, "comm_send", { confirmer: d.id })).toMatch(/désactivé/);
+    expect(await call(KEY, "comm_send", { confirmer: d.id })).toMatch(/désactivé/);
     expect(await status(d.id)).toBe("brouillon");
+  });
+});
+
+describe("droit d'envoi d'une clé", () => {
+  it("refusé par défaut, donné et retiré dans /admin", async () => {
+    const perso = await groupId("Perso"), sees = async (k) => /destinataire|fiche/.test(await call(k, "comm_send", {}));
+    const r = await admin("POST", "cles", { nom: "neuve", groupe_defaut_id: perso, regles: { [perso]: "rw" } });
+    expect(await sees(r.cle)).toBe(false);
+    for (const envoyer of [true, false]) {
+      expect((await admin("PATCH", `cles/${r.id}`, { envoyer })).ok).toBe(true);
+      expect(await sees(r.cle)).toBe(envoyer);
+    }
   });
 });
 
