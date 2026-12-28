@@ -62,4 +62,6 @@ object Config {
     fun valid(url: String, key: String): Boolean = url.startsWith("https://") && Regex("^[0-9a-f]{64}$").matches(key)
 
     fun endpoint(url: String): String = url.trimEnd('/') + "/comm/ingest"
+
+    fun signalEndpoint(url: String): String = url.trimEnd('/') + "/comm/signal"
 }

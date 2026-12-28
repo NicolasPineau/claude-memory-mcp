@@ -6,6 +6,7 @@ import { gmailConfigured, syncGmail } from "./gmail.js";
 import { containerBlocked } from "./guard.js";
 import { sendCommAlerts, systemAlert } from "./notify.js";
 import { commSettings, settingInt } from "./settings.js";
+import { fastDue } from "./signal.js";
 import { usageOf } from "./usage.js";
 
 // ------------------------------------------------------------------ passage rapide : rythmes de moins de 30 min
@@ -49,9 +50,12 @@ export async function whatsappFastAllowed(db, s, at) {
 
 export async function runFast(db, env, { at = new Date(), relay = relayStub(env), fetchFn = fetch, send = sendNtfy, whatsapp, gmail = gmailConfigured(env) ? syncGmail : null } = {}) {
   const minute = at.getUTCMinutes();
-  if (minute % 5 || minute % 30 === 0) return null;
+  if (minute % 30 === 0) return null;
+  // Le téléphone fait foi : WhatsApp est relevé dès qu'il signale un message, sinon pas du tout (src/comm/signal.js).
+  const signal = await fastDue(db, at);
+  if (minute % 5 && !signal) return null;
   const s = await commSettings(db), plan = await fastPlan(db, s);
-  const due = Object.keys(plan).filter((c) => plan[c] < 30 && minute % plan[c] === 0);
+  const due = Object.keys(plan).filter((c) => (c === "whatsapp" && signal !== null ? signal : plan[c] < 30 && minute % plan[c] === 0));
   if (!due.length || !(await takeLock(db, at))) return null;
   const out = {};
   const step = async (name, fn) => { try { out[name] = await fn(); } catch (e) { out[name] = { status: "erreur", error: e.message }; } };

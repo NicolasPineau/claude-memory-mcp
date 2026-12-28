@@ -38,6 +38,11 @@ object Prefs {
     fun lastSent(c: Context) = sp(c).getLong("last_sent", 0L)
     fun setLastSent(c: Context, ms: Long) = sp(c).edit().putLong("last_sent", ms).apply()
 
+    // Titres des notifications WhatsApp à signaler au serveur (20 au plus).
+    @Synchronized fun signals(c: Context): Set<String> = sp(c).getStringSet("signals", emptySet())!!.toSet()
+    @Synchronized fun addSignal(c: Context, title: String) { sp(c).edit().putStringSet("signals", (signals(c) + title).toList().takeLast(20).toSet()).commit() }
+    @Synchronized fun removeSignals(c: Context, sent: Set<String>) { sp(c).edit().putStringSet("signals", signals(c) - sent).commit() }
+
     fun lastError(c: Context) = sp(c).getString("last_error", "") ?: ""
     fun setLastError(c: Context, v: String) = sp(c).edit().putString("last_error", v).apply()
 

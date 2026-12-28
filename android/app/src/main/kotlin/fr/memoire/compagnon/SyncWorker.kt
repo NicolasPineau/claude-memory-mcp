@@ -1,6 +1,8 @@
 package fr.memoire.compagnon
 
+import android.content.ComponentName
 import android.content.Context
+import android.service.notification.NotificationListenerService
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -16,6 +18,7 @@ import fr.memoire.compagnon.core.Json
 import fr.memoire.compagnon.core.Outcome
 import fr.memoire.compagnon.core.QueueRules
 import fr.memoire.compagnon.core.Responses
+import fr.memoire.compagnon.core.Signal
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
@@ -27,9 +30,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         val c = applicationContext
         missedCalls(c)
         sentSms(c)
+        rebind(c)
+        val told = signal(c)
         return when (flush(c)) {
             Outcome.RETRY -> Result.retry()
-            else -> Result.success()
+            else -> if (told) Result.success() else Result.retry()
         }
     }
 
@@ -46,6 +51,26 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             val req = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(NET)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES).build()
             WorkManager.getInstance(c).enqueueUniqueWork("envoi-immediat", ExistingWorkPolicy.REPLACE, req)
+        }
+
+        // Autorisation donnée mais service débranché (arrêt par le téléphone) : demande à Android de le rebrancher.
+        private fun rebind(c: Context) {
+            if (NotificationService.listening) return
+            try { NotificationListenerService.requestRebind(ComponentName(c, NotificationService::class.java)) } catch (e: Exception) { return }
+            Thread.sleep(3000)
+        }
+
+        // Dit au serveur que l'appli écoute les notifications, et qui vient d'écrire sur WhatsApp. Renvoie false à réessayer.
+        fun signal(c: Context): Boolean {
+            val url = Prefs.url(c)
+            val key = Prefs.key(c)
+            if (!Config.valid(url, key) || Prefs.revoked(c)) return true
+            val titles = Prefs.signals(c)
+            val status = try { post(Config.signalEndpoint(url), key, Signal.body(NotificationService.listening, titles)) } catch (e: Exception) { -1 }
+            return when (Responses.outcome(status)) {
+                Outcome.RETRY -> status == 404 // serveur pas encore à jour : rien à réessayer
+                else -> { Prefs.removeSignals(c, titles); true }
+            }
         }
 
         // Envoie toute la file par lots ; renvoie le résultat le plus grave (RETRY ou REVOKED arrêtent l'envoi).
