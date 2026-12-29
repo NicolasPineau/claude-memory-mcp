@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { SELF } from "cloudflare:test";
 import { MASTER, admin, apiKey, call, env, group, groupId, schema } from "./helpers.js";
 import { ingest, validateMessage } from "../src/comm/store.js";
-import { runCalls, setCallState } from "../src/calls/engine.js";
+import { LOST_MAX, markReceived, runCalls, setCallState } from "../src/calls/engine.js";
 import { matches, parseDays, parseTime, quietNow } from "../src/calls/store.js";
 import { sha256hex } from "../src/auth/keys.js";
 import { adminPage } from "../src/admin/page.js";
@@ -164,6 +164,33 @@ describe("déroulé d'un appel", () => {
     for (let i = 0; i <= 120; i++) if ((await tick(i)).sonne) rang.push(i);
     expect(rang).toEqual([0, 31]);
     expect((await calls())[0]).toMatchObject({ status: "manque", attempts: 2, next_at: null });
+  });
+  it("téléphone injoignable : un essai par minute, sonne dès son retour, sans perdre la relance", async () => {
+    await message("Un", 0);
+    const o = { deliver: async () => true }, rang = [];
+    for (let i = 0; i <= 3; i++) if ((await tick(i, o)).sonne) rang.push(i);
+    expect(rang).toEqual([0, 1, 2, 3]);
+    expect((await calls())[0]).toMatchObject({ status: "sonne", delivered: 1, attempts: 1, lost: 3 });
+    await markReceived(db, (await calls())[0].id); // le téléphone est revenu
+    await tick(4, o);
+    expect((await calls())[0]).toMatchObject({ status: "manque", delivered: 2, attempts: 1, next_at: iso(34) });
+    expect((await tick(5, o)).sonne).toBe(null);
+  });
+  it("téléphone injoignable longtemps : les essais s'arrêtent, puis la relance unique", async () => {
+    await message("Un", 0);
+    const rang = [];
+    for (let i = 0; i <= 150; i++) if ((await tick(i, { deliver: async () => true })).sonne) rang.push(i);
+    expect(rang).toHaveLength(2 * (LOST_MAX + 1));
+    expect([rang[LOST_MAX], rang[LOST_MAX + 1]]).toEqual([LOST_MAX, LOST_MAX + 31]);
+    expect((await calls())[0]).toMatchObject({ status: "manque", attempts: 2, next_at: null });
+  });
+  it("sujet réglé pendant que le téléphone est injoignable : plus d'essai", async () => {
+    await message("Un", 0);
+    const o = { deliver: async () => true };
+    await tick(0, o); await tick(1, o);
+    await message("Voilà", 1, { from_me: true });
+    expect((await tick(2, o)).sonne).toBe(null);
+    expect((await calls())[0].status).toBe("clos");
   });
   it("pas de relance si la réponse est partie entre-temps", async () => {
     await message("Un", 0);

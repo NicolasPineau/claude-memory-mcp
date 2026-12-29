@@ -67,7 +67,7 @@ export const CALLS_TOOLS = {
     inputSchema: { type: "object", properties: { limite: int("Nombre d'appels (défaut 10, max 50)") } },
     async run(db, a, { acl }) {
       const rows = await listCalls(db, VISIBLE(acl), Math.min(50, Math.max(1, a.limite || 10)));
-      return rows.length ? rows.map((c) => `#${c.id} ${when(c.rang_at || c.created_at)} · ${STATUS_LABEL[c.status]}${c.rang_at && !c.delivered ? " (non transmis au téléphone)" : ""}${c.closed_reason ? ` : ${c.closed_reason}` : ""} · « ${c.reason} » · ${c.rule_name}`).join("\n") : "Aucun appel.";
+      return rows.length ? rows.map((c) => `#${c.id} ${when(c.rang_at || c.created_at)} · ${STATUS_LABEL[c.status]}${c.rang_at && !c.delivered ? " (non transmis au téléphone)" : ""}${c.lost ? ` (téléphone injoignable : ${c.lost} essai(s) perdu(s))` : ""}${c.closed_reason ? ` : ${c.closed_reason}` : ""} · « ${c.reason} » · ${c.rule_name}`).join("\n") : "Aucun appel.";
     },
   },
 

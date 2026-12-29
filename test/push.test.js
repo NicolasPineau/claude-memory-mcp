@@ -108,6 +108,7 @@ describe("appels dans Coach", () => {
     await runCalls(env.DB, env, { deliver: async (_, c) => { rung.push(c.id); return true; } });
     expect(rung).toEqual([id]);
     expect((await app(k, "GET", `appel/${id}`)).sonne).toBe(true);
+    expect((await env.DB.prepare("SELECT delivered FROM calls WHERE id = ?").bind(id).first()).delivered).toBe(2); // reçu
     await setCallState(env.DB, id, "refuse");
     expect((await app(k, "GET", `appel/${id}`)).sonne).toBe(false);
     expect((await app(k, "GET", "appel/999")).status).toBe(404);

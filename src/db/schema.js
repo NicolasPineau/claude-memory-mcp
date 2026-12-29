@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -91,7 +91,7 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS call_rules (id INTEGER PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('alerte', 'sans_reponse', 'message', 'tache_retard')), target TEXT NOT NULL DEFAULT '', words TEXT NOT NULL DEFAULT '', level_id INTEGER REFERENCES task_levels(id) ON DELETE SET NULL, delay_min INTEGER NOT NULL DEFAULT 0, override INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, since TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS call_quiet (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('horaire', 'agenda')), days TEXT NOT NULL DEFAULT '1234567', from_time TEXT NOT NULL DEFAULT '', to_time TEXT NOT NULL DEFAULT '', words TEXT NOT NULL DEFAULT '', duration_min INTEGER NOT NULL DEFAULT 120, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   // ref_key : un sujet (message, alerte, échéance d'une tâche) ne donne qu'un appel. closed_at NULL : appel encore vivant.
-  `CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, rule_id INTEGER REFERENCES call_rules(id) ON DELETE SET NULL, rule_name TEXT NOT NULL DEFAULT '', rule_type TEXT NOT NULL DEFAULT '', ref_kind TEXT NOT NULL, ref_id INTEGER, ref_key TEXT NOT NULL UNIQUE, group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL, reason TEXT NOT NULL DEFAULT '', override INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL CHECK (status IN ('attente', 'differe', 'sonne', 'decroche', 'manque', 'refuse', 'clos')), attempts INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0, next_at TEXT, rang_at TEXT, answered_at TEXT, closed_at TEXT, closed_reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, rule_id INTEGER REFERENCES call_rules(id) ON DELETE SET NULL, rule_name TEXT NOT NULL DEFAULT '', rule_type TEXT NOT NULL DEFAULT '', ref_kind TEXT NOT NULL, ref_id INTEGER, ref_key TEXT NOT NULL UNIQUE, group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL, reason TEXT NOT NULL DEFAULT '', override INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL CHECK (status IN ('attente', 'differe', 'sonne', 'decroche', 'manque', 'refuse', 'clos')), attempts INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0, lost INTEGER NOT NULL DEFAULT 0, next_at TEXT, rang_at TEXT, answered_at TEXT, closed_at TEXT, closed_reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS calls_live ON calls(closed_at)`,
   // Lus chaque minute par le Cron des appels : sans index, chaque passage lirait toute la table des messages.
   `CREATE INDEX IF NOT EXISTS comm_messages_reply ON comm_messages(sent_at) WHERE needs_reply = 1`,
@@ -313,6 +313,9 @@ async function migrate(db) {
 
   // v25 : jeton Firebase de chaque téléphone.
   if (version < 25) await addColumn(db, "comm_devices", "push_token", "TEXT");
+
+  // v26 : sonneries que le téléphone n'a jamais reçues (hors réseau, en veille).
+  if (version < 26) await addColumn(db, "calls", "lost", "INTEGER NOT NULL DEFAULT 0");
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

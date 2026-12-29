@@ -8,7 +8,7 @@ import { deviceOf, json, refusal } from "../comm/ingest.js";
 import { CHANNEL_LABEL, handleAlerts } from "../comm/notify.js";
 import { DRAFT_MS } from "../comm/send.js";
 import { now } from "../util.js";
-import { runCalls, testCall, waitingCalls } from "../calls/engine.js";
+import { markReceived, runCalls, testCall, waitingCalls } from "../calls/engine.js";
 import { firebaseClient, ring } from "./push.js";
 import { MAX_NOTE, saveNote } from "./note.js";
 
@@ -21,7 +21,7 @@ import { MAX_NOTE, saveNote } from "./note.js";
 // POST /app/note { cle, texte }                          note dictée ; `cle` : la même note envoyée deux fois n'est créée qu'une fois
 // GET  /app/notes ; DELETE /app/note/<id>                dernières notes ; annuler retire ce que la note a créé
 // GET  /app/push ; POST /app/jeton { jeton }             réglages Firebase de l'appli, puis jeton du téléphone
-// GET  /app/appel/<id>                                  motif d'un appel qui sonne (jamais transmis par Google)
+// GET  /app/appel/<id>                                  motif d'un appel qui sonne (jamais transmis par Google) ; preuve qu'il est reçu
 // GET  /app/message/<id> ; POST /app/message/<id>/recu   notification à afficher, puis preuve qu'elle l'a été
 // POST /app/essai                                       appel d'essai, 15 s plus tard
 const err = (status, erreur) => json(status, { ok: false, erreur });
@@ -128,6 +128,7 @@ export async function handleApp(request, env, url, parts, { at = new Date(), fet
   }
   if (m === "GET" && res === "appel" && Number.isInteger(id)) {
     const c = await db.prepare("SELECT id, reason, status FROM calls WHERE id = ?").bind(id).first();
+    if (c?.status === "sonne") await markReceived(db, id);
     return c ? json(200, { ok: true, motif: c.reason, sonne: c.status === "sonne", autres: (await waitingCalls(db, id)).length }) : err(404, "Appel inconnu.");
   }
   if (res === "message" && Number.isInteger(id)) {

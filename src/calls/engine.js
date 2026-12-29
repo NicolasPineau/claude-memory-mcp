@@ -9,10 +9,14 @@ import { matches, quietNow } from "./store.js";
 // ------------------------------------------------------------------ appels « Claude » : moteur (Cron chaque minute)
 // Un appel naît d'une règle (call_rules) et suit : attente → (differe) → sonne → decroche | manque | refuse → clos.
 // Un seul appel à la fois. Appel manqué ou refusé : une seule relance, 30 min plus tard, si le sujet est toujours ouvert.
+// Le téléphone n'a pas reçu l'ordre de sonner (hors réseau, en veille) : ce n'est pas un appel manqué, on recommence chaque
+// minute, LOST_MAX fois au plus, avant de compter la tentative. `delivered` : 0 rien n'est parti, 1 remis à Google, 2 le
+// téléphone est venu lire l'appel (markReceived).
 // Sujet réglé entre-temps (alerte traitée, réponse envoyée, tâche faite, vue ou repoussée) : l'appel est clos sans sonner.
 export const CALLS_CRON = "* * * * *";
 export const RELANCE_MIN = 30;
 export const MAX_ATTEMPTS = 2;
+export const LOST_MAX = 15;
 const RING_S = 55; // sans réponse au passage suivant : manqué
 export const SPACING_MIN = 30; // deux sujets ordinaires : au moins 30 min entre deux sonneries (les autres sont dits pendant l'appel)
 const TALK_MIN = 10; // pas d'autre appel pendant la conversation
@@ -82,6 +86,13 @@ const miss = (db, c, status, at) =>
   db.prepare("UPDATE calls SET status = ?, next_at = ?, closed_at = ? WHERE id = ? AND status = 'sonne'")
     .bind(status, c.attempts < MAX_ATTEMPTS ? iso(at.getTime() + RELANCE_MIN * 60_000) : null, c.attempts < MAX_ATTEMPTS ? null : iso(at), c.id).run();
 
+// Le téléphone vient de lire l'appel qui sonne : l'ordre de sonner est bien arrivé.
+export const markReceived = (db, id) => db.prepare("UPDATE calls SET delivered = 2 WHERE id = ? AND status = 'sonne'").bind(id).run();
+
+// Sonnerie jamais reçue : retour en attente, sans compter la tentative ni bloquer les autres appels (rang_at vidé).
+const requeue = (db, c, at) =>
+  db.prepare("UPDATE calls SET status = 'attente', attempts = attempts - 1, lost = lost + 1, rang_at = NULL, next_at = ? WHERE id = ? AND status = 'sonne' AND delivered < 2").bind(iso(at), c.id).run();
+
 // Passage du Cron. `deliver(env, appel)` fait sonner le téléphone et renvoie true si le signal est parti ; sans lui (appli pas
 // encore reliée), l'appel est seulement inscrit au journal (delivered = 0).
 export async function runCalls(db, env, { at = new Date(), deliver = null } = {}) {
@@ -90,7 +101,11 @@ export async function runCalls(db, env, { at = new Date(), deliver = null } = {}
 
   for (const c of (await db.prepare("SELECT * FROM calls WHERE closed_at IS NULL").all()).results) {
     if (!(await stillOpen(db, c, at))) { await close(db, c.id, at, "réglé entre-temps"); out.clos++; }
-    else if (c.status === "sonne" && c.rang_at <= iso(at.getTime() - RING_S * 1000)) await miss(db, c, "manque", at);
+    else if (c.status === "sonne" && c.rang_at <= iso(at.getTime() - RING_S * 1000)) {
+      // Lu par le téléphone juste à cet instant : requeue ne change rien, le passage suivant le comptera comme manqué.
+      if (deliver && c.delivered < 2 && c.lost < LOST_MAX * c.attempts) await requeue(db, c, at);
+      else await miss(db, c, "manque", at);
+    }
     else if (c.status === "decroche" && c.answered_at <= ago(at, ANSWERED_MIN)) await close(db, c.id, at, "conversation terminée");
   }
 
@@ -123,7 +138,7 @@ export async function runCalls(db, env, { at = new Date(), deliver = null } = {}
       out.sonne = c.id;
       let sent = false;
       if (deliver) try { sent = !!(await deliver(env, { ...c, attempts: c.attempts + 1 })); } catch (e) { console.log(`appels : #${c.id} non envoyé : ${e.message}`); }
-      if (sent) await db.prepare("UPDATE calls SET delivered = 1 WHERE id = ?").bind(c.id).run();
+      if (sent) await db.prepare("UPDATE calls SET delivered = MAX(delivered, 1) WHERE id = ?").bind(c.id).run();
     }
   }
   if (at.getUTCHours() === 3 && at.getUTCMinutes() === 0) await db.prepare("DELETE FROM calls WHERE closed_at < ?").bind(ago(at, KEEP_DAYS * 1440)).run();
@@ -178,7 +193,7 @@ export const endCall = (db, c, at = new Date()) => close(db, c.id, at, "conversa
 
 // « Rappelle-moi dans une heure » : demande explicite, donc à l'heure dite même pendant une plage silencieuse.
 export const snoozeCall = (db, c, min, at = new Date()) =>
-  db.prepare("UPDATE calls SET status = 'attente', attempts = 0, override = 1, next_at = ?, answered_at = NULL, closed_at = NULL, closed_reason = '' WHERE id = ?").bind(iso(at.getTime() + min * 60_000), c.id).run();
+  db.prepare("UPDATE calls SET status = 'attente', attempts = 0, lost = 0, override = 1, next_at = ?, answered_at = NULL, closed_at = NULL, closed_reason = '' WHERE id = ?").bind(iso(at.getTime() + min * 60_000), c.id).run();
 
 // Un nouvel essai remplace les précédents, sonnés, décrochés ou encore en attente.
 export async function testCall(db, at = new Date(), delayS = 0) {
