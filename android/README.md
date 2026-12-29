@@ -11,6 +11,7 @@ Connexions › Appareils, case « Coach ». Sans lui, le serveur refuse toute le
 | `Push.kt` | Firebase, réglé par le serveur (aucun `google-services.json` dans le dépôt) : arrivée d'un appel ou d'un message, sonnerie (d'abord dans les écouteurs s'il y en a, puis aussi sur le téléphone au bout de 15 s) |
 | `CallActivity.kt` | Écran d'appel : décrocher (empreinte ou code, option dans Réglages), puis Claude en vocal ; Coach ne dit rien |
 | `VoiceService.kt` | Accessibilité, limitée à l'appli Claude : appuie sur « Mode vocal » dans les 20 s après un décroché |
+| `VoiceRight.kt` | Notification quand Android coupe l'autorisation du mode vocal, avec un bouton pour la remettre |
 
 Google ne transporte qu'un type et un numéro ; le contenu est lu ensuite sur le serveur. Si Coach n'affiche pas une
 notification en 3 minutes, le serveur l'envoie par ntfy.

@@ -57,6 +57,10 @@ object Prefs {
     fun voiceResult(c: Context): String = sp(c).getString("voice_result", "") ?: ""
     fun setVoiceResult(c: Context, v: String) { if (v != voiceResult(c)) sp(c).edit().putString("voice_result", v).apply() }
 
+    // Dernier avertissement « mode vocal coupé » (VoiceRight) ; 0 : l'autorisation est là.
+    fun voiceWarnedAt(c: Context) = sp(c).getLong("voice_warned_at", 0L)
+    fun setVoiceWarnedAt(c: Context, ms: Long) = sp(c).edit().putLong("voice_warned_at", ms).apply()
+
     // Titres des notifications WhatsApp à signaler au serveur (20 au plus).
     @Synchronized fun signals(c: Context): Set<String> = sp(c).getStringSet("signals", emptySet())!!.toSet()
     @Synchronized fun addSignal(c: Context, title: String) { sp(c).edit().putStringSet("signals", (signals(c) + title).toList().takeLast(20).toSet()).commit() }

@@ -17,8 +17,14 @@ import android.widget.Toast
 class VoiceService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
 
-    override fun onServiceConnected() { current = this }
-    override fun onUnbind(intent: Intent?): Boolean { current = null; handler.removeCallbacksAndMessages(null); return super.onUnbind(intent) }
+    override fun onServiceConnected() { current = this; VoiceRight.check(applicationContext) }
+    override fun onUnbind(intent: Intent?): Boolean {
+        current = null
+        handler.removeCallbacksAndMessages(null)
+        val c = applicationContext
+        handler.postDelayed({ VoiceRight.check(c) }, 3000) // le temps qu'Android enregistre la coupure
+        return super.onUnbind(intent)
+    }
     override fun onInterrupt() = Unit
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = attempt()
 

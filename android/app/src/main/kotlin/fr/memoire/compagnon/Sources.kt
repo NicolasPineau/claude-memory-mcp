@@ -90,6 +90,7 @@ fun sentSms(c: Context): List<Message> {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) SyncWorker.schedule(context)
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) { SyncWorker.schedule(context); VoiceRight.check(context.applicationContext) }
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) VoiceRight.check(context.applicationContext, "La mise à jour de Coach a coupé l'autorisation.")
     }
 }

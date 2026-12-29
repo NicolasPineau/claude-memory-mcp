@@ -119,7 +119,7 @@ class CoachActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); tick++; if (screen == Screen.NOW) load() }
+    override fun onResume() { super.onResume(); tick++; VoiceRight.check(applicationContext); if (screen == Screen.NOW) load() }
     override fun onStop() { super.onStop(); if (screen == Screen.VOICE && voice == Voice.LISTENING) go(Screen.NOW) }
     override fun onDestroy() { stopVoice(); super.onDestroy() }
 
