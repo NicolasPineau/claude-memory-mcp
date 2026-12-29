@@ -99,7 +99,7 @@ export default {
     // Appli Coach : /app/* (clé d'appareil avec le droit Coach, quota vérifié).
     if (parts[0] === "app" && parts.length >= 2 && parts.length <= 4) {
       await ensureSchema(db);
-      return handleApp(request, env, url, parts);
+      return handleApp(request, env, url, parts, { ctx });
     }
 
     // Appels « Claude » : POST /appel/etat, le téléphone dit si l'appel est décroché, refusé ou manqué (clé d'appareil, quota vérifié).

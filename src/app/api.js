@@ -8,8 +8,8 @@ import { deviceOf, json, refusal } from "../comm/ingest.js";
 import { CHANNEL_LABEL, handleAlerts } from "../comm/notify.js";
 import { DRAFT_MS } from "../comm/send.js";
 import { now } from "../util.js";
-import { testCall, waitingCalls } from "../calls/engine.js";
-import { firebaseClient } from "./push.js";
+import { runCalls, testCall, waitingCalls } from "../calls/engine.js";
+import { firebaseClient, ring } from "./push.js";
 import { MAX_NOTE, saveNote } from "./note.js";
 
 // ------------------------------------------------------------------ appli Coach : /app/* (clé d'appareil dans Authorization)
@@ -23,7 +23,7 @@ import { MAX_NOTE, saveNote } from "./note.js";
 // GET  /app/push ; POST /app/jeton { jeton }             réglages Firebase de l'appli, puis jeton du téléphone
 // GET  /app/appel/<id>                                  motif d'un appel qui sonne (jamais transmis par Google)
 // GET  /app/message/<id> ; POST /app/message/<id>/recu   notification à afficher, puis preuve qu'elle l'a été
-// POST /app/essai                                       appel d'essai, dans la minute
+// POST /app/essai                                       appel d'essai, 15 s plus tard
 const err = (status, erreur) => json(status, { ok: false, erreur });
 
 const asUtc = (date, time) => Date.parse(`${date}T${time || "23:59"}:00Z`);
@@ -88,7 +88,14 @@ async function taskAction(db, id, action, body, at) {
   return r.error ? err(400, r.error.replace(/^Erreur : /, "")) : json(200, { ok: true, message: action === "repousser" ? `Repoussée : ${shortDate(a.echeance.slice(0, 10), parisNow(at).date)}${a.echeance.length > 10 ? " " + shortTime(a.echeance.slice(11)) : ""}` : "" });
 }
 
-export async function handleApp(request, env, url, parts, { at = new Date(), fetchFn = fetch } = {}) {
+// Appel d'essai : 15 s, le temps de verrouiller le téléphone. Si l'attente est coupée, le Cron de la minute suivante le fait sonner.
+export const TRIAL_S = 15;
+export async function trialCall(env, { wait = (ms) => new Promise((r) => setTimeout(r, ms)), deliver = ring } = {}) {
+  await wait((TRIAL_S + 1) * 1000);
+  return runCalls(env.DB, env, { deliver });
+}
+
+export async function handleApp(request, env, url, parts, { at = new Date(), fetchFn = fetch, ctx = null } = {}) {
   const db = env.DB, m = request.method, device = await deviceOf(request, db), no = await refusal(request, env, device, ["GET", "POST", "DELETE"]);
   if (no) return no;
   if (!device.coach) return err(403, "Cet appareil n'a pas le droit Coach : /admin › Canaux › Connexions › Appareils.");
@@ -132,6 +139,11 @@ export async function handleApp(request, env, url, parts, { at = new Date(), fet
     }
     if (action === "recu") { await db.prepare("UPDATE app_messages SET shown_at = COALESCE(shown_at, ?) WHERE id = ?").bind(now(), id).run(); return json(200, { ok: true }); }
   }
-  if (m === "POST" && res === "essai") return device.push_token ? json(200, { ok: true, id: await testCall(db, at) }) : err(409, "Ce téléphone n'est pas encore relié à Firebase.");
+  if (m === "POST" && res === "essai") {
+    if (!device.push_token) return err(409, "Ce téléphone n'est pas encore relié à Firebase.");
+    const essai = await testCall(db, at, TRIAL_S);
+    ctx?.waitUntil(trialCall(env).catch((e) => console.log(`appel d'essai : ${e.message}`)));
+    return json(200, { ok: true, id: essai });
+  }
   return err(404, "Adresse inconnue.");
 }

@@ -1,4 +1,5 @@
 import { SELF } from "cloudflare:test";
+import { handleApp, trialCall } from "../src/app/api.js";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MASTER, admin, call, env, schema } from "./helpers.js";
 import { sendNtfy } from "../src/alerts/ntfy.js";
@@ -8,6 +9,7 @@ import { runCalls, setCallState, testCall } from "../src/calls/engine.js";
 
 const q = (sql, ...p) => env.DB.prepare(sql).bind(...p).all().then((r) => r.results);
 const app = async (key, method, path, body) => { const r = await SELF.fetch("https://memory.test/app/" + path, { method, headers: { Authorization: `Bearer ${key}` }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: r.status, ...(await r.json()) }; };
+const essai = async (k) => { const r = await handleApp(new Request("https://memory.test/app/essai", { method: "POST", headers: { Authorization: `Bearer ${k}` } }), env, new URL("https://memory.test/app/essai"), ["app", "essai"]); const { id } = await r.json(); await env.DB.prepare("UPDATE calls SET next_at = created_at WHERE id = ?").bind(id).run(); return { id }; };
 const TOKEN = "jeton-du-telephone:0123456789";
 let pem, pair;
 beforeAll(async () => {
@@ -100,7 +102,7 @@ describe("Firebase", () => {
 describe("appels dans Coach", () => {
   it("essai : motif lu par l'appli, jamais après la sonnerie", async () => {
     const k = await phone();
-    const { id } = await app(k, "POST", "essai");
+    const { id } = await essai(k);
     expect(await app(k, "GET", `appel/${id}`)).toMatchObject({ motif: "Appel de test", sonne: false });
     const rung = [];
     await runCalls(env.DB, env, { deliver: async (_, c) => { rung.push(c.id); return true; } });
@@ -109,6 +111,43 @@ describe("appels dans Coach", () => {
     await setCallState(env.DB, id, "refuse");
     expect((await app(k, "GET", `appel/${id}`)).sonne).toBe(false);
     expect((await app(k, "GET", "appel/999")).status).toBe(404);
+  });
+
+  it("essai : 15 secondes après, sans attendre la minute suivante", async () => {
+    const k = await phone(), rung = [], waits = [], deliver = async (_, c) => { rung.push(c.id); return true; }, jobs = [];
+    const r = await handleApp(new Request("https://memory.test/app/essai", { method: "POST", headers: { Authorization: `Bearer ${k}` } }), env, new URL("https://memory.test/app/essai"), ["app", "essai"], { ctx: { waitUntil: (p) => { jobs.push(p); } } });
+    const { id } = await r.json();
+    expect(jobs.length).toBe(1);
+    await runCalls(env.DB, env, { deliver });
+    expect(rung).toEqual([]); // trop tôt
+    await trialCall(env, { deliver, wait: async (ms) => { waits.push(ms); await env.DB.prepare("UPDATE calls SET next_at = created_at").run(); } });
+    expect(rung).toEqual([id]);
+    expect(waits).toEqual([16000]);
+    await env.DB.prepare("UPDATE calls SET status = 'clos', closed_at = 'x'").run();
+  });
+
+  it("deux essais de suite sonnent, et remplacent le précédent même décroché", async () => {
+    const k = await phone(), rung = [], deliver = async (_, c) => { rung.push(c.id); return true; };
+    const a = (await essai(k)).id;
+    await runCalls(env.DB, env, { deliver });
+    await setCallState(env.DB, a, "decroche");
+    await essai(k);
+    const c = (await essai(k)).id;
+    await runCalls(env.DB, env, { deliver });
+    expect(rung).toEqual([a, c]);
+    expect((await q("SELECT COUNT(*) n FROM calls WHERE closed_at IS NULL"))[0].n).toBe(1);
+  });
+
+  it("pendant une conversation : un sujet prioritaire sonne, un sujet ordinaire attend", async () => {
+    const at = new Date("2026-12-28T10:00:00Z"), rung = [], deliver = async (_, c) => { rung.push(c.reason); return true; };
+    await ingest(env.DB, [validateMessage({ channel: "sms", source_id: "m1", from_me: false, sent_at: "2026-12-28T09:00:00Z", text: "t", chat: { source_id: "+33600000001", name: "Paul", kind: "prive" }, author: { address: "+33600000001", name: "Paul" } }).msg], { at });
+    const add = (reason, override, status, answered = null) => env.DB.prepare("INSERT INTO calls(rule_type, ref_kind, ref_id, ref_key, reason, override, status, next_at, answered_at, created_at) VALUES ('x', 'message', (SELECT id FROM comm_messages LIMIT 1), ?, ?, ?, ?, ?, ?, '2026-12-28T09:00:00Z')").bind("k:" + reason, reason, override, status, answered ? null : "2026-12-28T10:00:00Z", answered).run();
+    await add("en cours", 0, "decroche", "2026-12-28T09:58:00Z"); await add("ordinaire", 0, "attente");
+    await runCalls(env.DB, env, { at, deliver });
+    expect(rung).toEqual([]);
+    await add("prioritaire", 1, "attente");
+    await runCalls(env.DB, env, { at, deliver });
+    expect(rung).toEqual(["prioritaire"]);
   });
 
   it("deux sujets ordinaires ne sonnent pas coup sur coup ; un sujet prioritaire, si ; Claude dit les autres", async () => {

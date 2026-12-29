@@ -388,6 +388,8 @@ class CoachActivity : ComponentActivity() {
             val overlay = android.provider.Settings.canDrawOverlays(applicationContext); val voiceOn = VoiceService.enabled(applicationContext)
             val battery = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
             T((if (overlay) "✓" else "○") + " Écran d'appel par-dessus les autres applis\n" + (if (voiceOn) "✓" else "○") + " Ouvrir Claude en vocal au décroché\n" + (if (battery) "✓" else "○") + " Coach reste éveillé (batterie)", 16.sp, p.muted)
+            val last = remember(tick) { Prefs.voiceResult(applicationContext) }
+            if (last.isNotEmpty()) T("Dernier décroché : $last", 14.sp, p.muted)
             if (!overlay) Btn("Autoriser l'écran d'appel", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
             if (!voiceOn) Btn("Autoriser l'ouverture en vocal", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             if (!battery) Btn("Garder Coach éveillé", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
@@ -403,7 +405,7 @@ class CoachActivity : ComponentActivity() {
             if (trial.isNotEmpty()) T(trial, 16.sp, p.ink)
             Btn("Essayer un appel", p.main, p.onMain, Modifier.fillMaxWidth()) {
                 trial = "Demande envoyée…"
-                thread { val r = try { Push.connect(applicationContext); Coach.call(applicationContext, "POST", "essai"); "Ça va sonner dans la minute. Verrouille le téléphone pour un vrai essai." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { trial = r } }
+                thread { val r = try { Push.connect(applicationContext); Coach.call(applicationContext, "POST", "essai"); "Ça va sonner dans 15 secondes environ. Verrouille le téléphone pour un vrai essai." } catch (e: Exception) { e.message ?: "Échec" }; runOnUiThread { trial = r } }
             }
         }
         Panel(p) {
