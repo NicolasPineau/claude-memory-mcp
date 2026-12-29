@@ -7,8 +7,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -45,11 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
 import kotlin.concurrent.thread
 
 // Écran d'appel, d'après la maquette validée le 28/12/2026. Téléphone verrouillé : « Décrocher » demande d'abord l'empreinte
-// (ou le code) ; l'appel n'est décroché qu'une fois le téléphone déverrouillé. Ensuite : motif lu à voix haute, puis Claude en vocal. Claude trouve le motif dans Memory (« APPEL EN COURS » en tête de list_projects).
+// (ou le code) ; l'appel n'est décroché qu'une fois le téléphone déverrouillé. Ensuite, Claude en vocal, sans aucune voix avant : Nicolas dit « Allô », puis Claude donne le motif. Claude trouve le motif dans Memory (« APPEL EN COURS » en tête de list_projects).
 class CallActivity : ComponentActivity() {
     private var id by mutableStateOf(0L)
     private var reason by mutableStateOf("")
@@ -58,8 +55,6 @@ class CallActivity : ComponentActivity() {
     private var unlocking by mutableStateOf(false)
     private var ended = false
     private val handler = Handler(Looper.getMainLooper())
-    private var tts: TextToSpeech? = null
-    private var spoken = false
     private var answeredAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,12 +71,12 @@ class CallActivity : ComponentActivity() {
 
     private fun read(i: Intent) {
         val n = i.getLongExtra("id", 0L)
-        if (n != id) { id = n; answered = false; unlocking = false; ended = false; spoken = false; handler.removeCallbacksAndMessages(null); handler.postDelayed({ if (!answered) finish() }, Ring.RING_MS + 2000) }
+        if (n != id) { id = n; answered = false; unlocking = false; ended = false; handler.removeCallbacksAndMessages(null); handler.postDelayed({ if (!answered) finish() }, Ring.RING_MS + 2000) }
         reason = i.getStringExtra("reason").orEmpty(); others = i.getIntExtra("others", 0)
         if (i.getBooleanExtra("answer", false)) answer()
     }
 
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); tts?.shutdown(); if (current === this) current = null; super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacksAndMessages(null); if (current === this) current = null; super.onDestroy() }
 
     private fun refuse() { Ring.stop(this); val n = id; val c = applicationContext; thread { Ring.tell(c, n, "refuse") }; finish() }
 
@@ -114,27 +109,16 @@ class CallActivity : ComponentActivity() {
         Ring.stop(this)
         val n = id; val c = applicationContext
         thread { Ring.tell(c, n, "decroche") }
-        tts = TextToSpeech(this) { status ->
-            val t = tts
-            if (status != TextToSpeech.SUCCESS || t == null) { spoken = true; return@TextToSpeech }
-            t.language = Locale.FRANCE
-            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(u: String?) = Unit
-                override fun onDone(u: String?) { spoken = true }
-                @Deprecated("Android") override fun onError(u: String?) { spoken = true }
-            })
-            if (t.speak("C'est Claude. $reason. Dis allô quand je suis là.", TextToSpeech.QUEUE_FLUSH, null, "motif") != TextToSpeech.SUCCESS) spoken = true
-        }
         val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
         openWhenReady(km)
     }
 
-    // Claude s'ouvre une fois le motif lu (8 s au plus) et le téléphone déverrouillé (une minute au plus).
+    // Claude s'ouvre dès que le téléphone est déverrouillé (une minute au plus).
     private fun openWhenReady(km: KeyguardManager) {
         val ms = SystemClock.elapsedRealtime() - answeredAt
         if (ms > 60_000) { finish(); return }
-        if (!km.isKeyguardLocked && (spoken || ms > 8000)) { if (!ended) { ended = true; VoiceService.openClaude(this); finish() }; return }
+        if (!km.isKeyguardLocked) { if (!ended) { ended = true; VoiceService.openClaude(this); finish() }; return }
         handler.postDelayed({ openWhenReady(km) }, 250)
     }
 
