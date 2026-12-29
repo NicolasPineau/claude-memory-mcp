@@ -2,7 +2,7 @@ import { escHtml } from "../admin/page.js";
 import { sendNtfy, signLink, verifyLink } from "../alerts/ntfy.js";
 import { listPasskeys, newChallenge, verifyPasskey } from "../auth/passkeys.js";
 import { readableAddress } from "./identity.js";
-import { DRAFT_MS, getDraft, sendDraft, sendingOn } from "./send.js";
+import { DRAFT_MS, cancelDraft, getDraft, sendDraft, sendingOn } from "./send.js";
 
 // ------------------------------------------------------------------ validation d'un envoi WhatsApp : /e/<jeton>[/envoyer|/annuler]
 // Avec src/app/send.js (empreinte dans Coach), seul chemin qui envoie un brouillon. Le lien (notification) montre le destinataire et le texte ; rien ne part sans une
@@ -41,8 +41,7 @@ export async function handleSendLink(request, env, parts, ctx, { relay } = {}) {
   if (request.method !== "POST") return text("Méthode non autorisée.", 405);
   if (request.headers.get("Origin") !== origin) return text("Origine refusée.", 403);
   if (action === "annuler") {
-    const r = await db.prepare("UPDATE comm_outbox SET status = 'echec', error = 'annulé par l''utilisateur' WHERE id = ? AND status = 'brouillon'").bind(d.id).run();
-    return text(r.meta.changes ? "Annulé, rien n'est parti." : STATE[d.status] || "Rien à annuler.");
+    return text((await cancelDraft(db, d.id)) ? "Annulé, rien n'est parti." : STATE[d.status] || "Rien à annuler.");
   }
   if (action !== "envoyer") return text("Action inconnue.", 404);
   if (!(await sendingOn(db))) return text("Envoi désactivé dans /admin.", 403);

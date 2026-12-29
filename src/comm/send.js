@@ -35,10 +35,18 @@ export async function sendTarget(db, ref, input = "") {
   return { ...c, address: list[0].address };
 }
 
-export async function createDraft(db, target, text) {
+// Retire un brouillon encore en attente. Renvoie false s'il est déjà parti, en cours d'envoi ou retiré.
+export const cancelDraft = async (db, id, error = "annulé par l'utilisateur") =>
+  !!(await db.prepare("UPDATE comm_outbox SET status = 'echec', error = ? WHERE id = ? AND status = 'brouillon'").bind(error, id).run()).meta.changes;
+
+// `replace` : brouillon corrigé par celui-ci. S'il n'attend plus, rien n'est créé : la correction ferait un doublon.
+export async function createDraft(db, target, text, replace = null) {
   const t = String(text ?? "").trim();
   if (!t) return { error: "texte vide" };
   if (t.length > MAX_TEXT) return { error: `texte trop long (${MAX_TEXT} caractères au plus)` };
+  if (replace && !(await cancelDraft(db, replace, "remplacé par une correction"))) return { error: `le brouillon #${replace} n'attend plus de validation (déjà parti ou retiré) : rien n'a été préparé` };
+  // Le même texte, encore en attente pour la même personne : un doublon, jamais voulu.
+  await db.prepare("UPDATE comm_outbox SET status = 'echec', error = 'doublon' WHERE status = 'brouillon' AND address = ? AND text = ?").bind(target.address, t).run();
   // Identifiant WhatsApp fixé dès le brouillon, au format de WhatsApp Web.
   const wa = "3EB0" + [...crypto.getRandomValues(new Uint8Array(9))].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
   const r = await db.prepare("INSERT INTO comm_outbox(wa_id, address, name, group_id, text, created_at) VALUES (?,?,?,?,?,?) RETURNING id")

@@ -245,6 +245,10 @@ class CoachActivity : ComponentActivity() {
                     T("WhatsApp pour ${d.name}", 15.sp, p.muted, FontWeight.SemiBold)
                     T(d.text, 18.sp, p.ink)
                     Btn("Envoyer avec mon empreinte", GREEN, Color.White, Modifier.fillMaxWidth(), 52, 16) { startActivity(if (SendActivity.supported) SendActivity.intent(this@CoachActivity, d.id) else Intent(Intent.ACTION_VIEW, Uri.parse(d.link))) }
+                    Btn("Ne pas envoyer", p.soft, p.ink, Modifier.fillMaxWidth(), enabled = !busy) {
+                        busy = true
+                        background { val m = Coach.dropDraft(applicationContext, d.id); val fresh = Coach.now(applicationContext); { now = fresh; error = ""; info = m to null } }
+                    }
                 }
             }
             n.urgent.forEach { CardPanel(it, n.reports, p) }
