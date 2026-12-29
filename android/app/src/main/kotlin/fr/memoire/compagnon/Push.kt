@@ -8,7 +8,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.google.android.gms.tasks.Tasks
@@ -86,32 +92,90 @@ object Ring {
 
     private fun manager(c: Context) = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+    // Écouteurs, casque ou enceinte connectés : la sonnerie y passe d'abord, le téléphone vibre seulement. Sans réponse au
+    // bout de PHONE_AFTER_MS, il sonne aussi : des écouteurs oubliés dans une poche ne doivent pas faire rater un appel.
+    private const val SILENT = "appels_ecouteurs"
+    private const val PHONE_AFTER_MS = 15_000L
+    private val handler = Handler(Looper.getMainLooper())
+    private var player: MediaPlayer? = null
+    private var focus: AudioFocusRequest? = null
+
+    private fun headset(c: Context): AudioDeviceInfo? {
+        val types = listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+        return (c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type in types }
+    }
+
+    @Synchronized private fun playIn(c: Context, device: AudioDeviceInfo): Boolean {
+        silence(c)
+        val uri = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_RINGTONE) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return false
+        val p = MediaPlayer()
+        return try {
+            // Usage « média » : c'est lui qui va dans les écouteurs ; une sonnerie sortirait toujours aussi du téléphone.
+            val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+            p.setAudioAttributes(attributes)
+            p.setDataSource(c, uri)
+            p.isLooping = true
+            p.prepare()
+            p.preferredDevice = device
+            val f = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attributes).build() // met la musique en pause
+            (c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).requestAudioFocus(f)
+            focus = f
+            p.start()
+            player = p
+            true
+        } catch (e: Exception) { p.release(); false }
+    }
+
+    @Synchronized private fun silence(c: Context) {
+        handler.removeCallbacksAndMessages(null)
+        player?.let { try { it.stop() } catch (e: IllegalStateException) { /* déjà arrêté */ }; it.release() }
+        player = null
+        focus?.let { (c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(it) }
+        focus = null
+    }
+
     fun start(c: Context, id: Long, reason: String, others: Int) {
+        // Il faut l'écran d'appel au premier plan pour qu'Android laisse jouer le son jusqu'au bout.
+        val device = if (Settings.canDrawOverlays(c)) headset(c) else null
+        val inEars = device != null && playIn(c, device)
+        show(c, id, reason, others, if (inEars) SILENT else CHANNEL, RING_MS)
+        if (inEars) handler.postDelayed({ silence(c); show(c, id, reason, others, CHANNEL, RING_MS - PHONE_AFTER_MS) }, PHONE_AFTER_MS)
+        // Avec l'autorisation « par-dessus les autres applis », l'écran d'appel s'ouvre aussi quand le téléphone est utilisé.
+        if (Settings.canDrawOverlays(c)) try { c.startActivity(screen(c, id, reason, others)) } catch (e: Exception) { return }
+    }
+
+    private fun screen(c: Context, id: Long, reason: String, others: Int) =
+        Intent(c, CallActivity::class.java).putExtra("id", id).putExtra("reason", reason).putExtra("others", others).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    private fun show(c: Context, id: Long, reason: String, others: Int, channel: String, ms: Long) {
         val nm = manager(c)
+        nm.createNotificationChannel(NotificationChannel(SILENT, "Appels de Claude dans les écouteurs", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null)
+            enableVibration(true); vibrationPattern = longArrayOf(0, 900, 700, 900, 700)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        })
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Appels de Claude", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             enableVibration(true); vibrationPattern = longArrayOf(0, 900, 700, 900, 700)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         })
-        val screen = Intent(c, CallActivity::class.java).putExtra("id", id).putExtra("reason", reason).putExtra("others", others).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val screen = screen(c, id, reason, others)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val open = PendingIntent.getActivity(c, 1, screen, flags)
-        val n = NotificationCompat.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_carte).setContentTitle("Claude").setContentText(reason)
+        val n = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_carte).setContentTitle("Claude").setContentText(reason)
             .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true).setTimeoutAfter(RING_MS).setContentIntent(open).setFullScreenIntent(open, true).setColor(0xFF14213D.toInt())
+            .setOngoing(true).setTimeoutAfter(ms).setContentIntent(open).setFullScreenIntent(open, true).setColor(0xFF14213D.toInt())
             .setDeleteIntent(receiver(c, id, reason, "manque"))
             .addAction(0, "Refuser", receiver(c, id, reason, "refuse"))
             .addAction(0, "Décrocher", PendingIntent.getActivity(c, 2, Intent(screen).putExtra("answer", true), flags)).build()
         n.flags = n.flags or android.app.Notification.FLAG_INSISTENT
         nm.notify(TAG, 2, n)
-        // Avec l'autorisation « par-dessus les autres applis », l'écran d'appel s'ouvre aussi quand le téléphone est utilisé.
-        if (Settings.canDrawOverlays(c)) try { c.startActivity(screen) } catch (e: Exception) { return }
     }
 
     private fun receiver(c: Context, id: Long, reason: String, state: String): PendingIntent =
         PendingIntent.getBroadcast(c, state.hashCode(), Intent(c, CallReceiver::class.java).setAction(state).putExtra("id", id).putExtra("reason", reason), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    fun stop(c: Context) = manager(c).cancel(TAG, 2)
+    fun stop(c: Context) { silence(c); manager(c).cancel(TAG, 2) }
 
     fun tell(c: Context, id: Long, state: String) {
         try { Coach.call(c, "POST", "", JSONObject().put("id", id).put("etat", state), Config.callEndpoint(Prefs.url(c))) } catch (e: ApiError) { return }
