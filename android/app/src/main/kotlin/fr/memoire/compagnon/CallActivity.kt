@@ -119,7 +119,7 @@ class CallActivity : ComponentActivity() {
         val ms = SystemClock.elapsedRealtime() - answeredAt
         if (ms > 60_000) { finish(); return }
         if (!km.isKeyguardLocked) { if (!ended) { ended = true; VoiceService.openClaude(this); finish() }; return }
-        handler.postDelayed({ openWhenReady(km) }, 250)
+        handler.postDelayed({ openWhenReady(km) }, 50)
     }
 
     @Composable private fun Screen() = Column(Modifier.fillMaxSize().background(Color(0xFF14213D)).systemBarsPadding().padding(horizontal = 28.dp, vertical = 56.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
