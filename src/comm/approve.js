@@ -5,7 +5,7 @@ import { readableAddress } from "./identity.js";
 import { DRAFT_MS, getDraft, sendDraft, sendingOn } from "./send.js";
 
 // ------------------------------------------------------------------ validation d'un envoi WhatsApp : /e/<jeton>[/envoyer|/annuler]
-// Seul chemin qui envoie un brouillon. Le lien (notification) montre le destinataire et le texte ; rien ne part sans une
+// Avec src/app/send.js (empreinte dans Coach), seul chemin qui envoie un brouillon. Le lien (notification) montre le destinataire et le texte ; rien ne part sans une
 // clé d'accès enregistrée dans /admin, vérifiée ici, pour ce brouillon précis. Claude ne peut donc pas envoyer seul.
 export const SEND_PREFIX = "envoi:";
 const HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
@@ -15,14 +15,15 @@ const text = (body, status = 200) => new Response(body, { status, headers: { "Co
 export const approveUrl = async (env, origin, id) => `${String(env.PUBLIC_URL || origin).replace(/\/+$/, "")}/e/${await signLink(env, SEND_PREFIX, id)}`;
 
 // Notification sans nom ni texte : elle passe par un service extérieur (ntfy).
-export async function notifyDraft(env, url, send = sendNtfy) {
+// `envoi` : Coach ouvre alors lui-même la demande d'empreinte (src/app/send.js).
+export async function notifyDraft(env, url, id, send = sendNtfy) {
   if (!env.NTFY_TOPIC) return false;
-  try { return await send(env, { topic: env.NTFY_TOPIC, title: "Message WhatsApp à valider", message: "Touche pour le relire et l'envoyer avec ton empreinte.", priority: 4, tags: ["lock"], click: url }); }
+  try { return await send(env, { topic: env.NTFY_TOPIC, title: "Message WhatsApp à valider", message: "Touche pour le relire et l'envoyer avec ton empreinte.", priority: 4, tags: ["lock"], click: url, envoi: id }); }
   catch { return false; }
 }
 
-const OUTCOME = (r, d) => (r.status === "envoye" ? `Envoyé à ${d.name}.` : r.status === "incertain" ? "Envoi incertain : vérifie dans WhatsApp avant de recommencer." : `Pas envoyé : ${r.error}.`);
-const STATE = { envoye: "Déjà envoyé.", envoi: "Envoi en cours, ou interrompu : vérifie dans WhatsApp.", echec: "Pas envoyé. Demande un nouveau brouillon.", incertain: "Envoi incertain : vérifie dans WhatsApp." };
+export const OUTCOME = (r, d) => (r.status === "envoye" ? `Envoyé à ${d.name}.` : r.status === "incertain" ? "Envoi incertain : vérifie dans WhatsApp avant de recommencer." : `Pas envoyé : ${r.error}.`);
+export const STATE = { envoye: "Déjà envoyé.", envoi: "Envoi en cours, ou interrompu : vérifie dans WhatsApp.", echec: "Pas envoyé. Demande un nouveau brouillon.", incertain: "Envoi incertain : vérifie dans WhatsApp." };
 
 export async function handleSendLink(request, env, parts, ctx, { relay } = {}) {
   const db = env.DB, origin = new URL(request.url).origin;

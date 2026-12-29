@@ -19,6 +19,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/app/api.js` | Appli Coach, `/app/*` : écran « Maintenant » (cartes des tâches, alertes, envois à valider), actions, notes. Clé d'appareil avec le droit `coach`, donné dans /admin |
 | `src/app/note.js` | Note dictée : comprise par Claude (tâche ou souvenir), ou gardée telle quelle avec le tag « à-trier » ; ne peut que créer |
 | `src/app/push.js` | Réveil du téléphone par Firebase : fichiers déposés dans /admin (clé privée chiffrée), sonnerie des appels, notifications de Coach avec confirmation d'affichage et ntfy en secours après 3 min. Google ne reçoit qu'un type et un numéro |
+| `src/app/send.js` | Envoi WhatsApp validé dans Coach : clé de signature du téléphone (Keystore Android, débloquée par l'empreinte), proposée par l'appli, autorisée dans /admin (`comm_devices.sign_key`) ; défi à usage unique, puis `sendDraft` |
 | `src/calls/store.js` | Appels « Claude » : règles (`call_rules`), plages silencieuses (`call_quiet`), validation, comparaison de noms et de mots, plage en cours |
 | `src/calls/engine.js` | Appels « Claude » : moteur du Cron de chaque minute (sujets, report, sonnerie, relance unique, clôture), appel en cours en tête de `list_projects`, journal (`calls`), `POST /appel/etat`. Sonnerie par `ring` (`src/app/push.js`) ; 30 min au moins entre deux sujets ordinaires |
 | `src/admin/calls-api.js`, `src/admin/calls-page.js` | `/admin/api/appels*` et page « Appels » (même principe que la page « Canaux ») |
@@ -53,7 +54,7 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `src/comm/settings.js` | Réglages `comm_*` (défauts, `SETTINGS_META` : libellés détaillés, listes de choix, sections ; validation) |
 | `src/comm/money.js` | Montants en euros : taux de la BCE (une fois par jour, repli réglable), modèles d'analyse et leurs tarifs, coût du plafond de tokens |
 | `src/comm/send.js` | Envoi WhatsApp : brouillon (`comm_outbox`), confirmation, départ pendant une synchro du relais, jamais de second essai automatique, plafond par 24 h |
-| `src/comm/approve.js` | Validation d'un envoi : notification, page `/e/<jeton>` (destinataire, texte), seul chemin qui envoie, après vérification de l'empreinte |
+| `src/comm/approve.js` | Validation d'un envoi : notification, page `/e/<jeton>` (destinataire, texte), avec `src/app/send.js`, seul chemin qui envoie, après vérification de l'empreinte |
 | `src/comm/usage.js` | Compteurs du jour (`comm_usage`) |
 | `src/comm/fiche-view.js` | Fiches vues par /admin et les outils MCP : liste des plus actives (30 jours), détail (blocs de l'écran), réglages, recherche d'identités à lier |
 | `src/admin/comm-api.js`, `src/admin/comm-page.js` | `/admin/api/comm*` et page « Canaux » à onglets : Fiches, Alertes, Ménage, Réglages (tableau), Connexions (code client sérialisé dans la page ; vérifier sa syntaxe avec `node` après modification) |
