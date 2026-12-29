@@ -22,11 +22,11 @@ class VoiceService : AccessibilityService() {
     override fun onInterrupt() = Unit
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = attempt()
 
-    // L'écran peut finir de se charger sans prévenir : on regarde aussi toutes les 400 ms, jusqu'au bout des 20 s.
+    // L'écran peut finir de se charger sans prévenir : on regarde aussi toutes les 100 ms, jusqu'au bout des 20 s.
     private fun watch() {
         handler.removeCallbacksAndMessages(null)
         attempt()
-        if (Prefs.voiceUntil(this) != 0L) handler.postDelayed({ watch() }, 400)
+        if (Prefs.voiceUntil(this) != 0L) handler.postDelayed({ watch() }, 100)
     }
 
     private fun attempt() {
@@ -37,7 +37,7 @@ class VoiceService : AccessibilityService() {
         if (root.packageName?.toString() != CLAUDE) return
         val names = sortedSetOf<String>()
         val button = find(root, 0, names) ?: run { Prefs.setVoiceResult(this, "Claude ouvert, mais bouton du mode vocal pas trouvé. Boutons vus : " + names.joinToString(", ").take(600)); return }
-        if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { Prefs.setVoiceUntil(this, 0L); Prefs.setVoiceResult(this, "Mode vocal lancé.") }
+        if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { Prefs.setVoiceUntil(this, 0L); Prefs.setVoiceResult(this, String.format(java.util.Locale.FRANCE, "mode vocal lancé en %.1f s.", (System.currentTimeMillis() - until + WAIT_MS) / 1000.0)) }
         else Prefs.setVoiceResult(this, "Bouton du mode vocal trouvé, mais Android a refusé l'appui.")
     }
 
@@ -63,6 +63,7 @@ class VoiceService : AccessibilityService() {
 
     companion object {
         const val CLAUDE = "com.anthropic.claude"
+        private const val WAIT_MS = 20_000L
         private var current: VoiceService? = null
 
         // « Mode vocal », « Voice mode », « Démarrer une conversation vocale »… mais pas la dictée.
@@ -74,7 +75,7 @@ class VoiceService : AccessibilityService() {
         fun enabled(c: Context) = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(c.packageName + "/")
 
         fun openClaude(c: Context) {
-            Prefs.setVoiceUntil(c, System.currentTimeMillis() + 20_000)
+            Prefs.setVoiceUntil(c, System.currentTimeMillis() + WAIT_MS)
             Prefs.setVoiceResult(c, if (!enabled(c)) "L'autorisation « mode vocal de Claude » est coupée." else if (current == null) "Autorisation donnée, mais Android n'a pas lancé le service : coupe-la et remets-la." else "Claude demandé, pas encore affiché.")
             val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new")).setPackage(CLAUDE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try { c.startActivity(link) } catch (e: Exception) {
