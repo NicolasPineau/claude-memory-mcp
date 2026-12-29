@@ -74,7 +74,7 @@ describe("appli Coach", () => {
     await env.DB.prepare("INSERT INTO comm_outbox(wa_id, address, name, text, created_at) VALUES ('X1', '33600000001@s.whatsapp.net', 'Paul', 'Bonjour', ?)").bind(new Date().toISOString().slice(0, 19) + "Z").run();
     const [e] = (await app(k, "GET", "maintenant")).envois;
     expect(e).toMatchObject({ nom: "Paul", texte: "Bonjour", lien: expect.stringMatching(/\/e\/[\w.-]+#a$/) });
-    expect((await app(k, "POST", `envoi/${e.id}/envoyer`)).status).toBe(404);
+    expect((await app(k, "POST", `envoi/${e.id}/envoyer`, {})).status).toBe(409);
   });
 });
 

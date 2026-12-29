@@ -20,7 +20,7 @@ export async function newChallenge(db, purpose, ref = 0, at = Date.now()) {
   return challenge;
 }
 
-const takeChallenge = async (db, challenge, purpose, ref, at) =>
+export const takeChallenge = async (db, challenge, purpose, ref, at) =>
   !!(await db.prepare("DELETE FROM passkey_challenges WHERE challenge = ? AND purpose = ? AND ref = ? AND expires_at >= ? RETURNING challenge").bind(String(challenge), purpose, ref, at).first());
 
 export const listPasskeys = async (db) => (await db.prepare("SELECT id, cred_id, name, created_at, last_used_at FROM passkeys WHERE revoked_at IS NULL ORDER BY id").all()).results;
@@ -41,7 +41,7 @@ async function checkClient(db, r, { type, origin, purpose, ref, at }) {
   return { authData, clientData, count: new DataView(authData.buffer, authData.byteOffset).getUint32(33) };
 }
 
-const importKey = (alg, spki, use = ["verify"]) => crypto.subtle.importKey("spki", spki,
+export const importKey = (alg, spki, use = ["verify"]) => crypto.subtle.importKey("spki", spki,
   alg === -7 ? { name: "ECDSA", namedCurve: "P-256" } : { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, use);
 
 export async function registerPasskey(db, r, { origin, at = Date.now() }) {

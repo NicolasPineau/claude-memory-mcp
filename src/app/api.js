@@ -11,6 +11,7 @@ import { now } from "../util.js";
 import { markReceived, runCalls, testCall, waitingCalls } from "../calls/engine.js";
 import { firebaseClient, ring } from "./push.js";
 import { MAX_NOTE, saveNote } from "./note.js";
+import { handleSend, popup, proposeKey } from "./send.js";
 
 // ------------------------------------------------------------------ appli Coach : /app/* (clé d'appareil dans Authorization)
 // La clé d'un appareil ne sait qu'envoyer des messages (/comm/ingest). Lire les tâches et agir dessus demande en plus le
@@ -23,6 +24,8 @@ import { MAX_NOTE, saveNote } from "./note.js";
 // GET  /app/push ; POST /app/jeton { jeton }             réglages Firebase de l'appli, puis jeton du téléphone
 // GET  /app/appel/<id>                                  motif d'un appel qui sonne (jamais transmis par Google) ; preuve qu'il est reçu
 // GET  /app/message/<id> ; POST /app/message/<id>/recu   notification à afficher, puis preuve qu'elle l'a été
+// GET  /app/envoi/<id> ; POST /app/envoi/<id>/envoyer | annuler   message WhatsApp à valider par empreinte (send.js)
+// POST /app/cle { cle }                                 clé de signature du téléphone, à autoriser dans /admin
 // POST /app/essai                                       appel d'essai, 15 s plus tard
 const err = (status, erreur) => json(status, { ok: false, erreur });
 
@@ -101,7 +104,7 @@ export async function handleApp(request, env, url, parts, { at = new Date(), fet
   if (!device.coach) return err(403, "Cet appareil n'a pas le droit Coach : /admin › Canaux › Connexions › Appareils.");
   const [, res, rawId, action] = parts, id = Number(rawId);
   let body = null;
-  if (m === "POST" && (res === "note" || res === "jeton" || action === "repousser")) { try { body = await request.json(); } catch { return err(400, "JSON invalide."); } }
+  if (m === "POST" && (res === "note" || res === "jeton" || res === "cle" || action === "repousser" || action === "envoyer")) { try { body = await request.json(); } catch { return err(400, "JSON invalide."); } }
 
   if (m === "GET" && res === "maintenant") return json(200, { ok: true, ...(await nowScreen(db, env, url.origin, at)) });
   if (m === "POST" && res === "tache" && Number.isInteger(id)) return taskAction(db, id, action, body, at);
@@ -126,6 +129,8 @@ export async function handleApp(request, env, url, parts, { at = new Date(), fet
     await db.batch([db.prepare("UPDATE comm_devices SET push_token = NULL WHERE push_token = ? AND id <> ?").bind(t, device.id), db.prepare("UPDATE comm_devices SET push_token = ? WHERE id = ?").bind(t, device.id)]);
     return json(200, { ok: true });
   }
+  if (m === "POST" && res === "cle") { const r = await proposeKey(db, device, body?.cle); return r.error ? err(400, r.error) : json(200, { ok: true, ...r }); }
+  if (res === "envoi" && Number.isInteger(id)) return handleSend(db, env, device, m, id, action, body, { origin: url.origin, at, ctx });
   if (m === "GET" && res === "appel" && Number.isInteger(id)) {
     const c = await db.prepare("SELECT id, reason, status FROM calls WHERE id = ?").bind(id).first();
     if (c?.status === "sonne") await markReceived(db, id);
@@ -136,7 +141,7 @@ export async function handleApp(request, env, url, parts, { at = new Date(), fet
       const r = await db.prepare("SELECT payload, shown_at FROM app_messages WHERE id = ?").bind(id).first();
       if (!r) return err(404, "Message inconnu.");
       const p = JSON.parse(r.payload);
-      return json(200, { ok: true, deja: !!r.shown_at, titre: p.title || "Coach", texte: p.message || "", priorite: p.priority || 3, cle: p.cle || "", lien: p.click || "" });
+      return json(200, { ok: true, deja: !!r.shown_at, titre: p.title || "Coach", texte: p.message || "", priorite: p.priority || 3, cle: p.cle || "", lien: p.click || "", envoi: p.envoi || 0, ouvrir: await popup(db, p.envoi, at) });
     }
     if (action === "recu") { await db.prepare("UPDATE app_messages SET shown_at = COALESCE(shown_at, ?) WHERE id = ?").bind(now(), id).run(); return json(200, { ok: true }); }
   }

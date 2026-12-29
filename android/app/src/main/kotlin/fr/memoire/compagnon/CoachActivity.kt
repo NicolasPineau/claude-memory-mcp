@@ -244,7 +244,7 @@ class CoachActivity : ComponentActivity() {
                 Panel(p) {
                     T("WhatsApp pour ${d.name}", 15.sp, p.muted, FontWeight.SemiBold)
                     T(d.text, 18.sp, p.ink)
-                    Btn("Envoyer avec mon empreinte", GREEN, Color.White, Modifier.fillMaxWidth(), 52, 16) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(d.link))) }
+                    Btn("Envoyer avec mon empreinte", GREEN, Color.White, Modifier.fillMaxWidth(), 52, 16) { startActivity(if (SendActivity.supported) SendActivity.intent(this@CoachActivity, d.id) else Intent(Intent.ACTION_VIEW, Uri.parse(d.link))) }
                 }
             }
             n.urgent.forEach { CardPanel(it, n.reports, p) }

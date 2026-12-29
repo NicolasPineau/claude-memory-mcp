@@ -10,6 +10,7 @@ Connexions › Appareils, case « Coach ». Sans lui, le serveur refuse toute le
 | `Coach.kt` | Appels à `/app/*`, notes en attente de réseau, cartes de notification (une par tâche, mise à jour sur place) |
 | `Push.kt` | Firebase, réglé par le serveur (aucun `google-services.json` dans le dépôt) : arrivée d'un appel ou d'un message, sonnerie (d'abord dans les écouteurs s'il y en a, puis aussi sur le téléphone au bout de 15 s) |
 | `CallActivity.kt` | Écran d'appel : décrocher (empreinte ou code, option dans Réglages), puis Claude en vocal ; Coach ne dit rien |
+| `SendActivity.kt` | Message WhatsApp à valider : s'ouvre seul par-dessus Claude, demande l'empreinte (ou le code), se referme ; clé de signature du téléphone (`SendKey`). Android 11 ou plus, sinon la page web |
 | `VoiceService.kt` | Accessibilité, limitée à l'appli Claude : appuie sur « Mode vocal » dans les 20 s après un décroché |
 | `VoiceRight.kt` | Notification quand Android coupe l'autorisation du mode vocal, avec un bouton pour la remettre |
 
@@ -23,6 +24,13 @@ notification en 3 minutes, le serveur l'envoie par ntfy.
 3. Paramètres du projet › Comptes de service › Générer une nouvelle clé privée.
 4. /admin › Canaux › Connexions › « Sonnerie de Coach (Firebase) » : déposer les deux fichiers, puis effacer la clé privée du téléphone.
 5. Dans Coach : Réglages › Vérifier la connexion, puis Essayer un appel.
+
+### Envoyer un message avec l'empreinte, sans notification à toucher (une fois)
+
+1. Dans Coach : Réglages › Vérifier la connexion (le téléphone propose sa clé).
+2. /admin › Canaux › Connexions › Appareils : cocher « Envoi » sur ce téléphone.
+
+Tant que la case n'est pas cochée, Coach ouvre la page web de validation, comme avant.
 
 Appli Android du module Communications de Memory. Elle lit les **SMS reçus et envoyés**, les **appels manqués** et les
 **notifications** des applis (LinkedIn, Messenger, Instagram…), puis les pousse au Worker

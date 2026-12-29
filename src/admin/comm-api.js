@@ -1,3 +1,4 @@
+import { allowKey } from "../app/send.js";
 import { dropFirebase, firebaseState, saveFirebase } from "../app/push.js";
 import { readGmail, searchGmail } from "../comm/mailsearch.js";
 import { attachProbable, probableList, refuseProbable, resolveCandidate } from "../comm/probable.js";
@@ -232,7 +233,7 @@ export async function commApi(request, db, path, url, env, quota = null) {
   }
   // Appareils (appli Android) : la clé n'est affichée qu'une fois, en texte et en QR code ; seul son hash est stocké.
   if (res === "comm-appareils" && !id && m === "GET") {
-    const appareils = (await db.prepare("SELECT id, name, coach, created_at, last_seen_at, revoked_at FROM comm_devices ORDER BY revoked_at IS NOT NULL, created_at DESC").all()).results;
+    const appareils = (await db.prepare("SELECT id, name, coach, sign_key IS NOT NULL AS envoi, sign_new IS NOT NULL AND sign_new IS NOT sign_key AS envoi_attente, created_at, last_seen_at, revoked_at FROM comm_devices ORDER BY revoked_at IS NOT NULL, created_at DESC").all()).results;
     const limit = new Date(Date.now() - 86400_000).toISOString();
     for (const a of appareils) a.muet = !a.revoked_at && (!a.last_seen_at || a.last_seen_at < limit);
     return jsonOk({ appareils });
@@ -253,8 +254,14 @@ export async function commApi(request, db, path, url, env, quota = null) {
   }
   if (res === "comm-firebase" && !id && m === "DELETE") { await dropFirebase(db); return jsonOk({ ok: true }); }
   // Droit Coach : l'appareil peut lire les tâches et agir dessus (src/app/api.js).
+  // Case « Envoi » : autorise la clé de signature proposée par le téléphone (src/app/send.js).
   if (res === "comm-appareils" && id && m === "PUT") {
-    const r = await db.prepare("UPDATE comm_devices SET coach = ? WHERE id = ? AND revoked_at IS NULL").bind((await body(request)).coach ? 1 : 0, Number(id)).run();
+    const b = await body(request);
+    if (b.envoi != null) {
+      if (!(await allowKey(db, Number(id), !!b.envoi))) fail(409, "Ce téléphone n'a pas encore proposé sa clé : dans Coach, Réglages › Vérifier la connexion (droit Coach nécessaire).");
+      return jsonOk({ ok: true });
+    }
+    const r = await db.prepare("UPDATE comm_devices SET coach = ? WHERE id = ? AND revoked_at IS NULL").bind(b.coach ? 1 : 0, Number(id)).run();
     if (!r.meta.changes) fail(404, "Appareil introuvable ou révoqué.");
     return jsonOk({ ok: true });
   }

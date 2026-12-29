@@ -4,7 +4,7 @@ import { backfillKeys } from "../comm/fiches.js";
 import { refreshNames } from "../comm/identity.js";
 
 // ------------------------------------------------------------------ schéma
-export const SCHEMA_VERSION = 26;
+export const SCHEMA_VERSION = 27;
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'actif', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -316,6 +316,10 @@ async function migrate(db) {
 
   // v26 : sonneries que le téléphone n'a jamais reçues (hors réseau, en veille).
   if (version < 26) await addColumn(db, "calls", "lost", "INTEGER NOT NULL DEFAULT 0");
+
+  // v27 : clé de signature d'un téléphone (débloquée par l'empreinte), pour valider un envoi dans Coach. `sign_new` : proposée
+  // par l'appli ; `sign_key` : autorisée dans /admin, la seule qui compte.
+  if (version < 27) for (const c of ["sign_new", "sign_key"]) await addColumn(db, "comm_devices", c, "TEXT");
 
   await db.prepare("INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
 }

@@ -151,9 +151,9 @@ object Coach {
         }
     }
 
-    private fun build(c: Context, channel: String, key: String, title: String, text: String, link: String = ""): NotificationCompat.Builder {
+    private fun build(c: Context, channel: String, key: String, title: String, text: String, link: String = "", draft: Long = 0): NotificationCompat.Builder {
         // Un envoi à valider ouvre directement la demande d'empreinte.
-        val open = if (key.isEmpty() && link.startsWith("https://")) Intent(Intent.ACTION_VIEW, Uri.parse(if (link.contains("/e/") && !link.contains("#")) "$link#a" else link)) else Intent(c, CoachActivity::class.java)
+        val open = if (draft > 0 && SendActivity.supported) SendActivity.intent(c, draft) else if (key.isEmpty() && link.startsWith("https://")) Intent(Intent.ACTION_VIEW, Uri.parse(if (link.contains("/e/") && !link.contains("#")) "$link#a" else link)) else Intent(c, CoachActivity::class.java)
         val b = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_carte).setContentTitle(title).setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setColor(0xFF14213D.toInt()).setAutoCancel(key.isEmpty())
             .setContentIntent(PendingIntent.getActivity(c, (key + link).hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
@@ -164,18 +164,27 @@ object Coach {
     }
 
     // Notification poussée par le serveur. Renvoie false si Android empêche de l'afficher : le serveur passe alors par ntfy.
-    fun showMessage(c: Context, id: Long, m: JSONObject): Boolean {
+    fun showMessage(c: Context, id: Long, m: JSONObject, quiet: Boolean = false): Boolean {
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("messages", "Alertes et rappels", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel("urgent", "Urgent", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
             enableVibration(true)
         })
-        val channel = if (m.optInt("priorite") >= 5) "urgent" else "messages"
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Tâches et alertes", NotificationManager.IMPORTANCE_LOW))
+        val channel = if (quiet) CHANNEL else if (m.optInt("priorite") >= 5) "urgent" else "messages"
         if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val key = m.optString("cle")
-        nm.notify(key.ifEmpty { "message-$id" }, 1, build(c, channel, key, m.optString("titre"), m.optString("texte"), m.optString("lien")).build())
+        val draft = m.optLong("envoi")
+        nm.notify(if (draft > 0) SendActivity.tag(draft) else key.ifEmpty { "message-$id" }, 1, build(c, channel, key, m.optString("titre"), m.optString("texte"), m.optString("lien"), draft).build())
         return true
+    }
+
+    // Issue d'un envoi, quand l'écran s'est déjà refermé.
+    fun tell(c: Context, tag: String, title: String, text: String) {
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel("messages", "Alertes et rappels", NotificationManager.IMPORTANCE_HIGH))
+        nm.notify(tag, 1, build(c, "messages", "", title, text).build())
     }
 
     fun subtitle(card: Card) = listOf(card.whenText, card.next, if (card.repeats > 1) "relancée ${card.repeats} fois" else "").filter { it.isNotEmpty() }.joinToString(". ")

@@ -53,7 +53,7 @@ object Push {
         if (!init(c)) return "Réglages Firebase illisibles."
         val token = try { Tasks.await(FirebaseMessaging.getInstance().token, 30, TimeUnit.SECONDS) } catch (e: Exception) { return "Google n'a pas répondu : pas de sonnerie pour l'instant (${e.cause?.message ?: e.message})." }
         send(c, token)
-        return "La sonnerie est reliée."
+        return "La sonnerie est reliée." + SendKey.propose(c)
     }
 
     fun send(c: Context, token: String) {
@@ -78,7 +78,10 @@ class PushService : FirebaseMessagingService() {
             }
             "message" -> try {
                 val j = Coach.call(c, "GET", "message/$id")
-                if (!j.optBoolean("deja") && Coach.showMessage(c, id, j)) Coach.call(c, "POST", "message/$id/recu")
+                if (j.optBoolean("deja")) return
+                // Message WhatsApp à valider, tout juste préparé : la demande d'empreinte s'ouvre seule, la notification reste discrète.
+                val opened = j.optBoolean("ouvrir") && SendActivity.open(c, j.optLong("envoi"))
+                if (Coach.showMessage(c, id, j, quiet = opened)) Coach.call(c, "POST", "message/$id/recu")
             } catch (e: ApiError) { return }
         }
     }

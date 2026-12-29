@@ -77,7 +77,7 @@ export async function sendNtfy(env, msg) {
   return sendNtfyOnly(env, msg);
 }
 
-export async function sendNtfyOnly(env, { cle, ...msg }) {
+export async function sendNtfyOnly(env, { cle, envoi, ...msg }) {
   const headers = { "Content-Type": "application/json" };
   if (env.NTFY_TOKEN) headers.Authorization = `Bearer ${env.NTFY_TOKEN}`;
   const res = await fetch(String(env.NTFY_URL || "https://ntfy.sh").replace(/\/+$/, "") + "/", { method: "POST", headers, body: JSON.stringify(msg) });
