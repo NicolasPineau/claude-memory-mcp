@@ -1,3 +1,4 @@
+import { INSTRUCTIONS } from "../src/config.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { SELF } from "cloudflare:test";
 import { MASTER, admin, apiKey, call, env, group, groupId, schema } from "./helpers.js";
@@ -189,6 +190,12 @@ describe("déroulé d'un appel", () => {
     expect(await q("SELECT needs_reply FROM comm_messages")).toEqual([{ needs_reply: 0 }]);
     expect(await call(MASTER, "list_projects", { noms_seulement: true })).not.toContain("APPEL EN COURS");
     expect(await call(MASTER, "call_close", { action: "terminer" })).toBe("Erreur : aucun appel en cours.");
+  });
+  it("consigne « Allô » en tête : les applis coupent la fin des consignes du connecteur", () => {
+    const i = INSTRUCTIONS.indexOf("« Allô »");
+    expect(i).toBeGreaterThan(-1);
+    expect(INSTRUCTIONS.indexOf("APPEL EN COURS")).toBeLessThan(900);
+    expect(i).toBeLessThan(900);
   });
   it("« rappelle-moi dans une heure » : sonne à l'heure dite, même en silence", async () => {
     await message("Un", 0);

@@ -156,7 +156,7 @@ export async function currentCallLine(db, acl, scope) {
   if (!c) return "";
   const ref = c.ref_kind === "test" ? "" : ` (${c.ref_kind === "tache" ? "tâche" : c.ref_kind} #${c.ref_id})`;
   const others = await waitingCalls(db, c.id, acl.sqlIn("group_id", scope));
-  return `APPEL EN COURS #${c.id} : c'est toi qui appelles l'utilisateur, il vient de décrocher. Motif${ref} : « ${c.reason} ». Commence par ce motif ; ensuite call_close (regle, reporter ou terminer).${others.length ? ` Dis ensuite les autres sujets en attente : ${others.map((o) => `#${o.id} « ${o.reason} »`).join(" ; ")}.` : ""}`;
+  return `APPEL EN COURS #${c.id} : c'est toi qui appelles l'utilisateur, il vient de décrocher. Motif${ref} : « ${c.reason} ». Ta première phrase est ce motif, sans salutation ; ensuite call_close (regle, reporter ou terminer).${others.length ? ` Dis ensuite les autres sujets en attente : ${others.map((o) => `#${o.id} « ${o.reason} »`).join(" ; ")}.` : ""}`;
 }
 
 // « C'est réglé » : ferme aussi le sujet (alerte traitée, réponse plus attendue, tâche faite). Renvoie un texte d'erreur ou "".
