@@ -89,6 +89,10 @@ object Coach {
             j.optJSONArray("reports").let { a -> if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) } },
         )
         showCards(c, now)
+        // Message envoyé, retiré, corrigé ou expiré : sa notification n'a plus lieu d'être.
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val waiting = now.drafts.map { SendActivity.tag(it.id) }.toSet()
+        nm.activeNotifications.filter { it.tag?.startsWith("envoi-") == true && it.tag !in waiting }.forEach { nm.cancel(it.tag, it.id) }
         return now
     }
 
@@ -97,6 +101,8 @@ object Coach {
 
     fun act(c: Context, type: String, id: Long, action: String, choice: Int? = null): String =
         call(c, "POST", "$type/$id/$action", choice?.let { JSONObject().put("choix", it) }).optString("message")
+
+    fun dropDraft(c: Context, id: Long): String = call(c, "POST", "envoi/$id/annuler").optString("message")
 
     fun notes(c: Context): List<Note> = call(c, "GET", "notes").optJSONArray("notes").items(::note)
     fun cancel(c: Context, id: Long) { call(c, "DELETE", "note/$id") }

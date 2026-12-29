@@ -3,7 +3,7 @@ import { signLink } from "../alerts/ntfy.js";
 import { OUTCOME, SEND_PREFIX, STATE } from "../comm/approve.js";
 import { readableAddress } from "../comm/identity.js";
 import { json } from "../comm/ingest.js";
-import { DRAFT_MS, getDraft, sendDraft, sendingOn } from "../comm/send.js";
+import { DRAFT_MS, cancelDraft, getDraft, sendDraft, sendingOn } from "../comm/send.js";
 import { b64ToBytes } from "../util.js";
 
 // ------------------------------------------------------------------ envoi WhatsApp validé dans Coach, sans passer par le navigateur
@@ -51,10 +51,7 @@ export async function handleSend(db, env, device, method, id, action, body, { or
       lien: `${String(env.PUBLIC_URL || origin).replace(/\/+$/, "")}/e/${await signLink(env, SEND_PREFIX, id, at.getTime())}#a` });
   }
   if (method !== "POST") return fail(405, "Méthode non autorisée.");
-  if (action === "annuler") {
-    const r = await db.prepare("UPDATE comm_outbox SET status = 'echec', error = 'annulé par l''utilisateur' WHERE id = ? AND status = 'brouillon'").bind(id).run();
-    return json(200, { ok: true, message: r.meta.changes ? "Annulé, rien n'est parti." : STATE[d.status] || "Rien à annuler." });
-  }
+  if (action === "annuler") return json(200, { ok: true, message: (await cancelDraft(db, id)) ? "Annulé, rien n'est parti." : STATE[d.status] || "Rien à annuler." });
   if (action !== "envoyer") return fail(404, "Action inconnue.");
   if (!(await sendingOn(db))) return fail(409, "Envoi désactivé dans /admin.");
   const no = await verify(db, device, id, body, at);

@@ -81,6 +81,36 @@ describe("comm_send : brouillon", () => {
   });
 });
 
+describe("comm_send : correction et retrait", () => {
+  it("une correction remplace l'ancien ; un doublon aussi ; deux messages différents restent, signalés", async () => {
+    await setup();
+    const a = (await draft()).d;
+    const out = await call(KEY, "comm_send", { destinataire: "Léa", texte: "J'arrive à 20h", annuler: a.id });
+    expect(out).toMatch(/^Brouillon/);
+    expect(out).not.toMatch(/Attendent aussi/);
+    expect(await getDraft(env.DB, a.id)).toMatchObject({ status: "echec", error: "remplacé par une correction" });
+    const b = (await draft("Léa", "J'arrive à 20h")).d; // même texte refait
+    expect((await env.DB.prepare("SELECT id FROM comm_outbox WHERE status = 'brouillon'").all()).results).toEqual([{ id: b.id }]);
+    expect((await draft("Léa", "Prends du pain")).out).toMatch(new RegExp(`Attendent aussi .*#${b.id}`));
+    expect(await status(b.id)).toBe("brouillon");
+  });
+
+  it("retrait seul ; déjà parti : ni retiré ni corrigé ; texte vide : l'ancien reste", async () => {
+    await setup();
+    const { d } = await draft();
+    expect(await call(KEY, "comm_send", { destinataire: "Léa", texte: " ", annuler: d.id })).toMatch(/texte vide/);
+    expect(await status(d.id)).toBe("brouillon");
+    expect(await call(KEY, "comm_send", { annuler: d.id })).toMatch(/^ok/);
+    expect(await status(d.id)).toBe("echec");
+    const sent = (await draft()).d;
+    await env.DB.prepare("UPDATE comm_outbox SET status = 'envoye' WHERE id = ?").bind(sent.id).run();
+    expect(await call(KEY, "comm_send", { annuler: sent.id })).toMatch(/^Erreur/);
+    expect(await call(KEY, "comm_send", { destinataire: "Léa", texte: "Corrigé", annuler: sent.id })).toMatch(/n'attend plus/);
+    expect((await env.DB.prepare("SELECT COUNT(*) n FROM comm_outbox WHERE status = 'brouillon'").first()).n).toBe(0);
+    expect(await call(KEY, "comm_send", { annuler: 999 })).toMatch(/introuvable/);
+  });
+});
+
 describe("droit d'envoi d'une clé", () => {
   it("refusé par défaut, donné et retiré dans /admin", async () => {
     const perso = await groupId("Perso"), sees = async (k) => !/inconnu/.test(await call(k, "comm_send", {}));

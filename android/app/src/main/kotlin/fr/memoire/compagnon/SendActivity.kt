@@ -223,7 +223,7 @@ class SendActivity : ComponentActivity() {
                 val text = try {
                     val r = Coach.call(c, "POST", "envoi/$id/envoyer", body); sent = r.optBoolean("envoye"); r.optString("message")
                 } catch (e: ApiError) { if (e.offline) "Réponse perdue : vérifie dans WhatsApp avant de recommencer." else e.message.orEmpty() }
-                if (sent) Handler(Looper.getMainLooper()).post { Toast.makeText(c, text, Toast.LENGTH_LONG).show() } else Coach.tell(c, tag(id), "Message à $name", text)
+                if (sent) Handler(Looper.getMainLooper()).post { Toast.makeText(c, text, Toast.LENGTH_LONG).show() } else Coach.tell(c, "issue-$id", "Message à $name", text)
             }
         }
     }
