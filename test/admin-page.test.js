@@ -27,6 +27,25 @@ describe("page /admin", () => {
     expect(h).toContain('["comm_modele", "comm_tokens_jour"].forEach');
   });
 
+  it("trie les souvenirs d'un projet : taille, dates, titre", () => {
+    const h = adminPage("test@exemple.fr");
+    expect(h).toContain('id="ms"');
+    const src = h.slice(h.indexOf("const byTxt="), h.indexOf("const triLu="));
+    const { MTRI, memTri } = new Function(src + ";return {MTRI,memTri}")();
+    const l = [
+      { id: 1, title: "Chapitre 10", content: "abc", created_at: "2026-01-02", updated_at: "2026-03-01" },
+      { id: 2, title: "Chapitre 2", content: "abcdef", created_at: "2026-01-03", updated_at: "2026-02-01" },
+      { id: 3, title: "Élan", content: "", created_at: "2026-01-01", updated_at: "2026-04-01" },
+    ];
+    const ids = (k) => memTri(l, k).map((s) => s.id).join();
+    expect(Object.fromEntries(Object.keys(MTRI).map((k) => [k, ids(k)]))).toEqual({
+      maj: "3,1,2", "maj-asc": "2,1,3", cree: "2,1,3", "cree-asc": "3,1,2",
+      taille: "2,1,3", "taille-asc": "3,1,2", titre: "2,1,3", "titre-desc": "3,1,2",
+    });
+    expect(ids("inconnu")).toBe("3,1,2");
+    expect(l.map((s) => s.id).join()).toBe("1,2,3");
+  });
+
   it("propose la déconnexion de Cloudflare Access", () => {
     expect(adminPage("test@exemple.fr")).toContain('href="/cdn-cgi/access/logout"');
   });
