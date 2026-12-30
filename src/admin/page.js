@@ -201,6 +201,7 @@ section.card.hero{padding:0 0 24px;margin-bottom:26px;background:none;border:0;b
 section.panel{background:var(--card)}
 .tb{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}.tb h3{margin:0}
 .tb input[type=search]{width:220px;height:32px;font-size:.84rem}
+#ms{width:auto;height:32px;padding-top:0;padding-bottom:0;font-size:.84rem}
 .cnt{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--bg2);color:var(--mut);font-size:.72rem;font-weight:650;vertical-align:2px}
 .seg{display:inline-flex;padding:3px;border-radius:10px;background:var(--bg2);gap:2px;flex-wrap:wrap}
 .seg button{height:26px;padding:0 10px;font-size:.78rem;border:0;background:none;box-shadow:none;color:var(--mut);border-radius:7px}
@@ -211,6 +212,7 @@ color:hsl(var(--h) 55% 40%);background:hsl(var(--h) 70% 50% / .11)}
 .mem .mh{display:flex;align-items:center;gap:10px}.mem .mh .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .mem .ia{display:flex;gap:2px;opacity:0;transition:opacity .15s}.mem:hover .ia,.mem:focus-within .ia{opacity:1}
 @media(hover:none){.mem .ia{opacity:1}}
+@media(max-width:600px){.mem .mh{flex-wrap:wrap}.mem .mh{row-gap:4px}.mem .mh .meta{flex:1 0 60%;white-space:nowrap}.mem .mh .t{order:1;flex:1 1 140px}.mem .ia{order:2}}
 .mem .tags{margin-top:6px}
 .task{display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:.78rem;color:var(--mut);padding:4px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--bd)}
 .task.late{color:var(--ko);border-color:color-mix(in srgb,var(--ko) 30%,transparent)}
@@ -398,8 +400,14 @@ return d<60?"à l'instant":d<3600?"il y a "+Math.floor(d/60)+" min":d<86400?"il 
 const kindTag=(k)=>'<span class="kind" style="--h:'+hue(k)+'">'+esc(k)+"</span>";
 function taskPill(t){const late=t.date&&t.statut==="a_faire"&&t.date<new Date().toISOString().slice(0,10);
 return '<div class="task'+(late?" late":"")+'">⏰ '+(t.date?esc(frDate(t.date)+(t.heure?" "+t.heure:"")):"sans échéance")+" · "+esc(t.criticite)+" · "+esc(t.type)+" · "+esc(TSTAT[t.statut]||t.statut)+(t.recurrence?" · ↻ "+esc(t.recurrence):"")+(t.synchro?" · 📅 Google":"")+"</div>"}
+// Tris des souvenirs d'un projet ; le choix est retenu sur l'appareil. À égalité, l'ordre du serveur (dernière modification) reste.
+const byTxt=(k)=>(a,b)=>String(a[k]||"").localeCompare(String(b[k]||"")),byTitle=(a,b)=>String(a.title||"").localeCompare(String(b.title||""),"fr",{numeric:true}),bySize=(a,b)=>(a.content||"").length-(b.content||"").length,rev=(f)=>(a,b)=>f(b,a);
+const MTRI={maj:["Modifiés récemment",rev(byTxt("updated_at"))],"maj-asc":["Modifiés il y a longtemps",byTxt("updated_at")],cree:["Créés récemment",rev(byTxt("created_at"))],"cree-asc":["Créés il y a longtemps",byTxt("created_at")],
+taille:["Les plus longs",rev(bySize)],"taille-asc":["Les plus courts",bySize],titre:["Titre A → Z",byTitle],"titre-desc":["Titre Z → A",rev(byTitle)]};
+const memTri=(l,k)=>[...l].sort((MTRI[k]||MTRI.maj)[1]);
+const triLu=()=>{try{const k=localStorage.getItem("mem-tri");return MTRI[k]?k:"maj"}catch(_){return "maj"}};
 function memItem(s){return '<div class="item mem" data-mid="'+s.id+'" data-kind="'+esc(s.kind)+'" data-q="'+esc(norm(s.title+" "+s.content+" "+s.tags.join(" ")))+'"><div class="mh">'+kindTag(s.kind)+'<span class="t">'+esc(s.title)+'</span>'+
-'<span class="meta" title="#'+s.id+" · modifié le "+esc(String(s.updated_at||"").slice(0,16).replace("T"," "))+(s.source?" · "+esc(s.source):"")+'">'+esc(ago(s.updated_at))+'</span>'+
+'<span class="meta" title="#'+s.id+" · modifié le "+esc(String(s.updated_at||"").slice(0,16).replace("T"," "))+(s.source?" · "+esc(s.source):"")+'">'+esc(ago(s.updated_at))+" · "+(s.content||"").length.toLocaleString("fr-FR")+' car.</span>'+
 '<span class="ia"><button type="button" class="ib" data-a="fold" title="Tout déployer" aria-label="Tout déployer" hidden>⤢</button><button type="button" class="ib" data-a="edit" title="Modifier" aria-label="Modifier">'+IC.edit+'</button><button type="button" class="ib d" data-a="del" title="Supprimer" aria-label="Supprimer">'+IC.del+"</button></span></div>"+
 (s.tache?taskPill(s.tache):"")+(s.tags.length?'<div class="tags">'+s.tags.map((t)=>'<span class="tag" data-tag="'+esc(t)+'">'+esc(t)+"</span>").join("")+"</div>":"")+
 '<pre class="clamp">'+esc(s.content)+"</pre></div>"}
@@ -428,8 +436,9 @@ else h+='<div class="crumbs">'+esc(gpath(gid))+'</div><div class="hrow"><h2>Sans
 h+='</section><section class="card panel" id="pmf" hidden><div class="tb"><h3>Nouveau souvenir</h3><span class="sp"></span><button type="button" class="ib" data-close="mf" title="Fermer (Échap)">✕</button></div><form id="mf">'+memForm(null,p?p.id:null,gid)+'<div class="acts"><button class="p">Ajouter</button><button type="button" data-close="mf">Annuler</button></div></form></section>'+
 '<section class="card panel" id="pff" hidden><div class="tb"><h3>Joindre des fichiers</h3><span class="sp"></span><button type="button" class="ib" data-close="ff" title="Fermer (Échap)">✕</button></div><form id="ff"><label class="dz"><input type="file" name="fichier" multiple required><b>Glisse des fichiers ici</b><span>ou clique pour choisir · '+(MAX/1048576)+' Mo max chacun</span><span class="meta" data-names></span></label><label>Description</label><input name="description" placeholder="Facultatif"><div class="acts"><button class="p">Envoyer</button><button type="button" data-close="ff">Annuler</button></div><progress max="100" value="0"></progress></form></section>'+
 '<section class="card"><div class="tb"><h3>Souvenirs<span class="cnt" id="mcnt">'+nm+'</span></h3><span class="sp"></span>'+(nm>3?'<input id="mq" type="search" placeholder="Filtrer…" autocomplete="off">':"")+
+(nm>1?'<select id="ms" aria-label="Trier les souvenirs" title="Trier les souvenirs">'+Object.keys(MTRI).map((k)=>'<option value="'+k+'"'+(k===triLu()?" selected":"")+">"+MTRI[k][0]+"</option>").join("")+"</select>":"")+
 ([...new Set(j.souvenirs.map((x)=>x.kind))].length>1?'<div class="seg" id="mk"><button type="button" class="on" data-k="">Tous</button>'+[...new Set(j.souvenirs.map((x)=>x.kind))].map((k)=>'<button type="button" data-k="'+esc(k)+'">'+esc(k)+"</button>").join("")+"</div>":"")+
-'</div><div id="mems">'+(j.souvenirs.map(memItem).join("")||'<p class="empty">Aucun souvenir pour l\\'instant. Appuie sur <span class="kbd">n</span> pour en ajouter un.</p>')+'</div><p class="empty" id="mnone" hidden>Aucun souvenir ne correspond.</p></section>'+
+'</div><div id="mems">'+(memTri(j.souvenirs,triLu()).map(memItem).join("")||'<p class="empty">Aucun souvenir pour l\\'instant. Appuie sur <span class="kbd">n</span> pour en ajouter un.</p>')+'</div><p class="empty" id="mnone" hidden>Aucun souvenir ne correspond.</p></section>'+
 '<section class="card"><div class="tb"><h3>Fichiers<span class="cnt">'+nfi+'</span></h3></div><div id="files" class="fgrid">'+(j.fichiers.map(fileItem).join("")||'<p class="empty">Aucun fichier. Glisse-en un n\\'importe où sur la page.</p>')+"</div></section>";
 const cnt={};for(const x of j.souvenirs)for(const t of x.tags)cnt[t]=(cnt[t]||0)+1;state.projTags=Object.entries(cnt).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([name,n])=>({name,n}));
 $("#main").innerHTML=h;bindTaskToggle($("#main"));bindTagSuggest($("#main"));if($("#pparent"))$("#pparent").onclick=(e)=>{e.preventDefault();openProjet(p.parent_id)};const mems=Object.fromEntries(j.souvenirs.map((s)=>[s.id,s])),files=Object.fromEntries(j.fichiers.map((f)=>[f.id,f]));
@@ -437,6 +446,7 @@ $$("#main [data-sp]").forEach((a)=>a.onclick=(e)=>{e.preventDefault();openProjet
 $$("#main [data-open]").forEach((b)=>b.onclick=()=>togglePanel(b.dataset.open));$$("#main [data-close]").forEach((b)=>b.onclick=()=>togglePanel(b.dataset.close,false));
 const mq=$("#mq"),mk=$("#mk"),filt=()=>{const q=norm(mq?mq.value:"").trim(),k=mk?$(".on",mk).dataset.k:"";let n=0;
 $$("#mems [data-mid]").forEach((el)=>{const v=(!q||el.dataset.q.includes(q))&&(!k||el.dataset.kind===k);el.hidden=!v;n+=v});$("#mcnt").textContent=n;$("#mnone").hidden=!!n||!j.souvenirs.length};
+const ms=$("#ms");if(ms)ms.onchange=()=>{try{localStorage.setItem("mem-tri",ms.value)}catch(_){}const box=$("#mems"),els=Object.fromEntries($$("[data-mid]",box).map((el)=>[el.dataset.mid,el]));for(const s of memTri(j.souvenirs,ms.value))if(els[s.id])box.append(els[s.id])};
 if(mq)mq.oninput=filt;if(mk)$$("button",mk).forEach((b)=>b.onclick=()=>{$$("button",mk).forEach((x)=>x.classList.toggle("on",x===b));filt()});
 const fin=$('#ff input[type=file]'),dz=$("#ff .dz");fin.onchange=()=>{$("[data-names]",dz).textContent=[...fin.files].map((x)=>x.name).join(", ")};
 dz.ondragover=(e)=>{e.preventDefault();dz.classList.add("on")};dz.ondragleave=()=>dz.classList.remove("on");
