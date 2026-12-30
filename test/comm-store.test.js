@@ -30,7 +30,7 @@ describe("migration v9 → v10", () => {
       await ensureSchema(env.DB);
       if (i === 0) await env.DB.prepare("UPDATE schema_meta SET value = '9' WHERE key = 'version'").run();
     }
-    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("27");
+    expect((await q("SELECT value FROM schema_meta WHERE key = 'version'"))[0].value).toBe("28");
     expect((await q("SELECT channel, status FROM comm_accounts ORDER BY channel")).map((r) => r.channel)).toEqual(["call", "gmail", "notification", "sms", "whatsapp"]);
   });
 });
@@ -195,11 +195,12 @@ const fakeRelay = (reply) => ({ acks: 0, calls: [], async sync(o) { this.calls.p
 describe("synchro WhatsApp", () => {
   it("ok : stocke, confirme le lot, avance le repère ; ignorée tant que WhatsApp n'est pas lié", async () => {
     const T = ago(2);
-    const relay = fakeRelay({ status: "ok", seconds: 42, chats: [{ source_id: "g2@g.us", name: "Foot", kind: "groupe" }], messages: [msg({ sent_at: T, text: "Match samedi" })] });
+    const relay = fakeRelay({ status: "ok", seconds: 42, chats: [{ source_id: "g2@g.us", name: "Foot", kind: "groupe" }], messages: [msg({ source_id: "g1@g.us/L", sent_at: T, text: "Match samedi" })], reads: [{ source_ids: ["g1@g.us/L"], read_at: ago(1) }] });
     expect(await collectWhatsApp(env.DB, env, { relay })).toMatchObject({ status: "ignore" });
     await env.DB.prepare("UPDATE comm_accounts SET status = 'connecte' WHERE channel = 'whatsapp'").run();
     expect(await collectWhatsApp(env.DB, env, { relay })).toMatchObject({ status: "ok", accepted: 1, ignored: 0 });
     expect(relay.acks).toBe(1);
+    expect(await q("SELECT read_at IS NOT NULL AS lu FROM comm_messages")).toEqual([{ lu: 1 }]);
     const acc = (await q("SELECT * FROM comm_accounts WHERE channel = 'whatsapp'"))[0];
     expect(acc).toMatchObject({ status: "connecte", cursor: T, fail_count: 0 });
     await collectWhatsApp(env.DB, env, { relay });

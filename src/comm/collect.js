@@ -1,5 +1,5 @@
 import { now } from "../util.js";
-import { UNREADABLE, ingest, validateMessage } from "./store.js";
+import { UNREADABLE, applyReads, ingest, validateMessage } from "./store.js";
 import { addUsage } from "./usage.js";
 import { SYNC_DEADLINE_MS } from "./relay.js";
 
@@ -52,6 +52,7 @@ export async function collectWhatsApp(db, env, { at = new Date(), relay = relayS
     return { status: "erreur", error: r.error, fail_count: (acc?.fail_count || 0) + 1, ...sending };
   }
   const s = await storeBatch(db, "whatsapp", r.messages || [], r.chats || [], at);
+  await applyReads(db, r.reads);
   await relay.ack(r.batch_id ?? null);
   const cursor = s.last && (!acc?.cursor || s.last > acc.cursor) ? s.last : acc?.cursor ?? null;
   await setAccount(db, "whatsapp", { status: "connecte", cursor, last_sync: ts, last_attempt: ts, last_error: null, fail_count: 0 });

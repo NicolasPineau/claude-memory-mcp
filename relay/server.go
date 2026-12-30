@@ -13,7 +13,7 @@ import (
 )
 
 // Serveur HTTP du relais (port 8080, joignable seulement par le Durable Object CommRelay).
-//   POST /sync  { session, since, max_seconds, send? } → { status: ok|logged_out|error, session, chats, messages, sent?, error }
+//   POST /sync  { session, since, max_seconds, send? } → { status: ok|logged_out|error, session, chats, messages, reads, sent?, error }
 //   POST /link  { session: null } → { status: "qr", qr, expires_in } tant que le code n'est pas scanné, puis { status: "linked", session }
 //   GET  /health → 200
 // Le relais ne garde rien : le disque est éphémère, la session circule à chaque appel. Aucun texte de message dans les journaux.
@@ -116,7 +116,7 @@ func (s *Server) sync(parent context.Context, session string, since time.Time, m
 		wa.Close()
 		return map[string]any{"status": "logged_out", "error": "appareil non lié"}
 	}
-	raw, chats, results, err := wa.Collect(ctx, s.idle, send)
+	raw, chats, reads, results, err := wa.Collect(ctx, s.idle, send)
 	sent = results
 	closeErr := wa.Close()
 	if errors.Is(err, ErrLoggedOut) {
@@ -133,15 +133,16 @@ func (s *Server) sync(parent context.Context, session string, since time.Time, m
 		return reply(errResp(err))
 	}
 	msgs, list := normalize(raw, chats, historySince(since, time.Now()))
+	seen := normalizeReads(reads)
 	bad, empty := tally(raw)
-	log.Printf("synchro : %d message(s) dont %d illisible(s), %d sans contenu repris, %d conversation(s), %s", len(msgs), bad, empty, len(list), time.Since(start).Round(time.Second))
+	log.Printf("synchro : %d message(s) dont %d illisible(s), %d sans contenu repris, %d conversation(s), %d lecture(s), %s", len(msgs), bad, empty, len(list), len(seen), time.Since(start).Round(time.Second))
 	if u := unknownTypes(raw); u != "" {
 		log.Printf("types de message non repris : %s", u)
 	}
 	if len(send) > 0 {
 		log.Printf("envoi : %d message(s) demandé(s), %d issue(s)", len(send), len(sent))
 	}
-	return reply(map[string]any{"status": "ok", "session": newSession, "chats": list, "messages": msgs, "error": nil})
+	return reply(map[string]any{"status": "ok", "session": newSession, "chats": list, "messages": msgs, "reads": seen, "error": nil})
 }
 
 // Liaison : le premier appel lance l'appairage et attend le premier QR code ; les suivants rendent l'état courant.

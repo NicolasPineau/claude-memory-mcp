@@ -187,3 +187,29 @@ func normalize(raw []RawMessage, chats []RawChat, since time.Time) ([]Message, [
 	}
 	return out, list
 }
+
+// Read : messages lus par l'utilisateur, désignés comme dans Message (source_id), et heure de lecture.
+type Read struct {
+	SourceIDs []string `json:"source_ids"`
+	ReadAt    string   `json:"read_at"`
+}
+
+func normalizeReads(raw []RawRead) []Read {
+	out := []Read{}
+	for _, r := range raw {
+		chat := bareJID(r.ChatJID)
+		if chatKind(chat) == "" || r.At.IsZero() {
+			continue
+		}
+		ids := []string{}
+		for _, id := range r.IDs {
+			if id != "" {
+				ids = append(ids, chat+"/"+id)
+			}
+		}
+		if len(ids) > 0 {
+			out = append(out, Read{SourceIDs: ids, ReadAt: iso(r.At)})
+		}
+	}
+	return out
+}

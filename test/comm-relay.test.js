@@ -95,6 +95,14 @@ describe("synchro du relais", () => {
     expect(container.starts).toBe(2);
   });
 
+  it("lectures du téléphone : gardées avec le lot, jusqu'à ack", async () => {
+    const reads = [{ source_ids: ["g1@g.us/A"], read_at: "2026-12-18T10:05:00Z" }];
+    const { c, storage } = core(() => ({ status: "ok", session: "S2", chats: [], messages: [], reads }));
+    await putBlob(storage, "session", await encryptText(SECRET, "S1"));
+    expect((await c.sync()).reads).toEqual(reads);
+    expect(await c.sync()).toMatchObject({ reads, replay: true });
+  });
+
   it("logged_out : session effacée", async () => {
     const { c, storage } = core(() => ({ status: "logged_out" }));
     await putBlob(storage, "session", await encryptText(SECRET, "S1"));

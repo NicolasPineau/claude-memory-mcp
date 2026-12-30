@@ -91,6 +91,13 @@ describe("urgent", () => {
   it("à faire sous 24 h, contact Normal : ligne Urgent en début de conversation", async () => {
     expect(await start({ urgent: true })).toMatch(/^Urgent : #\d+ SMS · .*Gonzague demande la tenue\nCanaux : 1 alerte/);
   });
+  it("ce que l'alerte attend : une réponse attendue l'emporte ; valeur absente ou inconnue : vide", async () => {
+    const attend = async (o) => { await schema(); await start(o); return (await q("SELECT expects FROM comm_alerts"))[0].expects; };
+    expect(await attend({ needs_reply: false, expects: "info" })).toBe("info");
+    expect(await attend({ needs_reply: true, expects: "info" })).toBe("reponse");
+    expect(await attend({ needs_reply: false, expects: "autre" })).toBe("");
+    expect(await attend({ needs_reply: false })).toBe("");
+  });
   it("pas urgent : compteurs seulement ; échéance passée : plus urgent", async () => {
     expect(await start({})).toMatch(/^Canaux : 1 alerte/);
     await schema();

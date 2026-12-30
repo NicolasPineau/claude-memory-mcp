@@ -23,6 +23,7 @@ type fakeWA struct {
 	loggedIn bool
 	sent     []SendResult
 	asked    []Outgoing
+	reads    []RawRead
 }
 
 func (f *fakeWA) Open(_ context.Context, p string) error {
@@ -32,10 +33,10 @@ func (f *fakeWA) Open(_ context.Context, p string) error {
 	return nil
 }
 func (f *fakeWA) LoggedIn() bool { return f.loggedIn }
-func (f *fakeWA) Collect(_ context.Context, _ time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []SendResult, error) {
+func (f *fakeWA) Collect(_ context.Context, _ time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []RawRead, []SendResult, error) {
 	f.asked = send
 	os.WriteFile(f.path, []byte("lié"), 0o600) // la session évolue à chaque connexion
-	return f.msgs, f.chats, f.sent, f.err
+	return f.msgs, f.chats, f.reads, f.sent, f.err
 }
 func (f *fakeWA) StartPairing(context.Context) (<-chan PairEvent, error) {
 	ch := make(chan PairEvent, len(f.pairing))
@@ -280,5 +281,19 @@ func TestSyncSend(t *testing.T) {
 	f := &fakeWA{}
 	if out := post(t, server(t, f), "/sync", map[string]any{"session": session(t, "lié")}); len(f.asked) != 0 || out["sent"] != nil {
 		t.Fatal(out)
+	}
+}
+
+func TestSyncReads(t *testing.T) {
+	f := &fakeWA{reads: []RawRead{
+		{ChatJID: "33600000002:4@s.whatsapp.net", IDs: []string{"A", "", "B"}, At: t0},
+		{ChatJID: "status@broadcast", IDs: []string{"C"}, At: t0},
+		{ChatJID: "33600000002@s.whatsapp.net", IDs: []string{"D"}},
+	}}
+	out := post(t, server(t, f), "/sync", map[string]any{"session": session(t, "lié"), "max_seconds": 30})
+	got, _ := json.Marshal(out["reads"])
+	want := `[{"read_at":"2026-12-18T10:00:00Z","source_ids":["33600000002@s.whatsapp.net/A","33600000002@s.whatsapp.net/B"]}]`
+	if string(got) != want {
+		t.Fatalf("%s", got)
 	}
 }

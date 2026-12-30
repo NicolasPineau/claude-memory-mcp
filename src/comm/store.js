@@ -334,6 +334,28 @@ export async function ingest(db, messages, { chats = [], at = new Date(), volume
   return { accepted: fts.length, duplicates: keepList.length - fts.length, ignored, last };
 }
 
+// Messages lus par Nicolas sur son téléphone (relais WhatsApp) : [{ source_ids, read_at }]. Ouvrir une conversation montre
+// aussi ce qui précède : les messages plus anciens de la même conversation sont lus. La première heure de lecture reste.
+export async function applyReads(db, reads, channel = "whatsapp") {
+  const list = (Array.isArray(reads) ? reads : []).map((r) => ({
+    ids: (Array.isArray(r?.source_ids) ? r.source_ids : []).filter((x) => typeof x === "string" && x && x.length <= 300), t: Date.parse(r?.read_at),
+  })).filter((r) => r.ids.length && !Number.isNaN(r.t)).sort((a, b) => a.t - b.t);
+  if (!list.length) return;
+  const rows = await selectIn(db, "SELECT source_id, chat_id, sent_at FROM comm_messages WHERE channel || char(31) || source_id IN (?)", [...new Set(list.flatMap((r) => r.ids))].map((x) => channel + SEP + x));
+  const known = new Map(rows.map((m) => [m.source_id, m]));
+  const stmts = [];
+  for (const r of list) {
+    const until = new Map();
+    for (const id of r.ids) {
+      const m = known.get(id);
+      if (m && m.sent_at > (until.get(m.chat_id) || "")) until.set(m.chat_id, m.sent_at);
+    }
+    const at = new Date(Math.min(r.t, Date.now())).toISOString().slice(0, 19) + "Z";
+    for (const [chat, sent] of until) stmts.push(db.prepare("UPDATE comm_messages SET read_at = ? WHERE chat_id = ? AND sent_at <= ? AND from_me = 0 AND read_at IS NULL").bind(at, chat, sent));
+  }
+  await batched(db, stmts);
+}
+
 // Supprime des messages et leurs entrées d'index (rétention, oubli d'une conversation).
 export async function deleteMessagesWhere(db, where, params = []) {
   const ids = (await db.prepare(`SELECT id FROM comm_messages WHERE ${where}`).bind(...params).all()).results.map((r) => r.id);
