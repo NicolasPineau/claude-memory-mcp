@@ -8,6 +8,7 @@ import { deleteMemory, ftsQuery, moveProject, parentError, reindex, reindexProje
 import { deleteFile, storeFile } from "../files/storage.js";
 import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, getSetting, parseReports, recurrenceLabel } from "../db/tasks.js";
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
+import { selectIn } from "../comm/store.js";
 import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
 import { listPasskeys, newChallenge, registerPasskey } from "../auth/passkeys.js";
 import { CommApiError, commApi } from "./comm-api.js";
@@ -35,7 +36,7 @@ async function projectParent(db, id) {
 export async function tagsByMemory(db, ids) {
   const map = {};
   if (!ids.length) return map;
-  const rows = (await db.prepare(`SELECT mt.memory_id, t.name FROM memory_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.memory_id IN (${ids.map(() => "?").join(",")}) ORDER BY t.name`).bind(...ids).all()).results;
+  const rows = await selectIn(db, "SELECT mt.memory_id, t.name FROM memory_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.memory_id IN (?) ORDER BY t.name", ids);
   for (const r of rows) (map[r.memory_id] ||= []).push(r.name);
   return map;
 }
@@ -138,7 +139,7 @@ async function saveTaskConf(db, res, id, f) {
 async function tasksByMemory(db, ids) {
   const map = {};
   if (!ids.length) return map;
-  const rows = (await db.prepare(`${TASK_SELECT} WHERE t.memory_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all()).results;
+  const rows = await selectIn(db, `${TASK_SELECT} WHERE t.memory_id IN (?)`, ids);
   for (const t of rows) map[t.memory_id] = { statut: t.status, date: t.due_date, heure: t.due_time, criticite: t.level, type: t.type, recurrence: recurrenceLabel(t), synchro: !!t.gcal_event_id };
   return map;
 }
