@@ -12,6 +12,8 @@ import { matches, quietNow } from "./store.js";
 // Le téléphone n'a pas reçu l'ordre de sonner (hors réseau, en veille) : ce n'est pas un appel manqué, on recommence chaque
 // minute, LOST_MAX fois au plus, avant de compter la tentative. `delivered` : 0 rien n'est parti, 1 remis à Google, 2 le
 // téléphone est venu lire l'appel (markReceived).
+// Message déjà lu sur le téléphone et qui n'attend ni réponse ni action (READ_ENOUGH) : pas d'appel. Au moindre doute (attente
+// inconnue, message pas encore analysé), il sonne.
 // Sujet réglé entre-temps (alerte traitée, réponse envoyée, tâche faite, vue ou repoussée) : l'appel est clos sans sonner.
 export const CALLS_CRON = "* * * * *";
 export const RELANCE_MIN = 30;
@@ -30,6 +32,12 @@ const hour = (t) => shortTime(parisNow(new Date(t)).time);
 const parisKey = (t) => { const p = parisNow(new Date(t)); return `${p.date} ${p.time}`; };
 const later = (a, b) => (a > b ? a : b);
 
+// Conditions SQL « lu, et le lire suffisait », pour une alerte (a, message x) et pour un message (x).
+const READ_ENOUGH = {
+  alerte: "(x.read_at IS NOT NULL AND x.needs_reply = 0 AND a.expects = 'info')",
+  message: "(x.read_at IS NOT NULL AND x.needs_reply = 0 AND x.analyzed = 1 AND NOT EXISTS (SELECT 1 FROM comm_alerts a WHERE a.message_id = x.id AND a.level = 'alerte' AND a.expects <> 'info'))",
+};
+
 // Sujets d'une règle, encore ouverts et assez vieux : { key, kind, id, group, reason }.
 async function candidates(db, r, at) {
   const limit = ago(at, r.delay_min);
@@ -40,7 +48,7 @@ async function candidates(db, r, at) {
     const urgent = r.urgent ? `AND a.urgent = 1 AND NOT (a.event_date IS NOT NULL AND a.event_date || ' ' || COALESCE(a.event_time, '23:59') < '${parisKey(at)}')` : "";
     const rows = (await db.prepare(`SELECT a.id, a.message_id, a.summary, a.reason, ch.name AS chat, co.name AS contact, x.author_name AS author, ${MSG_GROUP} AS gid
       FROM comm_alerts a JOIN comm_chats ch ON ch.id = a.chat_id LEFT JOIN comm_messages x ON x.id = a.message_id LEFT JOIN comm_contacts co ON co.id = x.contact_id
-      WHERE a.level = 'alerte' AND a.handled_at IS NULL AND a.created_at >= ? AND a.created_at <= ? ${urgent}
+      WHERE a.level = 'alerte' AND a.handled_at IS NULL AND a.created_at >= ? AND a.created_at <= ? ${urgent} AND NOT COALESCE(${READ_ENOUGH.alerte}, 0)
       AND ${known.replace("%K", "CASE WHEN a.message_id IS NULL THEN 'alerte:' || a.id ELSE 'message:' || a.message_id END")} ORDER BY a.created_at LIMIT 500`)
       .bind(later(r.since, ago(at, 7 * 1440)), limit).all()).results;
     return rows.filter((a) => matches(r.target, a.chat, a.contact, a.author, a.summary) && matches(r.words, a.summary, a.reason))
@@ -51,7 +59,7 @@ async function candidates(db, r, at) {
     const sql = r.type === "sans_reponse"
       ? pendingRepliesSql(`x.sent_at >= ? AND ${known.replace("%K", "'message:' || x.id")}`).replace("SELECT x.*,", `SELECT x.*, co.name AS contact, ${MSG_GROUP} AS gid,`)
       : `SELECT x.*, ch.name AS chat_name, co.name AS contact, ${MSG_GROUP} AS gid FROM comm_messages x JOIN comm_chats ch ON ch.id = x.chat_id LEFT JOIN comm_contacts co ON co.id = x.contact_id
-         WHERE x.from_me = 0 AND x.sent_at <= ? AND x.sent_at >= ? AND ${known.replace("%K", "'message:' || x.id")}
+         WHERE x.from_me = 0 AND x.sent_at <= ? AND x.sent_at >= ? AND NOT ${READ_ENOUGH.message} AND ${known.replace("%K", "'message:' || x.id")}
          AND NOT EXISTS (SELECT 1 FROM comm_messages y WHERE y.chat_id = x.chat_id AND y.from_me = 1 AND y.sent_at > x.sent_at) ORDER BY x.sent_at`;
     const rows = (await db.prepare(sql + " LIMIT 500").bind(limit, since).all()).results;
     return rows.filter((m) => matches(r.target, m.contact, m.author_name, m.chat_name) && matches(r.words, m.text))
@@ -78,6 +86,14 @@ async function stillOpen(db, c, at) {
   return !!t?.due_date && `${t.due_date} ${t.due_time || (await getSetting(db, "alerte_matin"))}` <= parisKey(at);
 }
 
+// Appel pas encore passé (ou manqué, avant sa relance) dont le message a été lu depuis. Un rappel demandé sonne toujours.
+async function readSince(db, c) {
+  if (c.asked || !["attente", "differe", "manque", "refuse"].includes(c.status)) return false;
+  if (c.ref_kind === "alerte") return !!(await db.prepare(`SELECT 1 FROM comm_alerts a JOIN comm_messages x ON x.id = a.message_id WHERE a.id = ? AND ${READ_ENOUGH.alerte}`).bind(c.ref_id).first());
+  if (c.ref_kind === "message") return !!(await db.prepare(`SELECT 1 FROM comm_messages x WHERE x.id = ? AND ${READ_ENOUGH.message}`).bind(c.ref_id).first());
+  return false;
+}
+
 const close = (db, id, at, reason) =>
   db.prepare("UPDATE calls SET status = 'clos', next_at = NULL, closed_at = ?, closed_reason = ? WHERE id = ? AND closed_at IS NULL").bind(iso(at), reason, id).run();
 
@@ -101,6 +117,7 @@ export async function runCalls(db, env, { at = new Date(), deliver = null } = {}
 
   for (const c of (await db.prepare("SELECT * FROM calls WHERE closed_at IS NULL").all()).results) {
     if (!(await stillOpen(db, c, at))) { await close(db, c.id, at, "réglé entre-temps"); out.clos++; }
+    else if (await readSince(db, c)) { await close(db, c.id, at, "déjà lu"); out.clos++; }
     else if (c.status === "sonne" && c.rang_at <= iso(at.getTime() - RING_S * 1000)) {
       // Lu par le téléphone juste à cet instant : requeue ne change rien, le passage suivant le comptera comme manqué.
       if (deliver && c.delivered < 2 && c.lost < LOST_MAX * c.attempts) await requeue(db, c, at);
@@ -193,7 +210,7 @@ export const endCall = (db, c, at = new Date()) => close(db, c.id, at, "conversa
 
 // « Rappelle-moi dans une heure » : demande explicite, donc à l'heure dite même pendant une plage silencieuse.
 export const snoozeCall = (db, c, min, at = new Date()) =>
-  db.prepare("UPDATE calls SET status = 'attente', attempts = 0, lost = 0, override = 1, next_at = ?, answered_at = NULL, closed_at = NULL, closed_reason = '' WHERE id = ?").bind(iso(at.getTime() + min * 60_000), c.id).run();
+  db.prepare("UPDATE calls SET status = 'attente', attempts = 0, lost = 0, override = 1, asked = 1, next_at = ?, answered_at = NULL, closed_at = NULL, closed_reason = '' WHERE id = ?").bind(iso(at.getTime() + min * 60_000), c.id).run();
 
 // Un nouvel essai remplace les précédents, sonnés, décrochés ou encore en attente.
 export async function testCall(db, at = new Date(), delayS = 0) {

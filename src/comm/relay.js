@@ -150,7 +150,7 @@ export class RelayCore {
       await this.waitReady(deadline);
       posted = true;
       const r = await this.post("/sync", { session, since, max_seconds: Math.min(Math.max(10, maxSeconds), 140), ...(send.length ? { send } : {}) }, deadline);
-      out = { status: ["ok", "logged_out", "error"].includes(r.status) ? r.status : "error", chats: r.chats || [], messages: r.messages || [], error: r.error || null, session: r.session || null, sent: r.sent };
+      out = { status: ["ok", "logged_out", "error"].includes(r.status) ? r.status : "error", chats: r.chats || [], messages: r.messages || [], reads: r.reads, error: r.error || null, session: r.session || null, sent: r.sent };
     } catch (e) {
       // `unsure` : le relais a reçu les messages à envoyer mais n'a pas répondu ; ils sont peut-être partis.
       out = { status: "error", chats: [], messages: [], error: e.message, session: null, unsure: posted && send.length > 0 };
@@ -171,7 +171,7 @@ export class RelayCore {
       dropped = messages.length - MAX_BATCH;
       messages = [...messages].sort((a, b) => String(a?.sent_at).localeCompare(String(b?.sent_at))).slice(-MAX_BATCH);
     }
-    const batch = { status: "ok", batch_id: crypto.randomUUID(), chats: Array.isArray(out.chats) ? out.chats : [], messages, dropped, error: null, ...sending };
+    const batch = { status: "ok", batch_id: crypto.randomUUID(), chats: Array.isArray(out.chats) ? out.chats : [], messages, ...(Array.isArray(out.reads) && out.reads.length ? { reads: out.reads.slice(-MAX_BATCH) } : {}), dropped, error: null, ...sending };
     // Session et lot ensemble (une transaction) : si l'écriture échoue, rien n'est rendu et la session précédente reste.
     // Le temps de container est quand même rendu, pour le compteur du jour.
     try {

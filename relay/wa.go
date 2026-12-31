@@ -56,6 +56,13 @@ type SendResult struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// RawRead : messages que l'utilisateur a lus sur son téléphone (accusé de lecture reçu par les appareils liés).
+type RawRead struct {
+	ChatJID string
+	IDs     []string
+	At      time.Time
+}
+
 // PairEvent : étape de la liaison par QR code.
 type PairEvent struct {
 	Code    string
@@ -71,7 +78,7 @@ type WA interface {
 	// Collect se connecte, reçoit les messages en attente, et rend la main quand plus rien n'arrive depuis `idle`
 	// ou quand ctx expire. Renvoie ErrLoggedOut si la session est refusée. Les messages de `send` partent ensuite, sur la
 	// même connexion : une connexion à part recevrait des messages entrants sans les rendre, et ils seraient perdus.
-	Collect(ctx context.Context, idle time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []SendResult, error)
+	Collect(ctx context.Context, idle time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []RawRead, []SendResult, error)
 	// StartPairing se connecte sans session et rend les QR codes successifs, puis Done.
 	StartPairing(ctx context.Context) (<-chan PairEvent, error)
 	// Close déconnecte et ferme la base (le fichier est alors complet).

@@ -30,12 +30,12 @@ export const ANALYSIS_SCHEMA = {
       type: "array",
       items: {
         type: "object", additionalProperties: false,
-        required: ["message_ids", "level", "addressed_to", "summary", "reason", "needs_reply", "urgent", "project", "date", "time", "event_title"],
+        required: ["message_ids", "level", "addressed_to", "summary", "reason", "needs_reply", "urgent", "expects", "project", "date", "time", "event_title"],
         properties: {
           message_ids: { type: "array", items: { type: "integer" } },
           level: { type: "string", enum: ["alerte", "a_ranger", "rien"] },
           addressed_to: { type: "string", enum: ["nicolas", "groupe", "autre"] },
-          summary: { type: "string" }, reason: { type: "string" }, needs_reply: { type: "boolean" }, urgent: { type: "boolean" },
+          summary: { type: "string" }, reason: { type: "string" }, needs_reply: { type: "boolean" }, urgent: { type: "boolean" }, expects: { type: "string", enum: ["reponse", "action", "info"] },
           project: nullable("string"), date: nullable("string"), time: nullable("string"), event_title: nullable("string"),
         },
       },
@@ -62,6 +62,7 @@ N'en rends aucun pour : bavardage, salutations, remerciements, réactions, blagu
 Regroupe en un seul élément les messages qui parlent de la même chose (message_ids : tous les identifiants entre crochets concernés).
 needs_reply : vrai seulement si une réponse de Nicolas est attendue ET qu'il n'a pas déjà répondu plus loin dans le lot (les lignes « moi » sont de lui).
 urgent : vrai seulement si Nicolas doit agir ou répondre dans les 24 heures.
+expects : ce qu'il reste à faire à Nicolas une fois le message lu. « reponse » : on attend sa réponse. « action » : il doit faire ou décider quelque chose. « info » : l'avoir lu suffit (confirmation, accord à ce qu'il a proposé, nouvelle, horaire précisé), même s'il peut vouloir le noter ou le transmettre. En cas de doute, « action ».
 summary : une ligne factuelle en français (qui, quoi, quand), compréhensible sans le fil. reason : en quelques mots, pourquoi cela le concerne ou ce qu'il doit faire.
 project : nom exact d'un projet de la liste fournie, seulement si le lien est clair, sinon null.
 date (AAAA-MM-JJ), time (HH:MM, heure de Paris), event_title (court) : seulement pour un rendez-vous ou une échéance à venir, sinon null. Convertis les dates relatives (« demain », « jeudi ») à partir de la date du jour et de la date du message.
@@ -188,6 +189,7 @@ export function checkItems(data, ids) {
     if (!["alerte", "a_ranger", "rien"].includes(it.level)) return null;
     out.push({
       ids: [...new Set(it.message_ids)], level: it.level, addressed_to: ["nicolas", "groupe"].includes(it.addressed_to) ? it.addressed_to : "autre", summary: clip(it.summary, 200), reason: clip(it.reason, 200), needs_reply: it.needs_reply === true, urgent: it.urgent === true,
+      expects: it.needs_reply === true ? "reponse" : ["reponse", "action", "info"].includes(it.expects) ? it.expects : "",
       project: it.project ? clip(it.project, 200) : null,
       date: DATE_RE.test(it.date || "") ? it.date : null, time: TIME_RE.test(it.time || "") ? it.time : null, event_title: it.event_title ? clip(it.event_title, 200) : null,
     });
@@ -252,9 +254,9 @@ async function applyItems(db, chat, batch, items, projects, at, { resolved = [],
     if (!mid) continue;
     taken.add(mid);
     const project = (it.project && projects.find((p) => p.name.toLowerCase() === it.project.toLowerCase())) || null;
-    stmts.push(db.prepare(`INSERT OR IGNORE INTO comm_alerts(message_id, chat_id, level, priority, summary, reason, event_date, event_time, event_title, project_id, urgent, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(mid, chat.id, it.level, chat.effective, it.summary, it.reason, it.date, it.date ? it.time : null, it.date ? it.event_title : null,
-      chat.project_id || project?.id || null, it.urgent ? 1 : 0, ts));
+    stmts.push(db.prepare(`INSERT OR IGNORE INTO comm_alerts(message_id, chat_id, level, priority, summary, reason, event_date, event_time, event_title, project_id, urgent, expects, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(mid, chat.id, it.level, chat.effective, it.summary, it.reason, it.date, it.date ? it.time : null, it.date ? it.event_title : null,
+      chat.project_id || project?.id || null, it.urgent ? 1 : 0, it.expects, ts));
     if (it.level === "alerte") alerts++;
   }
   stmts.push(db.prepare(`UPDATE comm_messages SET analyzed = 1 WHERE id IN (${ids.join(",")})`));

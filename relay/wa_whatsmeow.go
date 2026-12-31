@@ -161,7 +161,7 @@ func (w *waClient) isMe(addr string) bool {
 }
 
 // address : conversation et auteur d'un message, ramenés aux numéros.
-func (w *waClient) address(i types.MessageInfo) (chat, sender types.JID) {
+func (w *waClient) address(i types.MessageSource) (chat, sender types.JID) {
 	chat, sender = i.Chat, w.pn(i.Sender, i.SenderAlt)
 	if !i.IsGroup {
 		alt := i.SenderAlt
@@ -182,7 +182,7 @@ func (w *waClient) raw(e *events.Message) RawMessage {
 		}
 	}
 	replyToMe := reply != "" && w.isMe(ci.GetParticipant())
-	chat, sender := w.address(e.Info)
+	chat, sender := w.address(e.Info.MessageSource)
 	unknown := ""
 	if text == "" && media == "" {
 		unknown = msgTypes(e.Message)
@@ -228,9 +228,10 @@ func (w *waClient) sendText(o Outgoing) (SendResult, *RawMessage) {
 		&RawMessage{ID: o.ID, ChatJID: to.ToNonAD().String(), SenderJID: sender, FromMe: true, Timestamp: resp.Timestamp, Text: o.Text}
 }
 
-func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []SendResult, error) {
+func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgoing) ([]RawMessage, []RawChat, []RawRead, []SendResult, error) {
 	var mu sync.Mutex
 	msgs := []RawMessage{}
+	reads := []RawRead{}
 	chats := map[string]RawChat{}
 	last := time.Now()
 	loggedOut, offline := false, false
@@ -249,7 +250,7 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgo
 		case *events.UndecryptableMessage:
 			// « hide » : réactions, votes… que WhatsApp lui-même n'affiche pas quand ils sont illisibles.
 			if v.DecryptFailMode != events.DecryptFailHide {
-				chat, sender := w.address(v.Info)
+				chat, sender := w.address(v.Info.MessageSource)
 				unread.add(RawMessage{ID: v.Info.ID, ChatJID: chat.String(), SenderJID: sender.String(),
 					SenderName: v.Info.PushName, FromMe: v.Info.IsFromMe, Timestamp: v.Info.Timestamp}, time.Now())
 			} else {
@@ -277,6 +278,16 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgo
 				}
 			}
 			touch()
+		case *events.Receipt:
+			// Lu par l'utilisateur sur son téléphone (« read-self » : confirmations de lecture désactivées). Les accusés des
+			// autres personnes, sur ses propres messages, ne servent pas.
+			switch v.Type {
+			case types.ReceiptTypeRead, types.ReceiptTypeReadSelf, types.ReceiptTypePlayed, types.ReceiptTypePlayedSelf:
+				if v.IsFromMe {
+					chat, _ := w.address(v.MessageSource)
+					reads = append(reads, RawRead{ChatJID: chat.String(), IDs: v.MessageIDs, At: v.Timestamp})
+				}
+			}
 		case *events.LoggedOut:
 			loggedOut = true
 		case *events.OfflineSyncPreview:
@@ -287,7 +298,7 @@ func (w *waClient) Collect(ctx context.Context, idle time.Duration, send []Outgo
 		}
 	})
 	if err := w.client.Connect(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 wait:
 	for {
@@ -295,7 +306,7 @@ wait:
 		quiet, lo, off, retry := time.Since(last), loggedOut, offline, unread.waiting(time.Now())
 		mu.Unlock()
 		if lo {
-			return nil, nil, nil, ErrLoggedOut
+			return nil, nil, nil, nil, ErrLoggedOut
 		}
 		// Fin : file hors ligne reçue et 3 s de calme, ou `idle` sans rien de neuf. Un renvoi attendu prolonge l'attente.
 		if !retry && ((off && quiet > 3*time.Second) || quiet > idle) {
@@ -355,7 +366,7 @@ wait:
 	if t := w.diag.String(); t != "" {
 		log.Printf("whatsapp, avertissements : %s", t)
 	}
-	return append(msgs, unread.left()...), list, results, nil
+	return append(msgs, unread.left()...), list, reads, results, nil
 }
 
 func (w *waClient) StartPairing(ctx context.Context) (<-chan PairEvent, error) {

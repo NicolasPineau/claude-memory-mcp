@@ -2,7 +2,7 @@ import { INSTRUCTIONS } from "../src/config.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { SELF } from "cloudflare:test";
 import { MASTER, admin, apiKey, call, env, group, groupId, schema } from "./helpers.js";
-import { ingest, validateMessage } from "../src/comm/store.js";
+import { applyReads, ingest, validateMessage } from "../src/comm/store.js";
 import { LOST_MAX, markReceived, runCalls, setCallState } from "../src/calls/engine.js";
 import { matches, parseDays, parseTime, quietNow } from "../src/calls/store.js";
 import { sha256hex } from "../src/auth/keys.js";
@@ -143,6 +143,71 @@ describe("déclencheurs", () => {
     await message("Vieux", 0);
     await run("INSERT INTO call_rules(name, type, target, since, created_at, updated_at) VALUES ('r', 'message', 'Zoé', ?, '', '')", iso(5));
     expect((await tick(6)).nouveaux).toBe(0);
+  });
+});
+
+describe("message déjà lu", () => {
+  const read = (m, min) => run("UPDATE comm_messages SET read_at = ? WHERE id = ?", iso(min), m.id);
+  // Message sans réponse attendue, avec une alerte qui attend `expects`.
+  async function info(summary, expects = "info") {
+    const m = await message(summary, 0);
+    await run("UPDATE comm_messages SET needs_reply = 0, analyzed = 1 WHERE id = ?", m.id);
+    await alert(m, 0, summary);
+    await run("UPDATE comm_alerts SET expects = ? WHERE message_id = ?", expects, m.id);
+    return m;
+  }
+  it("simple info lue : pas d'appel, même par une règle prioritaire ; non lue : sonne", async () => {
+    await rule({ type: "alerte", cible: "Léa", outrepasse: true });
+    await read(await info("Léa peut appeler demain"), 1);
+    expect(await tick(2)).toMatchObject({ nouveaux: 0, sonne: null });
+    await info("Léa est arrivée");
+    expect((await tick(3)).sonne).toBeTruthy();
+  });
+  it("lue, mais une action, une réponse ou une attente inconnue : sonne", async () => {
+    await rule({ type: "alerte", outrepasse: true });
+    await read(await info("À aller chercher", "action"), 1);
+    await read(await info("Ancienne alerte", ""), 1);
+    const m = await info("Tu viens ?");
+    await run("UPDATE comm_messages SET needs_reply = 1 WHERE id = ?", m.id);
+    await read(m, 1);
+    expect((await tick(2)).nouveaux).toBe(3);
+  });
+  it("lue pendant une plage silencieuse ou avant la relance : appel clos « déjà lu »", async () => {
+    await rule({ type: "alerte" });
+    const m = await info("C'est bon");
+    await tick(0); await tick(1);
+    expect((await calls())[0].status).toBe("manque");
+    await read(m, 5);
+    expect((await tick(6)).clos).toBe(1);
+    expect((await calls())[0]).toMatchObject({ status: "clos", closed_reason: "déjà lu" });
+    expect((await tick(40)).sonne).toBe(null);
+  });
+  it("« rappelle-moi » sonne même si le message est lu", async () => {
+    await rule({ type: "alerte" });
+    const m = await info("C'est bon");
+    const id = (await tick(0)).sonne;
+    await setCallState(db, id, "decroche");
+    await read(m, 1);
+    expect((await tick(2)).clos).toBe(0);
+    await call(MASTER, "call_close", { action: "reporter", dans_min: 60 });
+    await run("UPDATE calls SET next_at = ?", iso(60));
+    expect((await tick(60)).sonne).toBe(id);
+  });
+  it("règle « message reçu » : lu et analysé, pas d'appel ; pas encore analysé, sonne", async () => {
+    await rule({ type: "message", cible: "Zoé" });
+    const m = await message("Ok", 0);
+    await run("UPDATE comm_messages SET needs_reply = 0, analyzed = 1 WHERE id = ?", m.id);
+    await read(m, 1);
+    expect((await tick(2)).nouveaux).toBe(0);
+    await run("UPDATE comm_messages SET analyzed = 0");
+    expect((await tick(3)).nouveaux).toBe(1);
+  });
+  it("accusés du relais : le message et les précédents de la conversation, première heure gardée", async () => {
+    await message("Un", 0); await message("Moi", 1, { from_me: true }); const b = await message("Deux", 2); await message("Trois", 3);
+    const src = (await q("SELECT source_id FROM comm_messages WHERE id = ?", b.id))[0].source_id;
+    await applyReads(db, [{ source_ids: [src, "inconnu"], read_at: iso(9) }, { source_ids: [src], read_at: iso(5) }, { source_ids: "x" }, null]);
+    expect((await q("SELECT read_at FROM comm_messages ORDER BY id")).map((r) => r.read_at)).toEqual([iso(5), null, iso(5), null]);
+    await applyReads(db, undefined);
   });
 });
 
