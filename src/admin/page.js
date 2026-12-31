@@ -52,10 +52,11 @@ background:color-mix(in srgb,var(--bg2) 55%,var(--bg));overflow:hidden}
 .sbsearch .kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none}
 .sbsearch input:focus+.kbd{display:none}
 .sbnav{display:flex;flex-direction:column;gap:1px}
-.sbnav button{display:flex;align-items:center;gap:10px;height:32px;padding:0 8px;border:0;background:none;box-shadow:none;border-radius:8px;color:var(--mut);font-weight:520;font-size:.87rem;text-align:left}
-.sbnav button svg{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.sbnav a.nlien{text-decoration:none}
+.sbnav button,.sbnav a.nlien{display:flex;align-items:center;gap:10px;height:32px;padding:0 8px;border:0;background:none;box-shadow:none;border-radius:8px;color:var(--mut);font-weight:520;font-size:.87rem;text-align:left}
+.sbnav button svg,.sbnav a.nlien svg{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
 .sbnav button .kbd{margin-left:auto;font-size:.62rem}
-.sbnav button:hover{background:var(--bg2);color:var(--txt)}
+.sbnav button:hover,.sbnav a.nlien:hover{background:var(--bg2);color:var(--txt)}
 .sbnav button.on{background:var(--card);color:var(--txt);box-shadow:var(--sh1),0 0 0 1px var(--bd)}
 .sbsec{display:flex;align-items:center;gap:2px;margin:14px 4px 4px 8px;font-size:.68rem;font-weight:650;text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
 .sbsec span{flex:1}
@@ -290,6 +291,7 @@ main#main.full{max-width:none;padding:0;height:100vh;position:relative;overflow:
 <button type="button" id="ngalaxie" data-v="galaxie"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(-25 12 12)"/><circle cx="19.5" cy="6.5" r="1"/></svg>Galaxie</button>
 ${COMM_NAV}
 ${CALLS_NAV}
+<a class="nlien" href="/admin/editeur"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16ZM13.5 6.5l4 4"/></svg>Éditeur</a>
 <button type="button" id="nfichiers" data-v="fichiers"><svg viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z"/><path d="M14 3v5h5"/></svg>Fichiers</button>
 </nav>
 <div class="sbsec"><span>Projets</span><button type="button" id="pfbtn" class="ib sm" title="Filtrer les projets"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></button><button type="button" id="newp" class="ib sm" title="Nouveau projet"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
@@ -387,7 +389,7 @@ const TSTAT={a_faire:"à faire",silencieux:"silencieuse",fait:"faite",annule:"an
 const frDate=(d)=>d?d.slice(8,10)+"/"+d.slice(5,7)+"/"+d.slice(0,4):"";
 function taskMeta(t){return '<div class="meta">⏰ '+(t.date?esc(frDate(t.date)+(t.heure?" "+t.heure:"")):"sans échéance")+" · "+esc(t.criticite)+" · "+esc(t.type)+" · "+esc(TSTAT[t.statut]||t.statut)+(t.recurrence?" · ↻ "+esc(t.recurrence):"")+(t.synchro?" · 📅 Google":"")+"</div>"}
 
-const IC={edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+const IC={open:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6v18h12V7Z"/><path d="M9 12h6M9 16h6"/></svg>',edit:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
 del:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>',
 dl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
 gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>',
@@ -408,14 +410,14 @@ const memTri=(l,k)=>[...l].sort((MTRI[k]||MTRI.maj)[1]);
 const triLu=()=>{try{const k=localStorage.getItem("mem-tri");return MTRI[k]?k:"maj"}catch(_){return "maj"}};
 function memItem(s){return '<div class="item mem" data-mid="'+s.id+'" data-kind="'+esc(s.kind)+'" data-q="'+esc(norm(s.title+" "+s.content+" "+s.tags.join(" ")))+'"><div class="mh">'+kindTag(s.kind)+'<span class="t">'+esc(s.title)+'</span>'+
 '<span class="meta" title="#'+s.id+" · modifié le "+esc(String(s.updated_at||"").slice(0,16).replace("T"," "))+(s.source?" · "+esc(s.source):"")+'">'+esc(ago(s.updated_at))+" · "+(s.content||"").length.toLocaleString("fr-FR")+' car.</span>'+
-'<span class="ia"><button type="button" class="ib" data-a="fold" title="Tout déployer" aria-label="Tout déployer" hidden>⤢</button><button type="button" class="ib" data-a="edit" title="Modifier" aria-label="Modifier">'+IC.edit+'</button><button type="button" class="ib d" data-a="del" title="Supprimer" aria-label="Supprimer">'+IC.del+"</button></span></div>"+
+'<span class="ia"><a class="ib" href="/admin/editeur#s-'+s.id+'" title="Ouvrir dans l&#39;éditeur" aria-label="Ouvrir dans l&#39;éditeur">'+IC.open+'</a><button type="button" class="ib" data-a="fold" title="Tout déployer" aria-label="Tout déployer" hidden>⤢</button><button type="button" class="ib" data-a="edit" title="Modifier" aria-label="Modifier">'+IC.edit+'</button><button type="button" class="ib d" data-a="del" title="Supprimer" aria-label="Supprimer">'+IC.del+"</button></span></div>"+
 (s.tache?taskPill(s.tache):"")+(s.tags.length?'<div class="tags">'+s.tags.map((t)=>'<span class="tag" data-tag="'+esc(t)+'">'+esc(t)+"</span>").join("")+"</div>":"")+
 '<pre class="clamp">'+esc(s.content)+"</pre></div>"}
 
 function fileItem(f){const ext=(String(f.filename).split(".").pop()||"?").slice(0,4),u="/admin/fichiers/"+encodeURIComponent(f.id);
 return '<div class="item" data-fid="'+esc(f.id)+'"><div class="file"><span class="ext" style="--h:'+hue(ext)+'">'+esc(ext)+'</span><div style="min-width:0;flex:1"><a class="fn" href="'+u+'?voir" target="_blank" rel="noopener">'+esc(f.filename)+'</a>'+
 '<div class="meta">'+fmt(f.size)+" · "+esc(ago(f.created_at))+(f.memory_id?" · souvenir #"+f.memory_id:"")+"</div>"+(f.description?'<div class="meta">'+esc(f.description)+"</div>":"")+"</div>"+
-'<span class="ia"><a class="ib" href="'+u+'" title="Télécharger" aria-label="Télécharger">'+IC.dl+'</a><button type="button" class="ib" data-a="fedit" title="Modifier" aria-label="Modifier">'+IC.edit+'</button><button type="button" class="ib d" data-a="fdel" title="Supprimer" aria-label="Supprimer">'+IC.del+"</button></span></div></div>"}
+'<span class="ia">'+(/\\.(md|markdown|txt)$/i.test(f.filename)?'<a class="ib" href="/admin/editeur#f-'+esc(f.id)+'" title="Ouvrir dans l&#39;éditeur" aria-label="Ouvrir dans l&#39;éditeur">'+IC.open+"</a>":"")+'<a class="ib" href="'+u+'" title="Télécharger" aria-label="Télécharger">'+IC.dl+'</a><button type="button" class="ib" data-a="fedit" title="Modifier" aria-label="Modifier">'+IC.edit+'</button><button type="button" class="ib d" data-a="fdel" title="Supprimer" aria-label="Supprimer">'+IC.del+"</button></span></div></div>"}
 
 const openProjet=(pid)=>openView("p:"+pid,"projets/"+pid);
 const openOrphans=(gid)=>openView("o:"+gid,"projets/0?groupe="+gid);

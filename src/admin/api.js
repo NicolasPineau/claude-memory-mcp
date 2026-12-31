@@ -5,7 +5,7 @@ import { announceDevice, newInvite } from "./lock.js";
 import { generateKey, masterKeyEnabled, masterOn, sha256hex } from "../auth/keys.js";
 import { ACCESS, MAX_DEPTH, effectiveRights, loadGroups } from "../db/groups.js";
 import { deleteMemory, ftsQuery, moveProject, parentError, reindex, reindexProject, setParent, setTags, syncMemoryFiles, touchProject } from "../db/memories.js";
-import { deleteFile, storeFile } from "../files/storage.js";
+import { deleteFile, purgeVersions, storeFile } from "../files/storage.js";
 import { ALERTS, DEFAULT_SETTINGS, TASK_SELECT, applyTaskUpdate, ensureTaskRow, getSetting, parseReports, recurrenceLabel } from "../db/tasks.js";
 import { getSync, googleConfigured, listCalendars, setSync, syncGoogle } from "../google/calendar.js";
 import { selectIn } from "../comm/store.js";
@@ -13,6 +13,7 @@ import { cleanName, guessMime, jsonOk, normTags, now } from "../util.js";
 import { listPasskeys, newChallenge, registerPasskey } from "../auth/passkeys.js";
 import { CommApiError, commApi } from "./comm-api.js";
 import { callsApi } from "./calls-api.js";
+import { docsApi } from "./docs-api.js";
 
 export const likeArg = (q) => `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
 
@@ -197,6 +198,12 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
   // --- appels « Claude » (page « Appels ») : src/admin/calls-api.js
   if (res.startsWith("appels")) {
     const r = await callsApi(request, db, path, (status, msg) => { throw new ApiError(status, msg); });
+    if (r) return r;
+  }
+
+  // --- éditeur de documents (/admin/editeur) : src/admin/docs-api.js
+  if (res.startsWith("documents")) {
+    const r = await docsApi(request, db, path, url, env, { fail: (status, msg) => { throw new ApiError(status, msg); }, readJson, placementFrom });
     if (r) return r;
   }
 
@@ -560,6 +567,7 @@ export async function adminApi(request, db, path, url, env = {}, quota = null) {
   }
   if (res === "souvenirs" && id && m === "DELETE") {
     if (!(await deleteMemory(db, Number(id)))) throw new ApiError(404, "Souvenir introuvable.");
+    await purgeVersions(env.FILES, "s-" + Number(id));
     return jsonOk({ ok: true });
   }
 

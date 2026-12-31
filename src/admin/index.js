@@ -1,5 +1,6 @@
 import { ApiError, adminApi } from "./api.js";
 import { PAGE_HEADERS, adminPage } from "./page.js";
+import { EDITOR_HEADERS, editorPage } from "./editor-page.js";
 import { connect } from "./connect.js";
 import { lock } from "./lock.js";
 import { verifyAccess } from "../auth/access.js";
@@ -36,6 +37,7 @@ export async function handleAdmin(request, env, url, parts) {
     if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
     return new Response(adminPage(auth.email), { headers: PAGE_HEADERS });
   }
+  if (parts[1] === "editeur" && parts.length === 2 && request.method === "GET") return new Response(editorPage(), { headers: EDITOR_HEADERS });
   if (parts[1] === "connexion") return connect(request, db, env, url, parts);
   if (parts[1] === "fichiers" && parts.length === 3 && request.method === "GET") {
     const f = await db.prepare("SELECT * FROM files WHERE id = ?").bind(parts[2]).first();

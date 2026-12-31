@@ -80,6 +80,8 @@ Serveur MCP « mémoire partagée » pour Claude : Cloudflare Worker (JavaScript
 | `scripts/migrate-files-to-r2.mjs` | Migration ponctuelle du contenu des fichiers de D1 vers R2 (lancée par `.github/workflows/migrate-files.yml`) |
 | `.github/workflows/backup.yml` | Lance la sauvegarde chaque dimanche à 02:00 UTC |
 | `src/admin/` | `/admin` : `index.js` (routage, OAuth Google Agenda et Gmail), `api.js` (API JSON), `page.js` (interface HTML) |
+| `src/admin/docs-api.js`, `src/admin/editor-page.js` | Éditeur de documents `/admin/editeur` : `/admin/api/documents*` (fichiers Markdown ou texte, clé `f-<id>`, et souvenirs, clé `s-<n>`), refus d'écraser une version plus récente (SHA-256 du contenu lu), historique dans R2 (`v/<clé>/<date>`, 40 versions) |
+| `scripts/editeur/` | Source de l'éditeur (TipTap) : `entry.js` (interface), `md.js` (Markdown sans perte), `plugins.js`, `ui.js`, `style.css`. Après modification : `cd scripts/editeur && npm ci && npm test && npm run build`, qui réécrit `public/admin/vendor/editeur.js` (à commiter) |
 | `public/admin/vendor/galaxie.js` | Bibliothèque 3D de la page Galaxie (3d-force-graph, three-spritetext, three), servie en fichier statique (`[assets]` de `wrangler.toml`) ; reconstruite avec `scripts/galaxie-entry.js` |
 | `test/` | Tests Vitest exécutés dans le runtime Workers, avec une D1 locale |
 

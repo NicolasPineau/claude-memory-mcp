@@ -1,5 +1,5 @@
 // Sauvegarde hebdomadaire : export complet de la base D1, compressé, envoyé dans un bucket R2 privé (db/AAAA-MM-JJ.sql.gz),
-// puis copie des fichiers joints pas encore sauvegardés (files/<id>, une seule fois par fichier : ils ne changent jamais).
+// puis copie des fichiers joints pas encore sauvegardés (files/<id>, une seule fois par fichier, sauf les documents texte, modifiables dans l'éditeur).
 // Lancé par .github/workflows/backup.yml. Ne journalise que des tailles et des noms de fichiers, jamais le contenu.
 //
 // Variables d'environnement :
@@ -129,9 +129,10 @@ try {
 
   // 5. Fichiers joints : copie de ceux qui ne sont pas encore dans le bucket de sauvegarde.
   if (env.BACKUP_LOCAL !== "1") {
-    const files = sql("SELECT id, size, mime FROM files WHERE storage = 'r2'");
+    const files = sql("SELECT id, filename, size, mime FROM files WHERE storage = 'r2'");
     const saved = await listKeys(BUCKET, "files/");
-    const missing = files.filter((f) => /^[a-f0-9]{12}$/.test(f.id) && !saved.has(`files/${f.id}`));
+    // Les documents texte changent (éditeur de /admin) : recopiés à chaque sauvegarde ; les autres fichiers, une seule fois.
+    const missing = files.filter((f) => /^[a-f0-9]{12}$/.test(f.id) && (!saved.has(`files/${f.id}`) || /\.(md|markdown|txt)$/i.test(f.filename)));
     const bytes = missing.reduce((n, f) => n + f.size, 0);
     console.log(`Fichiers joints : ${files.length} au total, ${missing.length} à copier (${mo(bytes)}).`);
     if (missing.length) {
