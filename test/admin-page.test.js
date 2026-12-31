@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { EDITOR_HEADERS, editorPage } from "../src/admin/editor-page.js";
 import { PAGE_HEADERS, adminPage } from "../src/admin/page.js";
 
 describe("page /admin", () => {
+  it("mène à l'éditeur de documents, page sans bibliothèque externe", () => {
+    expect(adminPage("test@exemple.fr")).toContain('href="/admin/editeur"');
+    expect(editorPage()).toContain('src="/admin/vendor/editeur.js"');
+    expect(EDITOR_HEADERS["Content-Security-Policy"]).toMatch(/script-src 'self'/);
+  });
+
   it("propose la page Galaxie et charge sa bibliothèque depuis le Worker", () => {
     const h = adminPage("test@exemple.fr");
     expect(h).toContain('id="ngalaxie"');

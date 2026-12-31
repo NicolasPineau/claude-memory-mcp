@@ -1,6 +1,7 @@
 import { deleteMemory, ftsQuery, memoryTags, reindex, setTags, summary, syncMemoryFiles, touchProject } from "../../db/memories.js";
 import { kindVocabulary, resolveKind } from "../../db/kinds.js";
 import { ensureTaskRow } from "../../db/tasks.js";
+import { purgeVersions } from "../../files/storage.js";
 import { readOnlyError, resolvePlacement } from "../placement.js";
 import { DE, RO, WR, groupeArg, int, str, strList } from "../tool-helpers.js";
 import { day, normTags, now } from "../../util.js";
@@ -140,10 +141,11 @@ export const MEMORIES_TOOLS = {
     description: "Supprime définitivement un souvenir (les fichiers joints restent, détachés).",
     annotations: DE,
     inputSchema: { type: "object", required: ["id"], properties: { id: int("Numéro") } },
-    async run(db, a, { acl }) {
+    async run(db, a, { acl, env }) {
       const r = await db.prepare("SELECT group_id FROM memories WHERE id = ? AND " + acl.sqlIn("group_id")).bind(a.id).first();
       if (!r) return `Souvenir #${a.id} introuvable.`;
       if (!acl.canWrite(r.group_id)) return readOnlyError(acl, r.group_id);
+      await purgeVersions(env?.FILES, "s-" + a.id);
       return (await deleteMemory(db, a.id)) ? `Souvenir #${a.id} supprimé.` : `Souvenir #${a.id} introuvable.`;
     },
   },

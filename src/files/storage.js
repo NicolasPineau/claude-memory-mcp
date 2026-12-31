@@ -9,6 +9,14 @@ import { b64ToBytes, bytesToB64, guessMime, jsonErr, now, randomToken } from "..
 // ils restent lisibles jusqu'à leur migration (scripts/migrate-files-to-r2.mjs).
 export const r2Key = (id) => `f/${id}`;
 
+// Historique de l'éditeur (src/admin/docs-api.js) : v/<clé du document>/<date>. Supprimé avec le document.
+export const versionPrefix = (cle) => `v/${cle}/`;
+export async function purgeVersions(bucket, cle) {
+  if (!bucket) return;
+  const { objects } = await bucket.list({ prefix: versionPrefix(cle), limit: 1000 });
+  if (objects.length) await bucket.delete(objects.map((o) => o.key));
+}
+
 export function bytesToChunks(bytes) {
   const chunks = [];
   for (let i = 0; i < bytes.length; i += CHUNK_BYTES) chunks.push(bytesToB64(bytes.subarray(i, i + CHUNK_BYTES)));
@@ -106,6 +114,7 @@ export async function deleteFile(db, bucket, id) {
     db.prepare("DELETE FROM files WHERE id = ?").bind(f.id),
   ]);
   if (f.storage === "r2" && bucket) await bucket.delete(r2Key(f.id)); // suppression gratuite dans R2
+  if (/\.(md|markdown|txt)$/i.test(f.filename)) await purgeVersions(bucket, "f-" + f.id);
   return f;
 }
 
