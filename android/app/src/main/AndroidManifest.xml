@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Lecture seule : SMS reçus et envoyés, journal d'appels, nom des contacts, notifications. Aucune commande reçue du Worker. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -19,6 +20,12 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Remettre l'autorisation « mode vocal de Claude » quand le téléphone la coupe (VoiceRight). Android ne la donne que par
+         une commande adb, lancée une fois depuis un ordinateur (android/README.md) ; sans elle, Coach prévient seulement. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Empreinte demandée pour envoyer un message WhatsApp. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />

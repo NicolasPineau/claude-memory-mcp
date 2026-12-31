@@ -12,7 +12,7 @@ Connexions › Appareils, case « Coach ». Sans lui, le serveur refuse toute le
 | `CallActivity.kt` | Écran d'appel : décrocher (empreinte ou code, option dans Réglages), puis Claude en vocal ; Coach ne dit rien |
 | `SendActivity.kt` | Message WhatsApp à valider : s'ouvre seul par-dessus Claude, demande l'empreinte (ou le code), se referme ; clé de signature du téléphone (`SendKey`). Android 11 ou plus, sinon la page web |
 | `VoiceService.kt` | Accessibilité, limitée à l'appli Claude : appuie sur « Mode vocal » dans les 20 s après un décroché |
-| `VoiceRight.kt` | Notification quand Android coupe l'autorisation du mode vocal, avec un bouton pour la remettre |
+| `VoiceRight.kt` | Autorisation du mode vocal coupée par Android : remise toute seule (droit donné une fois par adb, voir plus bas), sinon notification avec un bouton pour la remettre |
 
 Google ne transporte qu'un type et un numéro ; le contenu est lu ensuite sur le serveur. Si Coach n'affiche pas une
 notification en 3 minutes, le serveur l'envoie par ntfy.
@@ -87,6 +87,18 @@ Il faut le SDK Android (le plus simple : Android Studio) et un JDK 17 ou plus.
 4. « Envoyer maintenant », puis vérifier dans /admin › Canaux : l'appareil passe au vert, les canaux SMS, Appels et
    Notifications passent à « connecté » dès le premier envoi, les contacts apparaissent (à suivre pour que leurs
    messages soient gardés).
+
+## Autorisation du mode vocal remise toute seule
+
+Certains téléphones coupent l'autorisation d'accessibilité au redémarrage ou en cours de journée. Coach peut la remettre, si on
+lui en donne le droit une fois, depuis un ordinateur (débogage USB activé sur le téléphone) :
+
+```sh
+adb shell pm grant fr.memoire.compagnon android.permission.WRITE_SECURE_SETTINGS
+```
+
+Le droit reste après une mise à jour ou un redémarrage ; il est à redonner si Coach est désinstallé. Le retirer : la même
+commande avec `revoke`. Coach ne touche qu'à son propre service, cinq fois par heure au plus ; interrupteur dans Réglages.
 
 ## Structure
 

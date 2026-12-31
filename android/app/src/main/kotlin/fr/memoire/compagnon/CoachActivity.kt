@@ -397,6 +397,16 @@ class CoachActivity : ComponentActivity() {
             if (!overlay) Btn("Autoriser l'écran d'appel", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
             if (!voiceOn) Btn("Autoriser l'ouverture en vocal", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             if (!battery) Btn("Garder Coach éveillé", p.soft, p.ink, Modifier.fillMaxWidth()) { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            if (VoiceRight.canRestore(applicationContext)) {
+                val auto = remember(tick) { Prefs.voiceAuto(applicationContext) }
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).toggleable(auto, role = Role.Switch) { Prefs.setVoiceAuto(applicationContext, it); VoiceRight.check(applicationContext); tick++ }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        T("Remettre le mode vocal tout seul", 16.sp, p.ink, FontWeight.Medium)
+                        T(if (auto) "Si le téléphone coupe l'autorisation" else "Coupé", 14.sp, p.muted)
+                    }
+                    Switch(checked = auto, onCheckedChange = null)
+                }
+            }
             val printOn = remember(tick) { Prefs.printToAnswer(applicationContext) }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).toggleable(printOn, role = Role.Switch) { togglePrint() }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import fr.memoire.compagnon.core.Restore
 
 // Aucun lien n'ouvre directement le mode vocal de Claude (vérifié le 23/12/2026) : on ouvre une conversation neuve, puis ce
 // service appuie sur le bouton. Il ne reçoit que les écrans de l'appli Claude, et n'agit que juste après un décroché.
@@ -17,7 +18,8 @@ import android.widget.Toast
 class VoiceService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
 
-    override fun onServiceConnected() { current = this; VoiceRight.check(applicationContext) }
+    // Remise au moment du décroché : le service se branche après la demande, il prend le relais ici.
+    override fun onServiceConnected() { current = this; VoiceRight.check(applicationContext); if (Prefs.voiceUntil(this) != 0L) watch() }
     override fun onUnbind(intent: Intent?): Boolean {
         current = null
         handler.removeCallbacksAndMessages(null)
@@ -78,10 +80,12 @@ class VoiceService : AccessibilityService() {
             return ("vocal" in s || "voice" in s || s == "parler à claude" || s == "talk to claude") && listOf("dict", "saisie", "input", "message", "note", "quitter", "exit", "stop", "arrêter", "end").none { it in s }
         }
 
-        fun enabled(c: Context) = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(c.packageName + "/")
+        fun enabled(c: Context) = Restore.has(Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), c.packageName)
+        fun running() = current != null
 
         fun openClaude(c: Context) {
             Prefs.setVoiceUntil(c, System.currentTimeMillis() + WAIT_MS)
+            VoiceRight.restore(c)
             Prefs.setVoiceResult(c, if (!enabled(c)) "L'autorisation « mode vocal de Claude » est coupée." else if (current == null) "Autorisation donnée, mais Android n'a pas lancé le service : coupe-la et remets-la." else "Claude demandé, pas encore affiché.")
             val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new")).setPackage(CLAUDE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try { c.startActivity(link) } catch (e: Exception) {
