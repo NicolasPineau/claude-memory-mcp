@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class CoachApp : Application() {
-    override fun onCreate() { super.onCreate(); Push.init(this) }
+    override fun onCreate() { super.onCreate(); Push.init(this); VoiceRight.observe(this) }
 }
 
 object Push {
