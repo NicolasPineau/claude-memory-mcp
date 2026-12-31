@@ -51,3 +51,20 @@ test("un texte perdu est détecté", () => { assert.ok(faithful("a **b** c", "a 
 for (const f of (process.env.DOCS || "").split(":").filter(Boolean)) test("document réel " + f, () => {
   for (const s of readFileSync(f, "utf8").split(/<<<#\d+>>>\n/).filter(Boolean)) { const o = rt(s); assert.ok(faithful(s, o), "texte perdu : " + s.slice(0, 80)); assert.equal(rt(o), o, "instable : " + s.slice(0, 80)); }
 });
+
+const { fusion } = await import("./merge.js");
+const B = "# T\n\nun\n\ndeux\n\n- a\n- b\n\ntrois\n";
+test("fusion : paragraphes différents, puces voisines", () => {
+  assert.equal(fusion(B, B.replace("un", "UN"), B.replace("trois", "TROIS")), B.replace("un", "UN").replace("trois", "TROIS"));
+  assert.equal(fusion(B, B.replace("- a", "- A"), B.replace("- b", "- B")), B.replace("- a", "- A").replace("- b", "- B"));
+  assert.equal(fusion(B, B.replace("un", "UN"), B + "\nfin\n"), B.replace("un", "UN") + "\nfin\n");
+  assert.equal(fusion(B, B.replace("un\n\n", ""), B.replace("trois", "3")), B.replace("un\n\n", "").replace("trois", "3"));
+});
+test("fusion : ajouts au même endroit, tous gardés ; même changement une seule fois", () => {
+  const x = fusion(B, B + "\nmoi\n", B + "\nlui\n"); assert.ok(x.includes("moi\n\nlui"));
+  assert.equal(fusion(B, B.replace("un", "1"), B.replace("un", "1").replace("trois", "3")), B.replace("un", "1").replace("trois", "3"));
+});
+test("fusion : même paragraphe modifié des deux côtés, on demande", () => {
+  assert.equal(fusion(B, B.replace("deux", "DEUX"), B.replace("deux", "2")), null);
+  assert.equal(fusion(B, B.replace("deux\n\n", ""), B.replace("deux", "2")), null);
+});

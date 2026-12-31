@@ -5,6 +5,7 @@ import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import { NodeSelection } from "@tiptap/pm/state";
 import css from "./style.css";
 import { baseExtensions, faithful, markedOptions, tidy } from "./md.js";
+import { fusion, hunks } from "./merge.js";
 import { DECIDE, Figure, Outils, searchKey } from "./plugins.js";
 import { ago, btn, closeMenu, dialog, h, icon, kbd, menu, mobile, norm, toast } from "./ui.js";
 
@@ -154,7 +155,7 @@ function modifie() {
   clearTimeout(tSave); if (!conflit) tSave = setTimeout(enregistrer, 1500);
   clearTimeout(tPlan); tPlan = setTimeout(majPlan, 350);
 }
-const brouillon = () => { if (D?.sale) ls.set("ed-b:" + D.cle, { version: D.version, contenu: texte(), date: new Date().toISOString() }); };
+const brouillon = () => { if (D?.sale) ls.set("ed-b:" + D.cle, { version: D.version, base: D.ref, contenu: texte(), date: new Date().toISOString() }); };
 async function enregistrer({ jalon = false } = {}) {
   clearTimeout(tSave); clearTimeout(tRetry);
   if (saving) { await saving; if (!D?.sale) return true; }
@@ -166,14 +167,14 @@ async function enregistrer({ jalon = false } = {}) {
   saving = (async () => {
     try {
       const r = await api("PUT", "documents/" + doc.cle, { contenu, version: doc.version, jalon: j });
-      doc.version = r.version; doc.ref = contenu; if (j) doc.jalon = Date.now();
+      doc.version = r.version; doc.etat = r.etat; doc.ref = contenu; if (j) doc.jalon = Date.now();
       if (doc.rev === rev) { doc.sale = false; ls.set("ed-b:" + doc.cle, null); if (doc === D) etat("Enregistré à " + fin(new Date()), "ok"); }
       else { brouillon(); if (doc === D) tSave = setTimeout(enregistrer, 1500); }
       if (doc === D) bandeau(null);
       return true;
     } catch (e) {
       if (doc !== D) return false;
-      if (e.status === 409) { ouvrirConflit(); return false; }
+      if (e.status === 409) { setTimeout(rapprocher); return false; }
       etat("Gardé sur cet appareil", "ko");
       if (e.status === 401) bandeau("L'administration s'est verrouillée. Ton texte est gardé sur cet appareil.", ["Déverrouiller", () => window.open("/admin", "_blank")], ["Réessayer", () => enregistrer()]);
       else if (e.status) bandeau(e.message, ["Réessayer", () => enregistrer()]);
@@ -183,16 +184,37 @@ async function enregistrer({ jalon = false } = {}) {
   const r = await saving; saving = null; return r;
 }
 function bandeau(msg, ...actions) { const b = $("#bandeau"); if (!b) return; b.hidden = !msg; if (msg) b.replaceChildren(h("span", {}, msg), ...actions.map(([l, f]) => h("button", { type: "button", onclick: f }, l))); }
+// Le document a changé ailleurs : les deux textes sont réunis, sauf si le même paragraphe a été modifié des deux côtés.
+const propre = (md) => { const t = D.source ? md : tidy(ed.markdown.serialize(ed.markdown.parse(md))); return D.souvenir ? t.trim() : t; };
+async function rapprocher() {
+  if (!D || conflit) return; const d = D; let s;
+  try { s = await api("GET", "documents/" + d.cle); } catch { tRetry = setTimeout(enregistrer, 15_000); return; }
+  if (d !== D || conflit || saving) return;
+  const autre = propre(s.contenu), mien = texte(), neuve = D.ref == null || (!D.source && !faithful(s.contenu, autre)) ? null : fusion(D.ref, mien, autre);
+  if (neuve == null) return ouvrirConflit();
+  const venu = autre !== D.ref, seul = mien === D.ref; appliquer(neuve); D.version = s.version; D.etat = s.etat; D.ref = autre; D.sale = texte() !== autre; D.rev++;
+  if (D.sale) { brouillon(); await enregistrer({ jalon: true }); } else { ls.set("ed-b:" + D.cle, null); etat("À jour", "ok"); }
+  if (venu) toast(seul ? "Le document vient d'être modifié ailleurs : tu vois la nouvelle version." : "Le document a aussi été modifié ailleurs. Les deux versions sont réunies.", { ms: 6000 });
+}
+// Remplace seulement les blocs qui changent : le curseur, la position de lecture et l'annulation restent en place.
+function appliquer(md) {
+  if (D.source) { const z = $("#source"), [a, b] = [z.selectionStart, z.selectionEnd]; if (z.value !== md) { z.value = md; z.setSelectionRange(a, b); } return; }
+  const vieux = ed.state.doc, doc = ed.schema.nodeFromJSON(ed.markdown.parse(md)), A = [], N = [], pos = [];
+  vieux.forEach((n, p) => { A.push(n); pos.push(p); }); doc.forEach((n) => N.push(n)); pos.push(vieux.content.size);
+  const tr = ed.state.tr; for (const h of hunks(A, N, (x, y) => x.eq(y)).reverse()) tr.replaceWith(pos[h.de], pos[h.a], h.mots);
+  if (tr.docChanged) { const s = $("#scroll"), r = repere(); ed.view.dispatch(tr.setMeta("addToHistory", false).setMeta("preventUpdate", true)); if (r?.el.isConnected) s.scrollTop += r.el.getBoundingClientRect().top - r.haut; majPlan(); }
+}
+const repere = () => { const t = $("#scroll").getBoundingClientRect().top; for (const el of ed.view.dom.children) { const r = el.getBoundingClientRect(); if (r.bottom > t + 40) return { el, haut: r.top }; } return null; };
 async function ouvrirConflit(garde = null) {
   conflit = true; etat("Modifié ailleurs", "ko");
-  bandeau("Ce document a changé ailleurs (autre appareil, ou Claude). Choisis la version à garder ; l'autre restera dans l'historique.",
-    ["Garder la mienne", async () => { try { const s = await api("GET", "documents/" + D.cle); if (garde) mettre(garde); D.version = s.version; conflit = false; D.sale = true; D.rev++; await enregistrer({ jalon: true }); } catch (e) { toast(e.message, { ko: true }); } }],
+  bandeau("Le même passage a été modifié ici et ailleurs (autre appareil, ou Claude). Choisis la version à garder ; l'autre restera dans l'historique.",
+    ["Garder la mienne", async () => { try { const s = await api("GET", "documents/" + D.cle); if (garde) mettre(garde); D.version = s.version; D.ref = null; conflit = false; D.sale = true; D.rev++; await enregistrer({ jalon: true }); } catch (e) { toast(e.message, { ko: true }); } }],
     ["Prendre l'autre", async () => {
       try {
         const s = await api("GET", "documents/" + D.cle), mien = garde || texte();
         // La version abandonnée passe par l'historique : enregistrée, puis remplacée par l'autre.
         const a = await api("PUT", "documents/" + D.cle, { contenu: mien, version: s.version }), b = await api("PUT", "documents/" + D.cle, { contenu: s.contenu, version: a.version, jalon: true });
-        D.version = b.version; D.sale = conflit = false; ls.set("ed-b:" + D.cle, null); mettre(s.contenu); bandeau(null); etat("À jour", "ok");
+        D.version = b.version; D.etat = b.etat; D.sale = conflit = false; ls.set("ed-b:" + D.cle, null); mettre(s.contenu); D.ref = texte(); bandeau(null); etat("À jour", "ok");
       } catch (e) { toast(e.message, { ko: true }); }
     }]);
 }
@@ -384,7 +406,10 @@ async function ouvrir(cle) {
   const b = ls.get("ed-b:" + cle); // texte pas encore enregistré, resté sur cet appareil
   if (b?.contenu && b.contenu.trim() !== d.contenu.trim()) {
     if (b.version === d.version) { mettre(b.contenu); D.sale = true; D.rev++; enregistrer({ jalon: true }); toast("Modifications retrouvées sur cet appareil, et enregistrées."); }
-    else { mettre(b.contenu); D.sale = true; ouvrirConflit(b.contenu); }
+    else {
+      const u = b.base ? fusion(b.base, b.contenu, D.ref) : null; D.sale = true; D.rev++;
+      if (u != null) { mettre(u); enregistrer({ jalon: true }); toast("Modifications retrouvées sur cet appareil, et réunies avec la version plus récente."); } else { mettre(b.contenu); ouvrirConflit(b.contenu); }
+    }
   } else if (b) ls.set("ed-b:" + cle, null);
   if (!D.source) modeEdition(neuf || (!mobile() && !ls.get("ed-lecture")), false);
   majPlan(); const y = ls.get("ed-pos:" + cle); if (y && !neuf) $("#scroll").scrollTop = y; if (neuf) ed.chain().insertContentAt(ed.state.doc.content.size, { type: "paragraph" }).focus("end").run(); neuf = false;
@@ -406,16 +431,22 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("beforeunload", (e) => { if (D?.sale) { brouillon(); e.preventDefault(); } });
 addEventListener("online", () => D?.sale && enregistrer());
-let parti = 0;
+// Toutes les 20 s, tant que la page est visible et utilisée : le document a-t-il changé ailleurs ? (une seule lecture légère)
+let actif = Date.now(), regarde = false;
+for (const e of ["pointerdown", "keydown", "wheel", "touchmove"]) addEventListener(e, () => { actif = Date.now(); }, { passive: true });
+async function regarder() {
+  if (!D || regarde || document.hidden || saving || conflit || Date.now() - actif > 10 * 60_000) return;
+  const d = D; regarde = true;
+  try { const r = await api("GET", "documents-etat/" + d.cle); if (d === D && !saving && r.etat !== D.etat) await rapprocher(); } catch { /* prochain tour */ } finally { regarde = false; }
+}
+setInterval(regarder, 20_000);
 document.addEventListener("visibilitychange", async () => {
   if (!D) return;
-  if (document.hidden) { parti = Date.now(); if (D.sale) { brouillon(); enregistrer(); } return; }
-  if (D.sale) return enregistrer();
-  if (Date.now() - parti < 20_000) return;
-  try { const d = D, s = await api("GET", "documents/" + d.cle); if (d === D && !D.sale && s.version !== D.version) { const y = $("#scroll").scrollTop; D.version = s.version; mettre(s.contenu); $("#scroll").scrollTop = y; toast("Document mis à jour : il avait changé ailleurs."); } } catch { /* prochain retour */ }
+  if (document.hidden) { if (D.sale) { brouillon(); enregistrer(); } return; }
+  actif = Date.now(); if (D.sale) await enregistrer(); regarder();
 });
 // Barre du téléphone au-dessus du clavier.
 const vv = window.visualViewport, clavier = () => document.documentElement.style.setProperty("--kb", Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) + "px");
 vv?.addEventListener("resize", clavier); vv?.addEventListener("scroll", clavier);
-window.__editeur = { get ed() { return ed; }, deplacer, get plan() { return plan; } };
+window.__editeur = { regarder, get ed() { return ed; }, deplacer, get plan() { return plan; } };
 route();
