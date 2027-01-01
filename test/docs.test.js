@@ -61,4 +61,24 @@ describe("documents de l'éditeur", () => {
     expect((await admin("PUT", "documents/" + cle, { contenu: "  ", version: d.version })).status).toBe(400);
     expect((await admin("GET", "documents/f-inconnu")).status).toBe(404);
   });
+
+  it("edit_file modifie en place, garde ce que l'éditeur vient d'enregistrer, et change la marque", async () => {
+    const cle = await attach("cours.md", "Un\n\nDeux\n\nTrois\n"), id = cle.slice(2), d = await admin("GET", "documents/" + cle);
+    await admin("PUT", "documents/" + cle, { contenu: "Un\n\nDeux de Nicolas\n\nTrois\n", version: d.version });
+    const avant = (await admin("GET", "documents-etat/" + cle)).etat;
+    expect(await call(MASTER, "edit_file", { id, remplacements: [{ ancien: "Trois", nouveau: "$& de Claude" }], ajout: "Quatre" })).toMatch(/^ok/);
+    const f = await admin("GET", "documents/" + cle);
+    expect(f.contenu).toBe("Un\n\nDeux de Nicolas\n\n$& de Claude\n\nQuatre\n");
+    expect(f.etat).not.toBe(avant);
+    expect((await admin("GET", "documents-etat/" + cle)).etat).toBe(f.etat);
+    expect(await versions(cle)).toHaveLength(1);
+  });
+
+  it("edit_file : tout ou rien, et droits respectés", async () => {
+    const id = (await attach("cours.md", "a a b")).slice(2);
+    expect(await call(MASTER, "edit_file", { id, remplacements: [{ ancien: "b", nouveau: "c" }, { ancien: "a", nouveau: "x" }] })).toMatch(/présent 2 fois/);
+    expect(await call(MASTER, "edit_file", { id, remplacements: [{ ancien: "zzz", nouveau: "" }] })).toMatch(/introuvable/);
+    expect(await call(MASTER, "read_file", { id, mode: "contenu" })).toMatch(/a a b$/);
+    expect(await call(MASTER, "edit_file", { id: "000000000000", ajout: "x" })).toMatch(/introuvable/);
+  });
 });

@@ -1,4 +1,5 @@
 import { DL_TTL_MS, MAX_BYTES, MAX_FILE_MB, UP_TTL_MS } from "../../config.js";
+import { editDocument } from "../../admin/docs-api.js";
 import { createToken, deleteFile, fileBytes, storeFile } from "../../files/storage.js";
 import { readOnlyError, resolvePlacement } from "../placement.js";
 import { DE, RO, WR, groupeArg, int, str } from "../tool-helpers.js";
@@ -78,6 +79,21 @@ export const FILES_TOOLS = {
         }
       }
       return head + "Contenu base64 :\n" + bytesToB64(bytes);
+    },
+  },
+
+  edit_file: {
+    description: "Modifie en place un document texte (.md, .txt), sans en créer de copie : même identifiant, ancienne version gardée dans l'historique. L'utilisateur peut l'avoir ouvert dans l'éditeur de /admin : ses modifications sont conservées. Relis d'abord le passage avec `read_file`. `remplacements` : chaque `ancien` est un texte exact présent une seule fois (`nouveau` vide pour supprimer).",
+    annotations: DE,
+    inputSchema: { type: "object", required: ["id"], properties: { id: str("Identifiant du fichier"), remplacements: { type: "array", items: { type: "object", required: ["ancien", "nouveau"], properties: { ancien: str("Texte exact à remplacer"), nouveau: str("Nouveau texte") } }, description: "Remplacements, tous appliqués ou aucun" }, ajout: str("Texte à ajouter à la fin du document") } },
+    async run(db, a, { acl, env }) {
+      const id = String(a.id || "").trim(), g = await db.prepare("SELECT group_id FROM files WHERE id = ? AND " + acl.sqlIn("group_id")).bind(id).first();
+      if (!g) return `Fichier ${id} introuvable.`;
+      if (!acl.canWrite(g.group_id)) return readOnlyError(acl, g.group_id);
+      try {
+        const r = await editDocument(db, env, id, { remplacements: Array.isArray(a.remplacements) ? a.remplacements : [], ajout: a.ajout || "" });
+        return `ok ${id} (${r.taille} octets)`;
+      } catch (e) { if (!e.status) throw e; return `Erreur : ${e.message}`; }
     },
   },
 

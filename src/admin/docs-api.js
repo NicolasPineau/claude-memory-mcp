@@ -37,7 +37,7 @@ async function load(db, env, cle, fail) {
   return { row: f, souvenir: false, titre: f.filename, contenu, etag, date };
 }
 
-const view = async (cle, d) => ({ cle, titre: d.titre, contenu: d.contenu, version: await hash(d.contenu), date: d.date, projet: d.row.projet || null, projet_id: d.row.project_id, groupe_id: d.row.group_id, souvenir: d.souvenir });
+const view = async (cle, d) => ({ cle, titre: d.titre, contenu: d.contenu, version: await hash(d.contenu), etat: d.souvenir ? d.date : d.etag, date: d.date, projet: d.row.projet || null, projet_id: d.row.project_id, groupe_id: d.row.group_id, souvenir: d.souvenir });
 
 async function keepVersion(env, cle, contenu) {
   if (!env.FILES || !contenu) return;
@@ -47,9 +47,12 @@ async function keepVersion(env, cle, contenu) {
   if (old.length) await env.FILES.delete(old);
 }
 
+// Rend la marque du nouveau contenu (etag R2, ou date du souvenir), comparée par l'éditeur ouvert pour savoir si le document a changé.
 async function save(db, env, cle, d, contenu, fail) {
+  let etat = null;
   if (d.souvenir) {
-    const r = await db.prepare("UPDATE memories SET content = ?, updated_at = ? WHERE id = ? AND content = ?").bind(contenu, now(), d.row.id, d.contenu).run();
+    etat = now();
+    const r = await db.prepare("UPDATE memories SET content = ?, updated_at = ? WHERE id = ? AND content = ?").bind(contenu, etat, d.row.id, d.contenu).run();
     if (!r.meta.changes) fail(409, "Le document a changé pendant l'enregistrement.");
     await reindex(db, d.row.id);
   } else {
@@ -58,6 +61,7 @@ async function save(db, env, cle, d, contenu, fail) {
       // Écriture refusée par R2 si quelqu'un a enregistré entre la lecture et maintenant.
       const o = await env.FILES.put(r2Key(d.row.id), bytes, { httpMetadata: { contentType: d.row.mime }, ...(d.etag ? { onlyIf: { etagMatches: d.etag } } : {}) });
       if (!o) fail(409, "Le document a changé pendant l'enregistrement.");
+      etat = o.etag;
       await db.batch([
         db.prepare("UPDATE files SET size = ?, storage = 'r2' WHERE id = ?").bind(bytes.length, d.row.id),
         ...(d.row.storage === "r2" ? [] : [db.prepare("DELETE FROM file_chunks WHERE file_id = ?").bind(d.row.id)]),
@@ -71,6 +75,31 @@ async function save(db, env, cle, d, contenu, fail) {
     }
   }
   await touchProject(db, d.row.project_id);
+  return etat;
+}
+
+// Modification ciblée par Claude (outil edit_file) : chaque « ancien » doit être présent une seule fois, sinon rien n'est écrit.
+// Appliquée au contenu du moment, donc sans effacer ce que l'éditeur vient d'enregistrer ; reprise si quelqu'un enregistre en même temps.
+export async function editDocument(db, env, id, { remplacements = [], ajout = "" }) {
+  const cle = "f-" + id, fail = (status, msg) => { throw Object.assign(new Error(msg), { status }); };
+  for (let essai = 1; ; essai++) {
+    try {
+      const d = await load(db, env, cle, fail);
+      let t = d.contenu;
+      remplacements.forEach((r, i) => {
+        const ancien = String(r?.ancien ?? ""), n = ancien ? t.split(ancien).length - 1 : 0;
+        if (n !== 1) fail(400, `remplacement ${i + 1} : texte ${n ? `présent ${n} fois, donne un passage plus long` : "introuvable, relis le fichier"}. Rien n'a été modifié.`);
+        t = t.replace(ancien, () => String(r.nouveau ?? ""));
+      });
+      if (ajout) t = t.trimEnd() + "\n\n" + String(ajout).trim() + "\n";
+      if (t === d.contenu) fail(400, "aucun changement demandé.");
+      if (!t.trim()) fail(400, "le document serait vide.");
+      if (enc.encode(t).length > MAX_DOC) fail(413, "document trop long (2 Mo au maximum).");
+      await keepVersion(env, cle, d.contenu);
+      await save(db, env, cle, d, t, fail);
+      return { titre: d.titre, taille: enc.encode(t).length };
+    } catch (e) { if (e.status !== 409 || essai >= 3) throw e; }
+  }
 }
 
 // `aide` : { fail(status, message), readJson, placementFrom } de src/admin/api.js.
@@ -99,11 +128,12 @@ export async function docsApi(request, db, [res, cle], url, env, { fail, readJso
     if (enc.encode(contenu).length > MAX_DOC) fail(413, "Document trop long (2 Mo au maximum).");
     const d = await load(db, env, cle, fail);
     if ((await hash(d.contenu)) !== b.version) fail(409, "Ce document a été modifié ailleurs.");
+    let etat = d.souvenir ? d.date : d.etag;
     if (contenu !== d.contenu) {
       if (b.jalon) await keepVersion(env, cle, d.contenu);
-      await save(db, env, cle, d, contenu, fail);
+      etat = await save(db, env, cle, d, contenu, fail);
     }
-    return jsonOk({ ok: true, version: await hash(contenu) });
+    return jsonOk({ ok: true, version: await hash(contenu), etat });
   }
   if (res === "documents" && cle && m === "PATCH") {
     const b = await readJson(request), d = await load(db, env, cle, fail), titre = String(b.titre || "").trim();
@@ -116,6 +146,11 @@ export async function docsApi(request, db, [res, cle], url, env, { fail, readJso
     const nom = cleanName(EDITABLE.test(titre) ? titre : titre + (/\.[a-z]+$/i.exec(d.row.filename)?.[0] || ".md"));
     await db.prepare("UPDATE files SET filename = ? WHERE id = ?").bind(nom, d.row.id).run();
     return jsonOk({ ok: true, titre: nom });
+  }
+  if (res === "documents-etat" && cle && m === "GET") {
+    const id = cle.slice(2);
+    if (cle.startsWith("s-")) return jsonOk({ etat: (await db.prepare("SELECT updated_at FROM memories WHERE id = ?").bind(Number(id)).first())?.updated_at ?? null });
+    return jsonOk({ etat: /^[a-f0-9]{12}$/.test(id) ? (await env.FILES?.head(r2Key(id)))?.etag ?? null : null });
   }
   if (res === "documents-versions" && cle && m === "GET") {
     await load(db, env, cle, fail);
